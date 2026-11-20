@@ -1,9 +1,15 @@
-import { defineConfig, isCSSRequest, loadEnv } from "vite";
+import {
+  defineConfig,
+  isCSSRequest,
+  loadEnv,
+  type ConfigEnv,
+  type PluginOption,
+  type UserConfig,
+} from "vite";
 import vue from "@vitejs/plugin-vue";
 import Components from "unplugin-vue-components/vite";
 import { PrimeVueResolver } from "@primevue/auto-import-resolver";
 import tailwindcss from "@tailwindcss/vite";
-import vueDevTools from "vite-plugin-vue-devtools";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { visualizer } from "rollup-plugin-visualizer";
@@ -31,19 +37,22 @@ function createBundleReportEntry(
   };
 }
 
-// https://vite.dev/config/
-export default defineConfig(({ mode }) => {
-  // PORT lives in the root .env (one level up from this config), so load it here to point
-  // the proxy at the backend. Empty prefix loads non-VITE vars too (PORT is not VITE-prefixed).
+export default defineConfig(createViteConfig);
+
+async function createViteConfig({ command, isPreview, mode }: ConfigEnv): Promise<UserConfig> {
+  let devTools: PluginOption = false;
+  if (command === "serve" && !isPreview && mode === "development") {
+    // Builds also evaluate this config. The lazy import skips loading DevTools' dependencies there.
+    const { default: vueDevTools } = await import("vite-plugin-vue-devtools");
+    devTools = vueDevTools();
+  }
+
   const rootDir = fileURLToPath(new URL("..", import.meta.url));
-  const rootEnv = loadEnv(mode, rootDir, "");
-  const backendTarget = `http://localhost:${rootEnv.PORT || 3000}`;
+  const { PORT } = loadEnv(mode, rootDir, "PORT");
+  const backendTarget = `http://localhost:${PORT || 3000}`;
 
   return {
-    /*experimental: {
-      bundledDev: true,
-    },*/
-    envDir: "../",
+    envDir: rootDir,
     server: {
       host: true,
       proxy: {
@@ -51,13 +60,6 @@ export default defineConfig(({ mode }) => {
         "/api": backendTarget,
         "/uploads": backendTarget,
       },
-    },
-    // `vite preview` ignores server.* and binds to localhost by default, so a phone
-    // times out trying to reach it. Bind to the LAN here too. Note: preview serves the
-    // production bundle (import.meta.env.DEV === false), so it talks to the backend at
-    // build-time VITE_API_BASE_URL, not through this proxy.
-    preview: {
-      host: true,
     },
     plugins: [
       {
@@ -109,7 +111,7 @@ export default defineConfig(({ mode }) => {
         //exclude: [{ bundle: "**/vendor*" }, { file: "**/node_modules/**" }],
       }),
       tailwindcss(),
-      mode === "development" && vueDevTools(),
+      devTools,
       // eslint-disable-next-line new-cap
       Components({
         resolvers: [
@@ -118,11 +120,8 @@ export default defineConfig(({ mode }) => {
         ],
       }),
     ],
-    // Configure aliases and externals for CDN usage
     resolve: {
       alias: {
-        // Use vue-i18n runtime-only build (no message compiler, uses JIT compilation)
-        "vue-i18n": "vue-i18n/dist/vue-i18n.runtime.esm-bundler.js",
         "@": "/src",
         "@shared": fileURLToPath(new URL("../shared", import.meta.url)),
       },
@@ -172,18 +171,12 @@ export default defineConfig(({ mode }) => {
         output: {
           codeSplitting: {
             groups: [
-              // Keep maplibre-gl in a single chunk, splitting it causes minified
-              // symbol errors (e.g. "Gi is not defined") in the Web Worker callback.
+              // Keep the map runtime independently cacheable across app changes.
               {
                 name: "maplibre",
                 test: (id: string) => id.includes("node_modules/maplibre-gl/"),
               },
-              // Consolidate the page-loaded vendor micro-chunks (PrimeVue shared deps of async
-              // components, plus pinia and the tRPC client stack) into one chunk. All of these
-              // are already page-loaded, so merging reduces HTTP requests without changing load
-              // timing or pulling in lazy-only code. Deliberately excludes form-only PrimeVue
-              // components (radiobutton, textarea, floatlabel, password) which are lazy-only
-              // and should stay that way.
+              // Leave form-only PrimeVue components in lazy chunks.
               {
                 name: "primevue-extras",
                 test: (id: string) =>
@@ -203,10 +196,6 @@ export default defineConfig(({ mode }) => {
                   id.includes("node_modules/@primeuix/utils/dist/eventbus") ||
                   /node_modules\/(?:pinia|@trpc|superjson|is-what|copy-anything|uuid)\//.test(id),
               },
-              // Consolidate the tiny own-code chunks that Rolldown extracts because they
-              // are shared between the entry and lazy-loaded components. All confirmed loaded
-              // on initial page view (zoomed out, logged out), so merging them cuts HTTP
-              // requests without pulling anything new into the initial load.
               {
                 name: "app-core",
                 test: (id: string) =>
@@ -237,12 +226,10 @@ export default defineConfig(({ mode }) => {
       },
     },
     define: {
-      "process.env.NODE_ENV": JSON.stringify("production"),
       __VUE_PROD_DEVTOOLS__: false,
-      // vue-i18n optimizations - tree-shake unused features
       __INTLIFY_PROD_DEVTOOLS__: false,
-      __VUE_I18N_FULL_INSTALL__: true, // We use globalInjection
+      __VUE_I18N_FULL_INSTALL__: true, // Registers built-in components such as <i18n-t>.
       __VUE_I18N_LEGACY_API__: false, // We use composition API (legacy: false)
     },
   };
-});
+}

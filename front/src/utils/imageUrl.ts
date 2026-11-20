@@ -1,13 +1,8 @@
 import { getApiUrl } from "@/utils/apiUrl";
 
-/**
- * Build the URL for an overlay image.
- * Uses the R2 public URL directly in production to avoid backend CPU usage.
- */
 export function buildImageUrl(filename: string, forceBackendUrl = false): string {
-  // Pending overlays haven't been migrated to R2 yet, so force backend URL
-  if (import.meta.env.PROD && !forceBackendUrl) {
-    const r2PublicUrl = import.meta.env.VITE_R2_PUBLIC_URL;
+  const r2PublicUrl = import.meta.env.VITE_R2_PUBLIC_URL;
+  if (import.meta.env.PROD && r2PublicUrl && !forceBackendUrl) {
     return `${r2PublicUrl}/${filename}`;
   }
 

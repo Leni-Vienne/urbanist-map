@@ -1,10 +1,9 @@
 {
   "type": "module",
   "scripts": {
-    "preview": "vite preview front",
+    "preview": "NODE_ENV=production vite preview front",
     "dev-front": "vite front",
-    "build-front-workflow": "vite build front --mode=production",
-    "build-front": "vite build front --mode=production",
+    "build-front": "NODE_ENV=production vite build front",
     "dev-back": "bun --hot back/src/index.ts",
     "build-back": "bun build back/src/index.ts --target=bun --outfile=./server.bundle.js",
     "start-back": "bun ./server.bundle.js",
