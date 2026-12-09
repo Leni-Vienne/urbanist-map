@@ -1,6 +1,13 @@
 import type { StorageInterface } from "./types";
 import { S3Client } from "bun";
 import { mkdir, unlink } from "node:fs/promises";
+import path from "node:path";
+
+const uploadsDir = path.resolve(process.env.UPLOADS_DIR || "uploads");
+
+export function localUploadPath(key = ""): string {
+  return path.join(uploadsDir, key);
+}
 
 // Copies a Uint8Array into a fresh ArrayBuffer of exactly the right size.
 // Avoids exposing the source buffer (which may be a pool slice or SharedArrayBuffer).
@@ -99,7 +106,6 @@ export async function compressImageIfNeeded(
   };
 }
 
-// Local filesystem storage implementation for development.
 /* oxlint-disable class-methods-use-this */
 export class LocalFileStorage implements StorageInterface {
   public async put(
@@ -107,7 +113,7 @@ export class LocalFileStorage implements StorageInterface {
     buffer: ArrayBuffer,
     options?: { skipThumbnail?: boolean },
   ): Promise<void> {
-    await Bun.write(`./uploads/${filename}`, buffer);
+    await Bun.write(localUploadPath(filename), buffer);
 
     // Skip thumbnail generation if explicitly requested (when uploading thumbnails themselves)
     if (options?.skipThumbnail) {
@@ -115,10 +121,10 @@ export class LocalFileStorage implements StorageInterface {
     }
 
     try {
-      await mkdir("./uploads/thumbnails", { recursive: true });
+      await mkdir(localUploadPath("thumbnails"), { recursive: true });
 
       const thumbnailBuffer = await generateThumbnail(buffer);
-      const thumbnailPath = `./uploads/thumbnails/${filename}`;
+      const thumbnailPath = localUploadPath(getThumbnailFilename(filename));
       await Bun.write(thumbnailPath, thumbnailBuffer);
     } catch (error) {
       // Re-throw thumbnail errors to prevent returning success when thumbnail creation fails
@@ -132,18 +138,15 @@ export class LocalFileStorage implements StorageInterface {
   // Originals are never migrated to R2 and never get a thumbnail; they are a
   // full-quality archival copy retained with its submission.
   public async putOriginal(filename: string, buffer: ArrayBuffer): Promise<void> {
-    await mkdir("./uploads/originals", { recursive: true });
-    await Bun.write(`./uploads/originals/${filename}`, buffer);
+    await mkdir(localUploadPath("originals"), { recursive: true });
+    await Bun.write(localUploadPath(`originals/${filename}`), buffer);
   }
 
   public async get(
     filename: string,
   ): Promise<{ body: ReadableStream; contentType?: string } | null> {
     try {
-      // File path already includes full path from request (e.g., "thumbnails/image.webp" or "image.webp")
-      const filePath = `./uploads/${filename}`;
-
-      const file = Bun.file(filePath);
+      const file = Bun.file(localUploadPath(filename));
       const exists = await file.exists();
 
       if (!exists) {
@@ -163,7 +166,7 @@ export class LocalFileStorage implements StorageInterface {
   // Callers are responsible for deciding what files to delete (see deleteLocalImages in imageCleanup.ts)
   public async delete(filename: string): Promise<void> {
     try {
-      await unlink(`./uploads/${filename}`);
+      await unlink(localUploadPath(filename));
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
       throw error;

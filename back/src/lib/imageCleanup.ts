@@ -3,6 +3,7 @@ import {
   LocalFileStorage,
   createR2StorageFromEnv,
   getThumbnailFilename,
+  localUploadPath,
   type R2StorageS3,
 } from "./storage";
 import type { StorageInterface } from "./types";
@@ -31,7 +32,7 @@ async function deleteLocalOriginal(compressedFilename: string): Promise<void> {
   const base = compressedFilename.replace(/\.[^./]+$/, "");
   let entries: string[];
   try {
-    entries = await readdir("./uploads/originals");
+    entries = await readdir(localUploadPath("originals"));
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
     throw error;

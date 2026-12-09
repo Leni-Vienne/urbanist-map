@@ -1,6 +1,5 @@
-import { generateThumbnail } from "./storage";
+import { generateThumbnail, getThumbnailFilename, localUploadPath } from "./storage";
 import { readdir, mkdir } from "node:fs/promises";
-import path from "node:path";
 
 // Generate missing thumbnails on server startup
 // Thumbnails stay local until approval to prevent R2 cost abuse from spam uploads
@@ -8,13 +7,10 @@ import path from "node:path";
 export async function generateMissingThumbnails(): Promise<void> {
   console.log("Checking for missing thumbnails...");
 
-  const uploadsDir = "./uploads";
-  const thumbnailsDir = "./uploads/thumbnails";
-
   try {
-    await mkdir(thumbnailsDir, { recursive: true });
+    await mkdir(localUploadPath("thumbnails"), { recursive: true });
 
-    const files = await readdir(uploadsDir);
+    const files = await readdir(localUploadPath());
 
     const imageFiles = files.filter((file) => {
       const isImage = /\.(?:webp|png|jpg|jpeg)$/i.test(file);
@@ -25,7 +21,7 @@ export async function generateMissingThumbnails(): Promise<void> {
     let skippedCount = 0;
 
     for (const imageFile of imageFiles) {
-      const thumbnailPath = path.join(thumbnailsDir, imageFile);
+      const thumbnailPath = localUploadPath(getThumbnailFilename(imageFile));
 
       if (await Bun.file(thumbnailPath).exists()) {
         skippedCount += 1;
@@ -34,8 +30,7 @@ export async function generateMissingThumbnails(): Promise<void> {
 
       // Generate thumbnail directly without re-saving main image
       try {
-        const imagePath = path.join(uploadsDir, imageFile);
-        const imageFileBlob = Bun.file(imagePath);
+        const imageFileBlob = Bun.file(localUploadPath(imageFile));
         const buffer = await imageFileBlob.arrayBuffer();
 
         // Generate and save thumbnail using centralized function

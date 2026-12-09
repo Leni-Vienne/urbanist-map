@@ -11,7 +11,7 @@ import {
 } from "../db/schema";
 import { isUserBlocked, PROJECT_COORDINATES } from "../db/helpers";
 import { overlayCornersJsonSql, overlayGeometryValues } from "../db/geometry";
-import { getThumbnailFilename } from "../lib/storage";
+import { getThumbnailFilename, localUploadPath } from "../lib/storage";
 import * as rateLimit from "../lib/rateLimit";
 import { notifyNewSubmission } from "../services/discordNotifier";
 import { getSubmissionReceipt } from "../services/submissionReceipt";
@@ -211,7 +211,7 @@ async function writeImage(
     .for("update");
   const filesExist = await Promise.all(
     [filename, getThumbnailFilename(filename)].map((name) =>
-      Bun.file(`./uploads/${name}`).exists(),
+      Bun.file(localUploadPath(name)).exists(),
     ),
   );
   if ((upload ? upload.uploaderId !== user.id : !existing) || !filesExist.every(Boolean)) {

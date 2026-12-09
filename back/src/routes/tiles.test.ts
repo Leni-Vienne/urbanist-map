@@ -11,10 +11,10 @@ afterEach(() => {
   tiles.invalidateTileBounds(null);
 });
 
-// Only SQL.file's awaited rows are exercised here, not its streaming/query-control methods.
+// Only the query's awaited rows are exercised here.
 function mockTileQuery(client: typeof database.tilesSqlClientHighZoom) {
-  return spyOn(client, "file") as Mock<
-    (filename: string, values?: unknown[]) => Promise<{ tile: Buffer }[]>
+  return spyOn(client, "unsafe") as Mock<
+    (query: string, values?: unknown[]) => Promise<{ tile: Buffer }[]>
   >;
 }
 
@@ -35,6 +35,10 @@ describe("tile invalidation", () => {
     expect(await tileText()).toBe("old");
     expect(await tileText()).toBe("old");
     expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("WITH tile_grid AS"),
+      [7, 64, 64, 10_000],
+    );
     tiles.invalidateTileBounds([{ minLng: 0, minLat: 0, maxLng: 0.1, maxLat: 0.1 }]);
     expect(await tileText()).toBe("new");
     expect(query).toHaveBeenCalledTimes(2);

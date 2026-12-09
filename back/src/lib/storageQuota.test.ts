@@ -11,10 +11,11 @@ const [{ db }, { exceedsPendingStorageQuota }] = await Promise.all([
 ]);
 const filename = `quota-test-${crypto.randomUUID()}.webp`;
 const originalFilename = filename.replace(".webp", ".png");
+const { localUploadPath } = await import("./storage");
 const paths = [
-  `./uploads/${filename}`,
-  `./uploads/thumbnails/${filename}`,
-  `./uploads/originals/${originalFilename}`,
+  localUploadPath(filename),
+  localUploadPath(`thumbnails/${filename}`),
+  localUploadPath(`originals/${originalFilename}`),
 ] as const;
 
 afterEach(async () => {
@@ -47,8 +48,8 @@ function stubUsageQuery(fail = false) {
 describe("upload storage quota", () => {
   test("charges retained rejected uploads, including originals and thumbnails", async () => {
     stubUsageQuery();
-    await mkdir("./uploads/thumbnails", { recursive: true });
-    await mkdir("./uploads/originals", { recursive: true });
+    await mkdir(localUploadPath("thumbnails"), { recursive: true });
+    await mkdir(localUploadPath("originals"), { recursive: true });
     for (const path of paths) await Bun.write(path, "");
     // Sparse files exercise actual disk accounting without allocating 200 MB of test data.
     await truncate(paths[0], 100 * 1024 * 1024);

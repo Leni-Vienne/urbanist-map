@@ -5,6 +5,7 @@
  * Usage:
  *   bun run back/src/scripts/stats-osm-geojson.ts         print stats for the GeoJSON
  *   bun run back/src/scripts/stats-osm-geojson.ts diff    diff the table (before) against the GeoJSON (after)
+ * Pass --input-prefix for an extract outside the working directory's scripts/osm-extract folder.
  *
  * The diff answers "what would importing this extract change?" without running the import.
  * Features sharing an external id are collapsed the way the upsert collapses them, so counts are
@@ -13,16 +14,12 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { printDiff, printSnapshot, type Distribution, type Snapshot } from "./osmStats";
 import { logOsmEvent } from "./osmLog";
 import { deriveSourceUrl } from "@shared/projectProperties";
 import { centroid, extractTags, mapTimelineStatus } from "./osmDerive";
-
-const GEOJSON_PATHS = [
-  path.join(process.cwd(), "scripts/osm-extract/planet-latest_proposed_linear.geojson"),
-  path.join(process.cwd(), "scripts/osm-extract/planet-latest_proposed_areal.geojson"),
-];
 
 function bump(dist: Distribution, key: string): void {
   dist[key] = (dist[key] ?? 0) + 1;
@@ -107,7 +104,7 @@ function sortDesc(dist: Distribution): Distribution {
   return Object.fromEntries(Object.entries(dist).sort((a, b) => b[1] - a[1]));
 }
 
-function collectGeojsonSnapshot(): Snapshot {
+function collectGeojsonSnapshot(inputPrefix: string): Snapshot {
   const projectShape: Distribution = {};
   const timelineStatus: Distribution = {};
   const tags: Distribution = {};
@@ -123,7 +120,8 @@ function collectGeojsonSnapshot(): Snapshot {
     hasCentroid = 0,
     hasSourceUrl = 0;
 
-  for (const geojsonPath of GEOJSON_PATHS) {
+  for (const kind of ["linear", "areal"]) {
+    const geojsonPath = `${inputPrefix}_${kind}.geojson`;
     if (!fs.existsSync(geojsonPath)) {
       logOsmEvent("osm_stats", "input_missing", { file: geojsonPath }, "warning");
       continue;
@@ -207,19 +205,27 @@ function collectGeojsonSnapshot(): Snapshot {
 }
 
 async function main() {
-  const mode = process.argv[2] ?? "print";
+  const { values, positionals } = parseArgs({
+    args: process.argv.slice(2),
+    allowPositionals: true,
+    options: {
+      "input-prefix": { type: "string", default: "scripts/osm-extract/planet-latest_proposed" },
+    },
+  });
+  const inputPrefix = path.resolve(values["input-prefix"]);
+  const [mode] = positionals;
 
   if (mode === "diff") {
     const { collectSnapshot: collectDbSnapshot } = await import("./stats-osm");
     const before = await collectDbSnapshot(
       sql`import_source_id = (SELECT id FROM import_sources WHERE slug = 'osm_world')`,
     );
-    const after = collectGeojsonSnapshot();
+    const after = collectGeojsonSnapshot(inputPrefix);
     printDiff(before, after, "projects table (before) vs GeoJSON extract (after)");
     return;
   }
 
-  printSnapshot(collectGeojsonSnapshot(), "GeoJSON extract snapshot");
+  printSnapshot(collectGeojsonSnapshot(inputPrefix), "GeoJSON extract snapshot");
 }
 
 main().catch((err) => {

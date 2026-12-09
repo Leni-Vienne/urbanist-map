@@ -2,18 +2,15 @@ import { db } from "../database";
 import { overlays, uploadedFiles } from "../db/schema";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { stat } from "node:fs/promises";
-import { getThumbnailFilename } from "./storage";
+import { getThumbnailFilename, localUploadPath } from "./storage";
 
 // Count pending, abandoned and retained rejected uploads, including their originals and thumbnails.
 // Rejection must not free the allowance while its files still occupy disk.
 const MAX_PENDING_STORAGE_BYTES = 200 * 1024 * 1024;
 
-const UPLOADS_DIR = "./uploads";
-const ORIGINALS_DIR = "./uploads/originals";
-
-async function fileSize(path: string): Promise<number> {
+async function fileSize(key: string): Promise<number> {
   try {
-    const info = await stat(path);
+    const info = await stat(localUploadPath(key));
     return info.size;
   } catch (error) {
     // Only a missing file contributes nothing. Other filesystem errors must block the upload.
@@ -55,10 +52,10 @@ async function pendingStorageUsed(userId: string): Promise<number> {
 
   let total = 0;
   for (const { filename, originalFilename } of rows) {
-    total += await fileSize(`${UPLOADS_DIR}/${filename}`);
-    total += await fileSize(`${UPLOADS_DIR}/${getThumbnailFilename(filename)}`);
+    total += await fileSize(filename);
+    total += await fileSize(getThumbnailFilename(filename));
     if (originalFilename) {
-      total += await fileSize(`${ORIGINALS_DIR}/${originalFilename}`);
+      total += await fileSize(`originals/${originalFilename}`);
     }
   }
   return total;

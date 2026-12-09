@@ -46,11 +46,13 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/production" ]; then
             echo "WRANGLER_ENV=" >> $GITHUB_ENV
             echo "DEPLOY_TARGET=production" >> $GITHUB_ENV
+            echo "DEPLOY_DIR=/opt/construction-map-prod" >> $GITHUB_ENV
             echo "DB_PORT=5432" >> $GITHUB_ENV
             echo "DB_NAME=construction_map" >> $GITHUB_ENV
           else
             echo "WRANGLER_ENV=preview" >> $GITHUB_ENV
             echo "DEPLOY_TARGET=preview" >> $GITHUB_ENV
+            echo "DEPLOY_DIR=/opt/construction-map-preview" >> $GITHUB_ENV
             echo "DB_PORT=5433" >> $GITHUB_ENV
             echo "DB_NAME=construction_map_preview" >> $GITHUB_ENV
           fi
@@ -68,6 +70,21 @@ jobs:
         env:
           NODE_ENV: production
 
+      - name: Verify backend release
+        env:
+          NODE_ENV: production
+        run: |
+          echo "[$(date -Iseconds)] Checking backend bundle and configuration files"
+          test -s server.bundle.js
+          test -s docker-compose.yml
+          test -s alloy-config.alloy
+          echo "[$(date -Iseconds)] Bundling tile tests for an isolated runtime check"
+          tile_test_dir="$(mktemp -d "$RUNNER_TEMP/urbanist-tiles.XXXXXX")"
+          bun --no-env-file build back/src/routes/tiles.test.ts --target=bun --outfile "$tile_test_dir/tiles.test.js"
+          echo "[$(date -Iseconds)] Checking uncached tile query execution"
+          cd "$tile_test_dir"
+          bun --no-env-file test tiles.test.js
+
       - name: Run database migrations
         run: |
           # Only the genuine "database not up yet" case (fresh host, Postgres container not
@@ -84,13 +101,8 @@ jobs:
           if [ "$DB_UP" = "1" ]; then
             echo "Database reachable on localhost:$DB_PORT — running migrations"
             # Auth schema cutovers cannot run while the previous backend serves requests.
-            if [ "$DEPLOY_TARGET" = "production" ]; then
-              DEPLOY_DIR=/opt/construction-map-prod
-            else
-              DEPLOY_DIR=/opt/construction-map-preview
-            fi
             if [ -f "$DEPLOY_DIR/docker-compose.yml" ]; then
-              sudo docker compose -f "$DEPLOY_DIR/docker-compose.yml" stop backend
+              sudo docker compose --env-file "$DEPLOY_DIR/.env" -f "$DEPLOY_DIR/docker-compose.yml" stop backend
             fi
             bun run db:migrate
           else
@@ -168,30 +180,21 @@ jobs:
 
         run: |
           # Determine environment-specific values
-          if [ "${{ env.DEPLOY_TARGET }}" = "production" ]; then
-            DEPLOY_DIR="/opt/construction-map-prod"
+          if [ "$DEPLOY_TARGET" = "production" ]; then
             COMPOSE_PROJECT_NAME="construction-map-prod"
-            POSTGRES_DB="construction_map"
-            DB_PORT="5432"
             BACKEND_PORT="3000"
             ALLOY_PORT="12345"
-            DATABASE_URL="postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/construction_map"
             # The OSM refresh timer runs once for the whole box, so only this stack ships its journal.
             JOURNAL_UNIT="osm-update.service"
           else
-            DEPLOY_DIR="/opt/construction-map-preview"
             COMPOSE_PROJECT_NAME="construction-map-preview"
-            POSTGRES_DB="construction_map_preview"
-            DB_PORT="5433"
             BACKEND_PORT="3001"
             ALLOY_PORT="12346"
-            DATABASE_URL="postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/construction_map_preview"
             JOURNAL_UNIT=""
           fi
 
-          # Check if files exist
-          ls -la server.bundle.js docker-compose.yml alloy-config.alloy
-          ls -la back/src/email back/src/routes
+          DATABASE_URL="postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/${DB_NAME}"
+          compose=(sudo docker compose --env-file "$DEPLOY_DIR/.env" -f "$DEPLOY_DIR/docker-compose.yml")
 
           # Conditionally install Caddy if reverse proxy is enabled
           if [ "${{ vars.INCLUDE_REVERSE_PROXY }}" = "true" ]; then
@@ -207,31 +210,26 @@ jobs:
           fi
 
           # Create deployment directory and stop existing containers
-          sudo mkdir -p ${DEPLOY_DIR}
-          sudo docker compose -f ${DEPLOY_DIR}/docker-compose.yml down || true
+          sudo mkdir -p "$DEPLOY_DIR"
+          if [ -f "$DEPLOY_DIR/docker-compose.yml" ]; then
+            "${compose[@]}" down
+          fi
 
           # Copy new files directly (runner is the deployment host)
-          sudo cp ./server.bundle.js ${DEPLOY_DIR}/
-          sudo cp ./docker-compose.yml ${DEPLOY_DIR}/
-          # Remove old alloy config if it's a directory (Docker creates it on failed mount)
-          sudo rm -rf ${DEPLOY_DIR}/alloy-config.alloy
-          sudo cp ./alloy-config.alloy ${DEPLOY_DIR}/
-          # Copy email templates and routes directories
-          sudo mkdir -p ${DEPLOY_DIR}/back/src
-          sudo rm -rf ${DEPLOY_DIR}/back/src/email
-          sudo cp -r ./back/src/email ${DEPLOY_DIR}/back/src/
-          sudo rm -rf ${DEPLOY_DIR}/back/src/routes
-          sudo cp -r ./back/src/routes ${DEPLOY_DIR}/back/src/
+          sudo cp -T ./server.bundle.js "$DEPLOY_DIR/server.bundle.js"
+          # Older deployments could create an empty directory for a missing bind source.
+          if [ -d "$DEPLOY_DIR/alloy-config.alloy" ]; then
+            sudo rmdir "$DEPLOY_DIR/alloy-config.alloy"
+          fi
+          sudo cp -T ./alloy-config.alloy "$DEPLOY_DIR/alloy-config.alloy"
 
           # Ensure uploads bind-mount target exists and is owned by the container's bun user (UID 1000).
-          sudo mkdir -p ${DEPLOY_DIR}/uploads
-          sudo chown -R 1000:1000 ${DEPLOY_DIR}/uploads
+          sudo install -d -o 1000 -g 1000 "$DEPLOY_DIR/uploads"
 
           # Create .env file from GitHub secrets/vars with environment-specific values
-          sudo tee ${DEPLOY_DIR}/.env > /dev/null <<EOF
+          sudo tee "$DEPLOY_DIR/.env" > /dev/null <<EOF
           COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}
-          NODE_ENV=${{ env.DEPLOY_TARGET }}
-          POSTGRES_DB=${POSTGRES_DB}
+          POSTGRES_DB=${DB_NAME}
           POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
           DATABASE_URL=${DATABASE_URL}
           DB_PORT=${DB_PORT}
@@ -265,10 +263,11 @@ jobs:
           EOF
 
           # Start services
-          sudo docker compose -f ${DEPLOY_DIR}/docker-compose.yml up -d
+          sudo cp -T ./docker-compose.yml "$DEPLOY_DIR/docker-compose.yml"
+          "${compose[@]}" up -d
 
           # Show status
-          sudo docker compose -f ${DEPLOY_DIR}/docker-compose.yml ps
+          "${compose[@]}" ps
 
           # Conditionally deploy Caddyfile and reload if reverse proxy is enabled
           if [ "${{ vars.INCLUDE_REVERSE_PROXY }}" = "true" ]; then

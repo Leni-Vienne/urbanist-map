@@ -1,4 +1,3 @@
-// User profile exposed by login, email verification, and session-check responses.
 export interface AuthUser {
   id: string;
   email: string;

@@ -14,7 +14,7 @@ import * as path from "node:path";
 import { printDiff, printSnapshot, type Distribution, type Snapshot } from "./osmStats";
 import { logOsmEvent } from "./osmLog";
 
-const SNAPSHOT_PATH = path.join(process.cwd(), "back/src/scripts/projects-stats-snapshot.json");
+const SNAPSHOT_PATH = path.join(import.meta.dir, "projects-stats-snapshot.json");
 
 async function queryDistribution(
   query: ReturnType<typeof sql>,

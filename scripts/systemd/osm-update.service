@@ -14,7 +14,7 @@ WorkingDirectory=/root/construction-map
 # Imports commit in batches. Clear cached tiles after success or failure, since a failed
 # attempt may already have committed updates before a later derivation failed.
 ExecStart=/root/construction-map/scripts/osm-extract/update_daily.sh /root/construction-map/scripts/osm-extract/planet-latest_proposed.osm.pbf --import --trim
-ExecStopPost=/usr/bin/docker compose --env-file .env.prod restart backend
+ExecStopPost=/usr/bin/docker compose --env-file /opt/construction-map-prod/.env -f /opt/construction-map-prod/docker-compose.yml restart backend
 
 # Cap runtime at 2h (typical run: ~15min; catching up after multiple missed days can take longer).
 TimeoutStartSec=2h

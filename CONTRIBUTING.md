@@ -60,7 +60,7 @@ Formatting is handled by oxfmt via the pre-commit hook, so there's no Prettier c
 
 ## Internationalization
 
-All user-visible strings go through vue-i18n. English is the source of truth and the fallback: if you add or change a string, update [front/src/locales/messages/en.json](front/src/locales/messages/en.json) at minimum. Translations into the other locale files in [front/src/locales/messages/](front/src/locales/messages/) (currently `fr.json`) and the backend email catalogs in [back/src/email/i18n/](back/src/email/i18n/) are optional. Missing keys automatically fall back to English at runtime.
+All user-visible strings go through vue-i18n. Update [en.json](front/src/locales/messages/en.json) and [fr.json](front/src/locales/messages/fr.json) when you add or change UI text. Missing keys fall back to English at runtime.
 
 A useful sanity check:
 

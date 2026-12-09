@@ -1,5 +1,4 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { serveStatic } from "@hono/bun";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { trpcServer } from "@hono/trpc-server";
@@ -95,23 +94,5 @@ app.use(
 
 // Image routes resolve authentication only when an operation needs it.
 app.route("/", uploadsApp);
-
-// Only serve frontend files in development mode
-if (process.env.NODE_ENV === "development") {
-  // Static file serving for frontend
-  app.use("*", serveStatic({ root: "./front/dist" }));
-
-  // SPA fallback - serve index.html for client-side routing
-  app.notFound(async (c) => {
-    try {
-      const indexFile = Bun.file("./front/dist/index.html");
-      const content = await indexFile.text();
-      return c.html(content);
-    } catch (error) {
-      console.error("Error loading index.html:", error);
-      return c.html("<h1>404 Not Found</h1>", 404);
-    }
-  });
-}
 
 export default app;

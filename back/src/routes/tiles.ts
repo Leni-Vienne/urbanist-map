@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { tilesSqlClientLowZoom, tilesSqlClientHighZoom } from "../database";
 import type { TileBounds } from "../db/projectMapState";
+import tileQuery from "./tiles.sql" with { type: "text" };
 
 // The startup cache covers zoom levels 4 through 6.
 // The cache for zoom levels 7 through 10 is bounded by tile count and total bytes.
@@ -43,12 +44,6 @@ function shapesMinSizeM(z: number): number | null {
   if (z >= 5) return 50_000;
   return 100_000; // z4
 }
-
-// Production runs the bundle beside the mounted routes directory.
-const tileSqlPath =
-  process.env.NODE_ENV === "development"
-    ? `${process.cwd()}/back/src/routes/tiles.sql`
-    : "/home/bun/app/routes/tiles.sql";
 
 function getCachedTile(cache: Map<string, TileData>, key: string): TileData | undefined {
   const val = cache.get(key);
@@ -137,7 +132,7 @@ function setCachedTile(cache: Map<string, TileData>, key: string, val: TileData)
 // bytes) and yields a value that can be served directly on every subsequent cache hit.
 async function generateTile(z: number, x: number, y: number): Promise<TileData> {
   const client = z <= LOW_ZOOM_MAX ? tilesSqlClientLowZoom : tilesSqlClientHighZoom;
-  const [row] = await client.file<{ tile: Buffer }[]>(tileSqlPath, [z, x, y, shapesMinSizeM(z)]);
+  const [row] = await client.unsafe<{ tile: Buffer }[]>(tileQuery, [z, x, y, shapesMinSizeM(z)]);
   const rawTile = row?.tile;
   return Buffer.isBuffer(rawTile) && rawTile.length > 0 ? new Uint8Array(rawTile) : null;
 }

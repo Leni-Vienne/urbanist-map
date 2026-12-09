@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 test("GeoJSON stats emit a JSON snapshot without requiring database configuration", () => {
   const directory = mkdtempSync(join(tmpdir(), "osm-stats-"));
   try {
-    const dataDirectory = join(directory, "scripts/osm-extract");
-    mkdirSync(dataDirectory, { recursive: true });
+    const inputPrefix = join(directory, "extract");
     const feature = {
       type: "Feature",
       id: "way/1",
@@ -28,16 +27,20 @@ test("GeoJSON stats emit a JSON snapshot without requiring database configuratio
     for (const kind of ["linear", "areal"]) {
       const features = kind === "linear" ? [feature, feature] : [];
       writeFileSync(
-        join(dataDirectory, `planet-latest_proposed_${kind}.geojson`),
+        `${inputPrefix}_${kind}.geojson`,
         JSON.stringify({ type: "FeatureCollection", features }),
       );
     }
-    const result = spawnSync(process.execPath, [join(import.meta.dir, "stats-osm-geojson.ts")], {
-      cwd: directory,
-      encoding: "utf8",
-      timeout: 10_000,
-      env: { ...process.env, DATABASE_URL: "invalid" },
-    });
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dir, "stats-osm-geojson.ts"), "--input-prefix", inputPrefix],
+      {
+        cwd: directory,
+        encoding: "utf8",
+        timeout: 10_000,
+        env: { ...process.env, DATABASE_URL: "invalid" },
+      },
+    );
 
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
