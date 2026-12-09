@@ -4,24 +4,6 @@ import { submissionBatchSchema } from "./schemas";
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const OVERLAY_ID = "22222222-2222-4222-8222-222222222222";
 
-function validProject() {
-  return {
-    id: PROJECT_ID,
-    name: "Test project",
-    description: null,
-    lat: 48.85,
-    lng: 2.35,
-    proposalDate: null,
-    startDate: null,
-    endDate: null,
-    timelineStatus: "planned" as const,
-    sourceUrl: null,
-    geometry: null,
-    tags: ["rail"],
-    changedFields: ["name"] as const,
-  };
-}
-
 function validOverlay() {
   return {
     id: OVERLAY_ID,
@@ -39,10 +21,9 @@ function validOverlay() {
 }
 
 describe("submission intent contract", () => {
-  test("accepts project patches and overlay intents", () => {
+  test("accepts image edits", () => {
     const result = submissionBatchSchema.safeParse({
       projectId: PROJECT_ID,
-      project: { id: PROJECT_ID, patch: { name: "Updated project" } },
       overlays: [validOverlay()],
       reason: "Correct the published data",
     });
@@ -61,45 +42,16 @@ describe("submission intent contract", () => {
   });
 });
 
-describe("project create and edit contract", () => {
-  test("accepts a complete new project", () => {
-    const result = submissionBatchSchema.safeParse({
-      projectId: PROJECT_ID,
-      project: { id: PROJECT_ID, create: validProject() },
-      overlays: [],
-    });
-    expect(result.success).toBeTrue();
+test.each([
+  { id: PROJECT_ID, create: { name: "New project" } },
+  { id: PROJECT_ID, patch: { name: "Updated project" } },
+])("rejects legacy project write %o even in an image batch", function rejectProjectWrite(project) {
+  const result = submissionBatchSchema.safeParse({
+    projectId: PROJECT_ID,
+    project,
+    overlays: [validOverlay()],
   });
-  test.each(["Short", "", null])("rejects invalid name %p when creating", (name) => {
-    const result = submissionBatchSchema.safeParse({
-      projectId: PROJECT_ID,
-      project: { id: PROJECT_ID, create: { ...validProject(), name } },
-      overlays: [],
-    });
-    expect(result.success).toBeFalse();
-  });
-  test.each([
-    { name: "Short" },
-    { name: "" },
-    { description: "x".repeat(2001) },
-    { sourceUrl: "ftp://example.com" },
-    { name: undefined },
-    {},
-    { lat: 48 },
-  ])("rejects invalid edit %p", (patch) => {
-    const result = submissionBatchSchema.safeParse({
-      projectId: PROJECT_ID,
-      project: { id: PROJECT_ID, patch },
-      overlays: [],
-    });
-    expect(result.success).toBeFalse();
-  });
-  test("does not inject defaults or untouched fields into patches", () => {
-    const result = submissionBatchSchema.parse({
-      projectId: PROJECT_ID,
-      project: { id: PROJECT_ID, patch: { description: "A correction" } },
-      overlays: [],
-    });
-    expect(result.project).toEqual({ id: PROJECT_ID, patch: { description: "A correction" } });
-  });
+  expect(result.error?.issues[0]?.message).toBe(
+    "Project edits are published through the OpenStreetMap editor",
+  );
 });

@@ -1,15 +1,16 @@
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { defineStore, acceptHMRUpdate } from "pinia";
-import { computed, onScopeDispose, reactive, ref } from "vue";
+import { computed, onScopeDispose, reactive, shallowReactive, shallowRef, watch } from "vue";
 import { trpc } from "@/client";
 import { useAuthStore } from "@/stores/authStore";
+import { useImageStore } from "@/stores/imageStore";
+import { changeRequestsFromWire } from "@/services/changes/changeRequestData";
 import { overlayWireToData } from "@/utils/typeFactories";
 import { buildImageUrl } from "@/utils/imageUrl";
-import {
-  getEditModeDefaultCaption,
-  getEditModeRestingCorners,
-} from "@/services/overlay/defaultState";
-import { isValidQuad } from "@/services/overlay/transform";
+import { getDraftDefaultCaption, getDraftRestingCorners } from "@/services/overlay/defaultState";
+import { isValidQuad, sameCorners } from "@/services/overlay/transform";
+import { OverlayHistory } from "@/services/overlay/overlayHistory";
+import { createSharedRequests } from "@/utils/sharedRequests";
 import type {
   BackendOverlayData,
   LatLng,
@@ -20,11 +21,9 @@ import type {
   TileOverlayData,
 } from "@/types/index";
 
-type OverlayDraft = Partial<
-  Pick<OverlayObject, "caption" | "history" | "redoStack" | "showApprovedPosition">
-> & {
-  base?: RuntimeOverlayData;
-};
+type EditFields = Partial<Pick<OverlayObject, "caption" | "history" | "showApprovedPosition">>;
+type Upload = RuntimeOverlayData & { status: null; imageUrl: string };
+type OverlayDraft = EditFields & ({ kind: "upload"; source: Upload } | { kind: "edit" });
 
 function makeHistoryState(
   corners: LatLng[],
@@ -34,186 +33,157 @@ function makeHistoryState(
   return { corners: corners.map((c) => ({ lat: c.lat, lng: c.lng })), imageUrl, cropRect };
 }
 
-function toRuntimeOverlayData(overlay: OverlayObject): RuntimeOverlayData {
-  const {
-    imageUrl: _imageUrl,
-    history: _history,
-    redoStack: _redoStack,
-    showApprovedPosition: _showApprovedPosition,
-    ...data
-  } = overlay;
-  return data;
+function sameCropRect(a: NormalizedRect | undefined, b: NormalizedRect | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.u0 === b.u0 && a.u1 === b.u1 && a.v0 === b.v0 && a.v1 === b.v1;
 }
 
 export const useOverlayStore = defineStore("overlay", () => {
   const submissionStore = useSubmissionStore();
   const authStore = useAuthStore();
-  const pendingDetails = new Map<
-    string,
-    { controller: AbortController; promise: Promise<OverlayObject | null> }
-  >();
-  const persistedOverlays = ref<Record<string, BackendOverlayData>>({});
-  const tileOverlays = ref<Record<string, TileOverlayData>>({});
-  const selectedTileOverlay = ref<TileOverlayData | null>(null);
-  const overlayDrafts = ref<Record<string, OverlayDraft>>({});
+  const images = useImageStore();
+  const detailRequests = createSharedRequests<OverlayObject>();
+  const tileOverlayIds = shallowRef<ReadonlySet<string>>(new Set());
+  const drafts = shallowReactive(new Map<string, OverlayDraft>());
+  const draftIds = computed(() => [...drafts.keys()]);
   // Persist through map remounts and source rebuilds; reset with the user's overlay state.
   const frontOverlayIds = reactive(new Set<string>());
   const overlayOpacities = reactive(new Map<string, number>());
 
-  function getOverlayById(overlayId: string): OverlayObject | null {
-    const draft = overlayDrafts.value[overlayId];
-    const data =
-      persistedOverlays.value[overlayId] ??
-      draft?.base ??
-      tileOverlays.value[overlayId] ??
-      (selectedTileOverlay.value?.id === overlayId ? selectedTileOverlay.value : undefined);
-    if (!data) return null;
-    const history = draft?.history ?? [];
-    return {
-      ...data,
-      caption: draft?.caption === undefined ? getEditModeDefaultCaption(data) : draft.caption,
-      history,
-      redoStack: draft?.redoStack ?? [],
-      showApprovedPosition: draft?.showApprovedPosition ?? false,
-      imageUrl:
-        history.at(-1)?.imageUrl ??
-        (data.filename.startsWith("data:")
-          ? data.filename
-          : buildImageUrl(data.filename, data.status === "pending" || data.status === null)),
-    };
-  }
+  const overlayIds = computed(() => new Set([...draftIds.value, ...images.mapImageIds]));
 
-  function getEffectiveOverlays() {
-    const ids = new Set([
-      ...Object.keys(tileOverlays.value),
-      ...Object.keys(persistedOverlays.value),
-      ...Object.keys(overlayDrafts.value),
-    ]);
-    if (selectedTileOverlay.value) ids.add(selectedTileOverlay.value.id);
-    const overlays: Record<string, OverlayObject> = {};
-    for (const id of ids) {
-      const overlay = getOverlayById(id);
-      if (overlay) overlays[id] = overlay;
+  // Keep the projection stable until this image's source, draft, or proposal changes.
+  const views = new WeakMap<
+    object,
+    {
+      draft: OverlayDraft | undefined;
+      view: OverlayObject;
     }
-    return overlays;
-  }
+  >();
 
-  const liveOverlays = computed<Record<string, OverlayObject>>(getEffectiveOverlays);
-
-  function addLocalOverlay(overlayId: string, overlay: OverlayObject) {
-    if (submissionStore.isSubmitting) return;
-    overlayDrafts.value[overlayId] = {
-      base: toRuntimeOverlayData(overlay),
-      caption: overlay.caption,
-      history: overlay.history,
-      redoStack: overlay.redoStack,
-      showApprovedPosition: overlay.showApprovedPosition,
+  function getOverlayById(id: string): OverlayObject | null {
+    const draft = drafts.get(id);
+    const upload = draft?.kind === "upload" ? draft.source : undefined;
+    const base = images.getServerOverlay(id) ?? upload;
+    if (!base) return null;
+    const ownProposal = images.getOwnProposal(id);
+    const cached = views.get(base);
+    if (cached && cached.draft === draft && cached.view.ownProposal === ownProposal)
+      return cached.view;
+    const { baselineCaption, baselineCorners } =
+      "placement" in base
+        ? { baselineCaption: base.caption, baselineCorners: base.placement.corners ?? null }
+        : base;
+    const history = draft?.history;
+    const view: OverlayObject = {
+      ...base,
+      baselineCorners,
+      baselineCaption,
+      ownProposal,
+      caption:
+        draft?.caption === undefined
+          ? getDraftDefaultCaption({ baselineCaption, ownProposal })
+          : draft.caption,
+      history,
+      showApprovedPosition: Boolean(draft?.showApprovedPosition && ownProposal),
+      imageUrl:
+        history?.current.imageUrl ??
+        upload?.imageUrl ??
+        (base.filename.startsWith("data:")
+          ? base.filename
+          : buildImageUrl(base.filename, base.status === "pending")),
     };
+    views.set(base, { draft, view });
+    return view;
   }
 
-  function updateOverlayDraft(overlayId: string, updates: OverlayDraft) {
+  function addLocalOverlay(overlay: Upload) {
+    if (submissionStore.isSubmitting) return;
+    drafts.set(overlay.id, {
+      kind: "upload",
+      source: overlay,
+      caption: overlay.caption,
+    });
+  }
+
+  function updateDraft(overlayId: string, updates: EditFields) {
     if (submissionStore.isSubmitting) return;
     const overlay = getOverlayById(overlayId);
     if (!overlay) return;
-    const existing =
-      overlayDrafts.value[overlayId] ??
-      (persistedOverlays.value[overlayId] ? {} : { base: toRuntimeOverlayData(overlay) });
-    overlayDrafts.value[overlayId] = {
-      ...existing,
-      ...updates,
-    };
+    const existing = drafts.get(overlayId) ?? { kind: "edit" };
+    const next = { ...existing, ...updates };
+    if (next.caption === getDraftDefaultCaption(overlay)) next.caption = undefined;
+    drafts.set(overlayId, next);
+  }
+
+  function setCaption(id: string, caption: string | null) {
+    updateDraft(id, { caption });
   }
 
   async function fetchOverlay(
     overlayId: string,
     signal: AbortSignal,
   ): Promise<OverlayObject | null> {
-    const epoch = authStore.getSessionEpoch();
-    const userId = authStore.user?.id;
-    const original = persistedOverlays.value[overlayId];
-    const result = await trpc.overlay.getOverlay.query({ id: overlayId }, { signal });
-    if (signal.aborted || epoch !== authStore.getSessionEpoch() || userId !== authStore.user?.id)
-      return null;
-    // Keep a receipt or moderation update that arrived after this request started.
-    const current = persistedOverlays.value[overlayId];
-    if (current && current !== original && current.version >= result.version)
+    const session = authStore.currentSession();
+    const order = images.beginOwnRequestRead();
+    const original = images.getServerOverlay(overlayId);
+    const {
+      ownRequests: requests,
+      projectName: _projectName,
+      kind,
+      ...result
+    } = await trpc.overlay.getOverlay.query({ id: overlayId }, { signal });
+    if (signal.aborted || !session.isCurrent()) return null;
+    // A render is project-level: it has no footprint and no overlay editor.
+    if (kind === "render") return null;
+    images.applyOwnRequests(overlayId, changeRequestsFromWire(requests), order);
+    const current = images.getServerOverlay(overlayId);
+    if (
+      current !== original &&
+      current?.placement.kind === "detail" &&
+      current.version === result.version
+    ) {
       return getOverlayById(overlayId);
+    }
     return ingestBackendOverlay(overlayWireToData(result));
   }
 
   async function loadOverlay(overlayId: string, force = false): Promise<OverlayObject | null> {
-    if (force) {
-      pendingDetails.get(overlayId)?.controller.abort();
-      pendingDetails.delete(overlayId);
-    }
-    if (
-      (!force && persistedOverlays.value[overlayId]) ||
-      overlayDrafts.value[overlayId]?.base?.status === null
-    )
+    const image = images.getImage(overlayId);
+    if (image === null || image?.kind === "render") return null;
+    if (force) detailRequests.cancel(overlayId);
+    if ((!force && image?.placement.kind === "detail") || drafts.get(overlayId)?.kind === "upload")
       return getOverlayById(overlayId);
-    let request = pendingDetails.get(overlayId);
-    if (!request) {
-      const controller = new AbortController();
-      request = { controller, promise: fetchOverlay(overlayId, controller.signal) };
-      pendingDetails.set(overlayId, request);
-    }
-    try {
-      return await request.promise;
-    } catch (error) {
-      if (request.controller.signal.aborted) return null;
-      throw error;
-    } finally {
-      if (pendingDetails.get(overlayId) === request) pendingDetails.delete(overlayId);
-    }
+    return detailRequests.share(overlayId, (signal) => fetchOverlay(overlayId, signal));
   }
 
-  function updatePersistedOverlay(overlayId: string, updates: Partial<BackendOverlayData>) {
-    const current = persistedOverlays.value[overlayId];
-    if (!current) return;
-    persistedOverlays.value[overlayId] = { ...current, ...updates };
+  function ingestBackendOverlay(data: BackendOverlayData): OverlayObject | null {
+    const {
+      ownProposal: _proposal,
+      baselineCaption: _caption,
+      baselineCorners: corners,
+      ...image
+    } = data;
+    images.ingest({ ...image, kind: "map", placement: { kind: "detail", corners } });
+    return getOverlayById(data.id);
   }
 
-  function ingestBackendOverlay(data: BackendOverlayData, preserveDraft = true): OverlayObject {
-    persistedOverlays.value[data.id] = data;
-    if (!preserveDraft) {
-      // oxlint-disable-next-line no-dynamic-delete
-      delete overlayDrafts.value[data.id];
-    }
-    const overlay = getOverlayById(data.id);
-    if (!overlay) throw new Error(`Failed to cache overlay ${data.id}`);
-    return overlay;
+  function ingestPlacement({
+    baselineCorners: corners,
+    baselineCaption: _caption,
+    ...image
+  }: TileOverlayData): void {
+    images.ingest({ ...image, kind: "map", placement: { kind: "tile", corners } });
   }
 
   function replaceTileOverlays(overlays: ReadonlyMap<string, TileOverlayData>): void {
-    tileOverlays.value = Object.fromEntries(overlays);
+    for (const image of overlays.values()) ingestPlacement(image);
+    tileOverlayIds.value = new Set(overlays.keys());
   }
 
-  function retainSelectedTileOverlay(overlayId: string): void {
-    selectedTileOverlay.value = tileOverlays.value[overlayId] ?? null;
-  }
-
-  function clearSelectedTileOverlay(): void {
-    selectedTileOverlay.value = null;
-  }
-
-  function clearPendingChangeRequest(overlayId: string): void {
-    const overlay = getOverlayById(overlayId);
-    const persisted = persistedOverlays.value[overlayId];
-    if (!overlay || !persisted) return;
-    const captionWasUntouched = overlay.caption === getEditModeDefaultCaption(overlay);
-    updatePersistedOverlay(overlayId, {
-      ownProposal: undefined,
-    });
-    const draftUpdate: OverlayDraft = { showApprovedPosition: false };
-    if (captionWasUntouched) draftUpdate.caption = overlay.baselineCaption;
-    updateOverlayDraft(overlayId, draftUpdate);
-    if (
-      overlay.history.length === 1 &&
-      overlay.redoStack.length === 0 &&
-      overlay.baselineCorners?.length === 4
-    ) {
-      resetHistoryBaseline(overlayId);
-    }
+  function discardDraft(overlayId: string): void {
+    drafts.delete(overlayId);
   }
 
   // Commit a completed gesture or crop. Seed the first undo with the untouched image and the
@@ -228,112 +198,97 @@ export const useOverlayStore = defineStore("overlay", () => {
     const current = makeHistoryState(
       corners,
       image?.imageUrl ?? overlay.imageUrl,
-      image?.cropRect ?? overlay.history.at(-1)?.cropRect,
+      image ? image.cropRect : overlay.history?.current.cropRect,
     );
-    let history = overlay.history;
-    if (history.length === 0) {
-      const resting = getEditModeRestingCorners(overlay);
-      if (isValidQuad(resting)) history = [makeHistoryState(resting, overlay.imageUrl)];
-    }
-    if (JSON.stringify(current) === JSON.stringify(history.at(-1))) return;
-    updateOverlayDraft(overlayId, {
-      history: [...history, current],
-      redoStack: [],
-    });
+    const previous = overlay.history?.current ?? {
+      corners: getDraftRestingCorners(overlay) ?? [],
+      imageUrl: overlay.imageUrl,
+    };
+    if (
+      sameCorners(current.corners, previous.corners) &&
+      current.imageUrl === previous.imageUrl &&
+      sameCropRect(current.cropRect, overlay.history?.current.cropRect)
+    )
+      return;
+    const history = overlay.history ?? OverlayHistory.baseline(previous);
+    updateDraft(overlayId, { history: history.push(current) });
   }
 
   function resetHistoryBaseline(overlayId: string) {
-    const overlay = getOverlayById(overlayId);
-    if (!overlay) return;
-    const corners = getEditModeRestingCorners(overlay);
-    const history = isValidQuad(corners)
-      ? [makeHistoryState(corners, overlay.history[0]?.imageUrl ?? overlay.imageUrl)]
-      : [];
-    updateOverlayDraft(overlayId, {
-      history,
-      redoStack: [],
-    });
+    updateDraft(overlayId, { history: undefined });
   }
 
-  function undoHistory(overlayId: string): OverlayHistoryState | null {
+  function comparePosition(overlayId: string, showApprovedPosition: boolean): void {
+    updateDraft(overlayId, { showApprovedPosition, history: undefined });
+  }
+
+  function resetUneditedPositionComparison(overlayId: string): void {
+    const overlay = getOverlayById(overlayId);
+    if (overlay?.showApprovedPosition && !overlay.history) {
+      comparePosition(overlayId, false);
+    }
+  }
+
+  function stepHistory(id: string, direction: "undo" | "redo"): OverlayHistoryState | null {
     if (submissionStore.isSubmitting) return null;
-    const overlay = getOverlayById(overlayId);
-    if (!overlay || overlay.history.length <= 1) return null;
-    const history = overlay.history.slice(0, -1);
-    const current = overlay.history.at(-1);
-    const target = history.at(-1);
-    if (!current || !target) return null;
-    updateOverlayDraft(overlayId, {
-      history,
-      redoStack: [...overlay.redoStack, current],
-    });
-    return target;
+    const history = getOverlayById(id)?.history?.[direction]();
+    if (!history) return null;
+    updateDraft(id, { history });
+    return history.current;
   }
 
-  function redoHistory(overlayId: string): OverlayHistoryState | null {
-    if (submissionStore.isSubmitting) return null;
-    const overlay = getOverlayById(overlayId);
-    const target = overlay?.redoStack.at(-1);
-    if (!overlay || !target) return null;
-    updateOverlayDraft(overlayId, {
-      history: [...overlay.history, target],
-      redoStack: overlay.redoStack.slice(0, -1),
-    });
-    return target;
-  }
-
-  function removeOverlay(overlayId: string): void {
-    pendingDetails.get(overlayId)?.controller.abort();
-    pendingDetails.delete(overlayId);
-    // oxlint-disable-next-line no-dynamic-delete
-    delete persistedOverlays.value[overlayId];
-    // oxlint-disable-next-line no-dynamic-delete
-    delete tileOverlays.value[overlayId];
-    // oxlint-disable-next-line no-dynamic-delete
-    delete overlayDrafts.value[overlayId];
-    if (selectedTileOverlay.value?.id === overlayId) clearSelectedTileOverlay();
+  function removeOverlay(overlayId: string, deleted = false): void {
+    detailRequests.cancel(overlayId);
+    if (tileOverlayIds.value.has(overlayId)) {
+      const next = new Set(tileOverlayIds.value);
+      next.delete(overlayId);
+      tileOverlayIds.value = next;
+    }
+    discardDraft(overlayId);
+    images.removeImage(overlayId, deleted);
     frontOverlayIds.delete(overlayId);
     overlayOpacities.delete(overlayId);
   }
 
-  function clearLiveOverlays() {
-    persistedOverlays.value = {};
-    tileOverlays.value = {};
-    clearSelectedTileOverlay();
-    overlayDrafts.value = {};
-  }
-
   function clearAllState() {
-    for (const request of pendingDetails.values()) request.controller.abort();
-    pendingDetails.clear();
-    clearLiveOverlays();
+    detailRequests.cancelAll();
+    tileOverlayIds.value = new Set();
+    drafts.clear();
     frontOverlayIds.clear();
     overlayOpacities.clear();
   }
 
+  watch(
+    () => authStore.user?.id,
+    (_, previous) => {
+      if (!previous) return;
+      detailRequests.cancelAll();
+      drafts.clear();
+    },
+    { flush: "sync" },
+  );
+
   onScopeDispose(clearAllState);
 
   return {
-    persistedOverlays,
-    tileOverlays,
-    overlayDrafts,
-    liveOverlays,
+    tileOverlayIds,
+    draftIds,
+    overlayIds,
     frontOverlayIds,
     overlayOpacities,
     getOverlayById,
     loadOverlay,
     addLocalOverlay,
-    updateOverlayDraft,
-    updatePersistedOverlay,
+    setCaption,
     ingestBackendOverlay,
     replaceTileOverlays,
-    retainSelectedTileOverlay,
-    clearSelectedTileOverlay,
-    clearPendingChangeRequest,
+    ingestPlacement,
+    discardDraft,
     commitOverlayEdit,
     resetHistoryBaseline,
-    undoHistory,
-    redoHistory,
+    comparePosition,
+    resetUneditedPositionComparison,
+    stepHistory,
     removeOverlay,
     clearAllState,
   };

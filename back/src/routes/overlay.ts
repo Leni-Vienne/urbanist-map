@@ -1,9 +1,10 @@
 import { publicProcedure, loggedInProcedure, router, TRPCError } from "../trpc";
 import * as z from "zod";
-import { overlays } from "../db/schema";
-import { eq, and } from "drizzle-orm";
+import { changeRequests, overlays } from "../db/schema";
+import { eq, and, inArray } from "drizzle-orm";
 import { db } from "../database";
 import { buildOverlayQuery, buildOverlayVisibilityCondition } from "../db/helpers";
+import { getMyChangeRequests } from "../db/changeRequests";
 import { deleteLocalImages } from "../lib/imageCleanup";
 import { deleteUnclaimedImage } from "../services/cleanupService";
 
@@ -22,7 +23,18 @@ export const overlayRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Overlay not found" });
       }
 
-      return overlay;
+      const ownRequests =
+        ctx.user && overlay.kind === "map"
+          ? await getMyChangeRequests(
+              db,
+              ctx.user.id,
+              and(
+                eq(changeRequests.entityId, overlay.id),
+                inArray(changeRequests.status, ["pending", "conflicted"]),
+              ),
+            )
+          : [];
+      return { ...overlay, ownRequests };
     } catch (error) {
       if (error instanceof TRPCError) throw error;
       console.error("Error fetching overlay:", error);

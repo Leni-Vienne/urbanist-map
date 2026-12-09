@@ -1,11 +1,6 @@
 import type { SeoLocation, SeoProject, SeoProjectResponse } from "../../shared/types/seo";
-import { formatProjectDateRangeParts } from "../../shared/projectDates";
-import {
-  fields as englishFields,
-  project as englishProject,
-  tags as englishTagLabels,
-  timelineStatus as englishTimelineLabels,
-} from "../../front/src/locales/messages/en.json";
+import { formatProjectDate } from "../../shared/projectDates";
+import english from "../../front/src/locales/messages/en.json";
 
 interface PagesContext {
   request: Request;
@@ -55,20 +50,12 @@ function stripDefaultSeoTags(html: string): string {
 }
 
 // Plain message data is shared even though the Pages Function is bundled separately from Vue.
-const TIMELINE_STATUS_LABELS = new Map<string, string>(Object.entries(englishTimelineLabels));
-const TAG_LABELS = new Map<string, string>(Object.entries(englishTagLabels));
+const TIMELINE_STATUS_LABELS = new Map<string, string>(Object.entries(english.timelineStatus));
+const TAG_LABELS = new Map<string, string>(Object.entries(english.tags));
 
-function resolveSeoDateLabel(data: Partial<SeoProject>): string {
-  const labels = new Map<string, string>(
-    Object.entries({
-      "project.proposalDate": "Proposed",
-      "project.period": "",
-      "project.startDate": "Starts",
-      "project.estimatedCompletion": "Estimated completion",
-    }),
-  );
-  const result = formatProjectDateRangeParts(data, (key) => labels.get(key) ?? "", "en-US");
-  return result ? [result.label, result.value].filter(Boolean).join(" ") : "";
+interface DateFact {
+  label: string;
+  value: string;
 }
 
 // Build the schema.org Place JSON-LD string, including the timeline stage/dates as PropertyValue
@@ -81,12 +68,12 @@ function buildJsonLd(
   image: string | undefined,
   locationLabel: string | null,
   statusLabel: string | null,
-  dateLabel: string,
+  dates: DateFact[],
   tags: string[],
 ): string {
   const additionalProperty = [
     statusLabel ? { "@type": "PropertyValue", name: "Timeline status", value: statusLabel } : null,
-    dateLabel ? { "@type": "PropertyValue", name: "Timeline", value: dateLabel } : null,
+    ...dates.map(({ label, value }) => ({ "@type": "PropertyValue", name: label, value })),
   ].filter(Boolean);
 
   const hasCoordinates =
@@ -122,14 +109,14 @@ function buildJsonLd(
 function buildProjectFacts(
   locationLabel: string | null,
   statusLabel: string | null,
-  dateLabel: string,
+  dates: DateFact[],
   tags: string[],
 ): string {
   const rows = [
-    locationLabel ? `<li>${englishProject.location}: ${escapeHtml(locationLabel)}</li>` : "",
-    statusLabel ? `<li>${englishFields.timelineStatus}: ${escapeHtml(statusLabel)}</li>` : "",
-    dateLabel ? `<li>${englishProject.period}: ${escapeHtml(dateLabel)}</li>` : "",
-    tags.length > 0 ? `<li>${englishFields.tags}: ${escapeHtml(tags.join(", "))}</li>` : "",
+    locationLabel ? `<li>${english.project.location}: ${escapeHtml(locationLabel)}</li>` : "",
+    statusLabel ? `<li>${english.fields.timelineStatus}: ${escapeHtml(statusLabel)}</li>` : "",
+    ...dates.map(({ label, value }) => `<li>${escapeHtml(label)}: ${escapeHtml(value)}</li>`),
+    tags.length > 0 ? `<li>${english.fields.tags}: ${escapeHtml(tags.join(", "))}</li>` : "",
   ].filter(Boolean);
   return rows.length > 0 ? `<ul>${rows.join("")}</ul>` : "";
 }
@@ -205,7 +192,10 @@ function buildLiveTags(data: Partial<SeoProject>): SeoTags {
   const statusLabel = data.timelineStatus
     ? (TIMELINE_STATUS_LABELS.get(data.timelineStatus) ?? null)
     : null;
-  const dateLabel = resolveSeoDateLabel(data);
+  const dates = (data.dates ?? []).map(({ key, value }) => ({
+    label: english.project.dates[key],
+    value: formatProjectDate(value, "en-US"),
+  }));
   const tags = (data.tags ?? [])
     .filter((tag): tag is string => typeof tag === "string" && tag.length > 0)
     .map((tag) => TAG_LABELS.get(tag) ?? tag);
@@ -227,7 +217,7 @@ function buildLiveTags(data: Partial<SeoProject>): SeoTags {
     projectImage,
     locationLabel,
     statusLabel,
-    dateLabel,
+    dates,
     tags,
   );
 
@@ -264,8 +254,8 @@ function buildLiveTags(data: Partial<SeoProject>): SeoTags {
     `<article id="project-summary" lang="en">`,
     `<h1>${escapeHtml(name)}</h1>`,
     `<p>${escapeHtml(description)}</p>`,
-    buildProjectFacts(locationLabel, statusLabel, dateLabel, tags),
-    source ? `<p><a href="${escapeHtml(source)}">${englishProject.sourceUrl}</a></p>` : "",
+    buildProjectFacts(locationLabel, statusLabel, dates, tags),
+    source ? `<p><a href="${escapeHtml(source)}">${english.project.sourceUrl}</a></p>` : "",
     `<p><a href="/">Urbanist Map</a></p>`,
     `</article>`,
   ].join("\n");

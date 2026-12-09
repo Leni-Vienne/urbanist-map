@@ -7,33 +7,28 @@ import * as z from "zod";
 const uploadErrorSchema = z.object({ error: z.string() });
 const uploadResultSchema = z.object({ filename: z.string().min(1) });
 
-const pendingUploads = new WeakMap<
-  File,
-  { epoch: number; userId?: string; request: Promise<string> }
->();
+const pendingUploads = new WeakMap<File, { isCurrent: () => boolean; request: Promise<string> }>();
 let uploadQueue = Promise.resolve();
 
 // Upload an image file to local storage and return its stored filename. Images migrate to R2
 // only after moderator approval, mirroring the overlay flow. Throws a translated Error on failure.
 export async function uploadImageFile(file: File): Promise<string> {
-  const auth = useAuthStore();
-  const epoch = auth.getSessionEpoch();
-  const userId = auth.user?.id;
+  const session = useAuthStore().currentSession();
   const cached = pendingUploads.get(file);
-  if (cached?.epoch === epoch && cached.userId === userId) return cached.request;
+  if (cached?.isCurrent()) return cached.request;
   // The single backend processes one upload at a time. Preserve batch submissions without
   // sending competing uploads, and never send queued file bytes after an account switch.
   const request = uploadQueue.then(() => {
-    if (auth.getSessionEpoch() !== epoch || auth.user?.id !== userId) {
+    if (!session.isCurrent()) {
       throw new Error(t("upload.error.uploadFailed"));
     }
-    return upload(file);
+    return upload(file, session.signal);
   });
   uploadQueue = request.then(
     () => undefined,
     () => undefined,
   );
-  pendingUploads.set(file, { epoch, userId, request });
+  pendingUploads.set(file, { isCurrent: session.isCurrent, request });
   try {
     return await request;
   } finally {
@@ -42,7 +37,7 @@ export async function uploadImageFile(file: File): Promise<string> {
   }
 }
 
-async function upload(file: File): Promise<string> {
+async function upload(file: File, signal: AbortSignal): Promise<string> {
   if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
     throw new Error(t("upload.fileTooLarge", { maxSize: MAX_UPLOAD_FILE_SIZE_MB }));
   }
@@ -54,6 +49,7 @@ async function upload(file: File): Promise<string> {
     method: "POST",
     body: formData,
     credentials: "include",
+    signal,
   });
 
   if (!response.ok) {

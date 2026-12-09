@@ -1,36 +1,6 @@
 <template>
   <div ref="explorePanel" class="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
     <div
-      v-if="showDesktopDetail"
-      id="explore-project-details"
-      class="explore-detail-section"
-      :style="{ flexBasis: `${detailHeight}px` }"
-    >
-      <ProjectDetailPanel @content-height="fitDetailHeight" />
-    </div>
-    <div
-      v-if="showDesktopDetail"
-      class="explore-detail-divider"
-      :style="{ flexBasis: `${DETAIL_DIVIDER_HEIGHT}px` }"
-      role="separator"
-      tabindex="0"
-      aria-orientation="horizontal"
-      aria-controls="explore-project-details"
-      :aria-label="t('project.resizeDetails')"
-      :aria-valuemin="Math.round(minDetailHeight)"
-      :aria-valuemax="Math.round(maxDetailHeight)"
-      :aria-valuenow="Math.round(detailHeight)"
-      :title="t('project.resizeDetails')"
-      @pointerdown="startDetailResize"
-      @pointermove="resizeDetail"
-      @pointerup="finishDetailResize"
-      @pointercancel="finishDetailResize"
-      @lostpointercapture="finishDetailResize"
-      @keydown="handleDetailResizeKey"
-      @dblclick="resetDetailHeight"
-    ></div>
-
-    <div
       v-if="hasFeedFilters"
       class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-surface px-2 py-2"
     >
@@ -106,7 +76,7 @@
           },
           option: { class: 'p-0! rounded-none!', 'aria-setsize': hasMore ? -1 : rows.length },
           virtualScroller: {
-            root: { class: 'contribution-scroll-area h-full! overscroll-contain' },
+            root: { class: 'contribution-scroll-area panel-scrollbar h-full! overscroll-contain' },
           },
         }"
         @change="handleRowChange"
@@ -119,36 +89,14 @@
             @mouseenter="handleContributionHover(row.contribution, row.color)"
             @mouseleave="clearContributionHover(row.contribution.id)"
           >
-            <div
-              class="contribution-thumbnail w-13 h-13 md:w-15 md:h-15 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
-              :style="{ '--thumbnail-color': row.color }"
-              :class="{
-                'border border-surface': row.thumbnailUrl && !imageErrors[row.contribution.id],
-              }"
-            >
-              <img
-                v-if="row.thumbnailUrl && !imageErrors[row.contribution.id]"
-                :src="row.thumbnailUrl"
-                class="w-full h-full object-cover"
-                alt=""
-                :crossorigin="row.crossorigin"
-                @error="() => handleImageError(row.contribution.id)"
-              />
-              <component
-                :is="row.icon"
-                v-else-if="row.icon"
-                class="w-7 h-7 md:w-8 md:h-8"
-                :style="{ color: row.color }"
-                :stroke-width="1.5"
-              />
-              <ShapeThumbnail
-                v-else-if="row.shape"
-                :geometry="row.shape"
-                class="w-11 h-11 md:w-13 md:h-13"
-                :style="{ color: row.color }"
-              />
-              <i v-else class="pi pi-image text-2xl text-muted-color"></i>
-            </div>
+            <img
+              v-if="row.thumbnailUrl && !imageErrors[row.contribution.id]"
+              :src="row.thumbnailUrl"
+              class="size-13 shrink-0 rounded-lg border border-surface object-cover min-[769px]:size-15"
+              alt=""
+              :crossorigin="row.crossorigin"
+              @error="handleImageError(row.contribution.id)"
+            />
 
             <!-- Contribution info -->
             <div class="flex-1 min-w-0">
@@ -158,14 +106,21 @@
               >
                 {{ row.title }}
               </h2>
-              <div class="flex items-baseline gap-2 text-[13px] text-muted-color">
-                <span v-if="row.subtitle" class="min-w-0 flex-1 truncate">
-                  {{ row.subtitle }}
+              <p
+                v-if="row.tag || row.subtitle"
+                class="flex min-w-0 items-center gap-2 text-[13px] text-muted-color"
+              >
+                <span v-if="row.tag" class="flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5">
+                  <ProjectTagIcon
+                    :tag="row.tag"
+                    :style="{ color: row.color }"
+                    class="size-3.5 shrink-0 text-sm!"
+                  />
+                  <span class="truncate">{{ row.tagLabel }}</span>
                 </span>
-                <span class="shrink-0 whitespace-nowrap">
-                  {{ formatRelativeTime(row.contribution.updatedAt, t) }}
-                </span>
-              </div>
+                |
+                <span v-if="row.subtitle" class="min-w-0 truncate">{{ row.subtitle }}</span>
+              </p>
             </div>
           </div>
         </template>
@@ -243,11 +198,8 @@
 <script setup lang="ts">
 import {
   computed,
-  defineAsyncComponent,
   nextTick,
   onBeforeUnmount,
-  onMounted,
-  ref,
   useTemplateRef,
   type ComponentPublicInstance,
   watch,
@@ -264,24 +216,21 @@ import {
   type ActiveFilter,
 } from "@/services/core/filters";
 import { buildThumbnailUrl, imageRequiresCredentials } from "@/utils/imageUrl";
-import { getProjectTagIcon, getProjectTagColor } from "@/constants/projectTags";
-import ShapeThumbnail from "@/components/common/ShapeThumbnail.vue";
+import { getProjectTagColor } from "@/constants/projectTags";
 import PanelEmptyState from "@/components/common/PanelEmptyState.vue";
-import { formatRelativeTime } from "@/utils/dateFormat";
+import ProjectTagIcon from "@/components/common/ProjectTagIcon.vue";
 import { boundaryLocationParts, formatBoundaryLocation } from "@/utils/locationDisplay";
 import { useImageErrors } from "@/composables/ui/useImageErrors";
-import { useDetailPanel } from "@/composables/layout/useDetailPanel";
 import { useFocusStore, type FocusTarget } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
 import { isMobile } from "@/services/core/viewport";
 
 import { useScrollAnchor } from "@/composables/ui/useScrollAnchor";
-import {
-  navigateToProject,
-  navigateToProjectBounds,
-} from "@/services/navigation/projectNavigation";
+import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import type { LatestContribution } from "@/types/index";
-import { handleOverlayClickNavigation } from "@/services/overlay/clickHandler";
+import { selectAndCenterOverlay } from "@/services/overlay/navigation";
+import { isValidQuad } from "@/services/overlay/transform";
+import { overlayWireToData } from "@/utils/typeFactories";
 import { getMapOrNull } from "@/services/core/map";
 
 import { LngLatBounds, Marker } from "maplibre-gl";
@@ -300,161 +249,11 @@ const {
 } = storeToRefs(feedStore);
 const { activateLatestContributions, loadMoreLatestContributions, clearMapArea } = feedStore;
 
-const ProjectDetailPanel = defineAsyncComponent(() => import("./ProjectDetailPanel.vue"));
-
 const { t, te, locale } = useI18n();
 const uiStore = useUiStore();
 const focusStore = useFocusStore();
-const { detailVisible } = useDetailPanel();
-const showDesktopDetail = computed(() => detailVisible.value && !isMobile.value);
-
-const DEFAULT_DETAIL_HEIGHT = 240;
-const DETAIL_DIVIDER_HEIGHT = 8;
-const MIN_LIST_HEIGHT = 160;
+const { detailVisible } = storeToRefs(uiStore);
 const explorePanel = useTemplateRef<HTMLElement>("explorePanel");
-
-const panelHeight = ref(0);
-const manualDetailHeight = ref(DEFAULT_DETAIL_HEIGHT);
-const detailFit = ref<{
-  rowId: string | null;
-  limit: number;
-  height: number;
-  fitting: boolean;
-} | null>(null);
-const availableHeight = computed(() => Math.max(0, panelHeight.value - DETAIL_DIVIDER_HEIGHT));
-// On very short windows, share the available space rather than overflowing the sidebar.
-const minDetailHeight = computed(() => Math.min(120, availableHeight.value / 2));
-const maxDetailHeight = computed(() =>
-  Math.max(minDetailHeight.value, availableHeight.value - MIN_LIST_HEIGHT),
-);
-// Clamp only the rendered height; a shorter window must not overwrite the manually set height.
-const detailHeight = computed(() =>
-  Math.min(
-    maxDetailHeight.value,
-    Math.max(minDetailHeight.value, detailFit.value?.height ?? manualDetailHeight.value),
-  ),
-);
-let detailResize: { pointerId: number; startY: number; startHeight: number } | null = null;
-let panelObserver: ResizeObserver | null = null;
-
-function clearDetailFit(): void {
-  detailFit.value = null;
-}
-
-function fitDetailHeight(height: number): void {
-  if (!detailFit.value?.fitting || detailFit.value.limit < minDetailHeight.value) return;
-  detailFit.value.height = Math.min(height, detailFit.value.limit);
-}
-
-function stopDetailFit(): void {
-  if (detailFit.value) detailFit.value.fitting = false;
-}
-
-function startDetailFit(rowId: string | null, limit: number): void {
-  // Keep the open panel steady until the next project's content can be measured.
-  const initialHeight = showDesktopDetail.value ? detailHeight.value : manualDetailHeight.value;
-  detailFit.value = {
-    rowId,
-    limit,
-    height: limit < minDetailHeight.value ? initialHeight : Math.min(initialHeight, limit),
-    fitting: true,
-  };
-}
-
-function startRowDetailFit(rowId: string, element: HTMLElement): void {
-  const area = scrollAreaRef.value;
-  if (!area) return;
-  // Controls and feed notices already sit above the scroll area. Leave 8px between its
-  // new top and the clicked row, accounting for an existing detail or a new divider.
-  const limit =
-    element.getBoundingClientRect().top -
-    area.getBoundingClientRect().top +
-    (showDesktopDetail.value ? detailHeight.value : -DETAIL_DIVIDER_HEIGHT) -
-    8;
-  startDetailFit(rowId, limit);
-}
-
-function resetDetailHeight(): void {
-  clearDetailFit();
-  manualDetailHeight.value = DEFAULT_DETAIL_HEIGHT;
-}
-
-function observePanelHeight(): void {
-  const panel = explorePanel.value;
-  if (!panel) return;
-  panelHeight.value = panel.clientHeight;
-  panelObserver = new ResizeObserver(() => {
-    panelHeight.value = panel.clientHeight;
-  });
-  panelObserver.observe(panel);
-}
-
-function setDetailHeight(height: number): void {
-  clearDetailFit();
-  manualDetailHeight.value = Math.min(
-    maxDetailHeight.value,
-    Math.max(minDetailHeight.value, height),
-  );
-}
-
-function startDetailResize(event: PointerEvent): void {
-  if (!event.isPrimary || event.button !== 0 || !(event.currentTarget instanceof HTMLElement)) {
-    return;
-  }
-  event.preventDefault();
-  event.currentTarget.focus();
-  event.currentTarget.setPointerCapture(event.pointerId);
-  detailResize = {
-    pointerId: event.pointerId,
-    startY: event.clientY,
-    startHeight: detailHeight.value,
-  };
-}
-
-function resizeDetail(event: PointerEvent): void {
-  if (!detailResize || detailResize.pointerId !== event.pointerId) return;
-  setDetailHeight(detailResize.startHeight + event.clientY - detailResize.startY);
-}
-
-function finishDetailResize(event: PointerEvent): void {
-  if (!detailResize || detailResize.pointerId !== event.pointerId) return;
-  detailResize = null;
-}
-
-function handleDetailResizeKey(event: KeyboardEvent): void {
-  switch (event.key) {
-    case "ArrowUp":
-      setDetailHeight(detailHeight.value - 20);
-      break;
-    case "ArrowDown":
-      setDetailHeight(detailHeight.value + 20);
-      break;
-    case "Home":
-      setDetailHeight(minDetailHeight.value);
-      break;
-    case "End":
-      setDetailHeight(maxDetailHeight.value);
-      break;
-    default:
-      return;
-  }
-  event.preventDefault();
-}
-
-onMounted(observePanelHeight);
-
-// Content fitting also applies to map selections, which have no row to anchor.
-// Freeze the measured height at the next interaction, just as scroll anchoring does.
-const detailFitInput = new AbortController();
-onMounted(() => {
-  for (const event of ["pointerdown", "wheel", "touchstart", "keydown"]) {
-    document.addEventListener(event, stopDetailFit, {
-      capture: true,
-      passive: true,
-      signal: detailFitInput.signal,
-    });
-  }
-});
 
 const { imageErrors, handleImageError } = useImageErrors();
 
@@ -466,19 +265,6 @@ const hasNarrowedQuery = computed(() => hasFeedFilters.value || !isOsmIncluded.v
 // Applied-filter pill, shared by the map-area chip and the per-filter chips.
 const filterChipClass =
   "inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-full text-xs font-medium bg-(--p-content-hover-background) text-color border border-surface cursor-pointer transition-colors duration-150 hover:bg-black/5 dark:hover:bg-white/10";
-
-// A shaped standalone that carries only the generic "construction" tag prefers its geometry over the
-// generic tag icon, so returning null lets the shape thumbnail render instead.
-function getThumbnailIcon(contribution: LatestContribution) {
-  if (
-    contribution.type === "standalone" &&
-    contribution.shape &&
-    contribution.tags[0] === "construction"
-  ) {
-    return null;
-  }
-  return getProjectTagIcon(contribution.tags);
-}
 
 // A nameless contribution is identified by where it is: the deepest known place becomes its title
 // and the rest of the breadcrumb its subtitle. Only one that is nameless and placeless falls back
@@ -501,15 +287,14 @@ function getHeadings(contribution: LatestContribution) {
     };
   }
   const fallback =
-    targetOf(contribution)?.kind === "overlay" ? "overlay.untitled" : "project.unnamed";
+    targetOf(contribution).kind === "overlay" ? "overlay.untitled" : "project.unnamed";
   return { title: t(fallback), isPlaceholder: true, subtitle: t("project.noLocation") };
 }
 
-// Resolve the thumbnail URL, crossorigin flag, headings, category icon, tag color and shape once
-// per contribution, instead of recomputing them several times each in the template.
 const rows = computed(() =>
   contributions.value.map((contribution) => {
-    const filename = contribution.type === "overlay" ? contribution.filename : null;
+    const { filename } = contribution;
+    const tag = contribution.tags[0];
     const thumbnailUrl = filename ? buildThumbnailUrl(filename) : null;
     const { title, isPlaceholder, subtitle } = getHeadings(contribution);
     return {
@@ -517,10 +302,10 @@ const rows = computed(() =>
       thumbnailUrl,
       title,
       subtitle,
+      tag,
+      tagLabel: tag && (te(`tags.${tag}`) ? t(`tags.${tag}`) : tag),
       isPlaceholderTitle: isPlaceholder,
-      icon: getThumbnailIcon(contribution),
       color: getProjectTagColor(contribution.tags),
-      shape: contribution.type === "standalone" ? contribution.shape : null,
       crossorigin:
         thumbnailUrl && imageRequiresCredentials(thumbnailUrl)
           ? ("use-credentials" as const)
@@ -559,34 +344,45 @@ function filterLabel(filter: ActiveFilter): string {
   }
 }
 
-// Where a feed row points: a standalone project (its own id is the project id), a map overlay
-// (navigated and highlighted as an overlay, with its parent project id alongside), or the project a
-// non-georeferenced render belongs to. Null when a render has no parent project.
-function targetOf(contribution: LatestContribution): FocusTarget | null {
-  if (contribution.type === "overlay" && contribution.kind === "map") {
-    return { kind: "overlay", overlayId: contribution.id, projectId: contribution.projectId };
+function targetOf(contribution: LatestContribution): FocusTarget {
+  const { projectId } = contribution;
+  if (contribution.type === "overlay") {
+    if (contribution.kind === "map" && isValidQuad(contribution.corners))
+      return { kind: "overlay", overlayId: contribution.id, projectId };
+    if (contribution.kind === "render") return { kind: "project", projectId, media: "render" };
   }
-  const projectId = contribution.type === "overlay" ? contribution.projectId : contribution.id;
-  return projectId ? { kind: "project", projectId } : null;
+  return { kind: "project", projectId };
 }
 
-async function handleContributionClick(contribution: LatestContribution) {
+function handleContributionClick(contribution: LatestContribution) {
   if (isMobile.value) {
     clearContributionHover();
   }
 
-  const target = targetOf(contribution);
-  if (!target) return;
-  if (target.kind === "overlay") {
-    await handleOverlayClickNavigation(contribution);
+  if (
+    contribution.type === "overlay" &&
+    contribution.kind === "map" &&
+    isValidQuad(contribution.corners)
+  ) {
+    const { id, filename, projectId, caption, corners, version } = contribution;
+    selectAndCenterOverlay(
+      overlayWireToData({
+        id,
+        filename,
+        projectId,
+        caption,
+        corners,
+        version,
+        status: "approved" as const,
+      }),
+    );
     return;
   }
-  if (contribution.geometryBbox) {
-    const { minLat, maxLat, minLng, maxLng } = contribution.geometryBbox;
-    const bounds = new LngLatBounds([minLng, minLat], [maxLng, maxLat]);
-    navigateToProjectBounds(bounds, target.projectId);
-  } else if (typeof contribution.lat === "number" && typeof contribution.lng === "number") {
-    navigateToProject(contribution.lat, contribution.lng, target.projectId);
+  const media =
+    contribution.type === "overlay" && contribution.kind === "render" ? "render" : undefined;
+  focusStore.selectProject(contribution.projectId, media);
+  if (contribution.bounds) {
+    mobileAwareFlyToBounds(new LngLatBounds(contribution.bounds), { maxZoom: 18 });
   }
 }
 
@@ -594,7 +390,6 @@ async function handleContributionClick(contribution: LatestContribution) {
 // describes. An overlay selection carries its parent project id too, so match on the row's own kind.
 function isSelectedRow(contribution: LatestContribution): boolean {
   const target = targetOf(contribution);
-  if (!target) return false;
   if (target.kind === "overlay") return target.overlayId === focusStore.selectedOverlayId;
   return target.projectId === focusStore.selectedProjectId;
 }
@@ -657,20 +452,6 @@ const selectedRowId = computed(
   () => rows.value.find((row) => isSelectedRow(row.contribution))?.contribution.id ?? null,
 );
 
-function fitSelectedDetail(): void {
-  if (!showDesktopDetail.value) {
-    clearDetailFit();
-    return;
-  }
-  const row = rows.value.find((item) => item.contribution.id === detailFit.value?.rowId);
-  if (detailFit.value?.fitting && row && isSelectedRow(row.contribution)) return;
-  clearAnchor();
-  // Map and direct-link selections can use all the space allowed by maxDetailHeight.
-  startDetailFit(null, Infinity);
-}
-
-watch([() => focusStore.selection, showDesktopDetail], fitSelectedDetail, { immediate: true });
-
 const virtualScrollerOptions = computed(() => ({
   itemSize: isMobile.value ? 68 : 76,
   numToleratedItems: 5,
@@ -680,19 +461,16 @@ const virtualScrollerOptions = computed(() => ({
 
 function handleRowChange(event: ListboxChangeEvent): void {
   if (event.value === null) {
-    useFocusStore().setSelectionTarget(null);
+    focusStore.setSelectionTarget(null);
     return;
   }
   const row = rows.value.find((item) => item.contribution.id === event.value);
   if (!row) return;
   if (!isMobile.value) {
     const option = rowElements.get(row.contribution.id);
-    if (option) {
-      startRowDetailFit(row.contribution.id, option);
-      captureRow(option);
-    }
+    if (option) captureRow(option);
   }
-  void handleContributionClick(row.contribution);
+  handleContributionClick(row.contribution);
 }
 
 function loadMoreForRange(range: VirtualScrollerLazyEvent): void {
@@ -737,9 +515,13 @@ function resetScrollForRefresh(loading: boolean): void {
 
 watch(isLoading, resetScrollForRefresh);
 
+watch(isOsmIncluded, () => clearContributionHover());
+
 function anchorClosingDetail(visible: boolean): void {
-  if (visible) return;
-  clearDetailFit();
+  if (!visible && !isMobile.value && uiStore.activeTab === "explore") captureTopFeedRow();
+}
+
+function captureTopFeedRow(): void {
   const area = scrollAreaRef.value;
   if (!area) return;
   const top = area.getBoundingClientRect().top;
@@ -750,14 +532,11 @@ function anchorClosingDetail(visible: boolean): void {
 }
 
 // Capture before Vue removes the panel, while the rows still have their old screen positions.
-watch(showDesktopDetail, anchorClosingDetail);
+watch(detailVisible, anchorClosingDetail);
 
 function handleDetailVisibilityChange(visible: boolean): void {
   if (visible) return;
-  if (
-    uiStore.activeTab === "explore" &&
-    document.activeElement?.closest(".project-detail-panel, .explore-detail-divider")
-  ) {
+  if (uiStore.activeTab === "explore" && document.activeElement?.closest("#project-detail-panel")) {
     // Enter through Listbox's focus entry so its internal Tab sentinels are reset as well.
     void nextTick().then(focusProjectList);
   }
@@ -769,15 +548,12 @@ function handleActiveTabChange(activeTab: typeof uiStore.activeTab): void {
   if (activeTab === "explore") {
     void activateLatestContributions();
   } else {
-    clearDetailFit();
     clearAnchor();
     clearContributionHover();
   }
 }
 
 function teardownExplorePanel(): void {
-  detailFitInput.abort();
-  panelObserver?.disconnect();
   clearContributionHover();
 }
 
@@ -786,86 +562,9 @@ onBeforeUnmount(teardownExplorePanel);
 </script>
 
 <style scoped>
-.explore-detail-section {
-  flex: 0 0 auto;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.explore-detail-divider {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-grow: 0;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  cursor: row-resize;
-  touch-action: none;
-  user-select: none;
-  background: var(--p-content-hover-background);
-}
-
-.explore-detail-divider::before {
-  content: "";
-  position: absolute;
-  /* Extend the grab area 8px on each side without changing the visible bar. */
-  inset: -8px 0;
-}
-
-.explore-detail-divider::after {
-  content: "";
-  width: 2rem;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--p-text-muted-color);
-}
-
-.explore-detail-divider:hover::after,
-.explore-detail-divider:focus-visible::after {
-  background: var(--p-primary-color);
-}
-
-.explore-detail-divider:focus-visible {
-  outline: 2px solid var(--p-primary-color);
-  outline-offset: -2px;
-}
-
-:deep(.contribution-scroll-area) {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--p-text-muted-color) 35%, transparent) transparent;
-}
-
-:deep(.contribution-scroll-area)::-webkit-scrollbar {
-  width: 0.5rem;
-}
-
-:deep(.contribution-scroll-area)::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-:deep(.contribution-scroll-area)::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--p-text-muted-color) 35%, transparent);
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background-clip: padding-box;
-}
-
-:deep(.contribution-scroll-area)::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in srgb, var(--p-text-muted-color) 60%, transparent);
-}
-
-:deep(.contribution-scroll-area)::-webkit-scrollbar-thumb:active {
-  background-color: color-mix(in srgb, var(--p-text-muted-color) 75%, transparent);
-}
-
 :deep(.p-listbox-list:focus-visible .p-listbox-option.p-focus) {
   outline: 2px solid var(--p-primary-color);
   outline-offset: -2px;
-}
-
-.contribution-thumbnail {
-  background-color: color-mix(in srgb, var(--thumbnail-color) 10%, transparent);
 }
 
 .explore-project-list {

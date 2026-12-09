@@ -2,12 +2,11 @@ import { trpc } from "@/client";
 
 import { useProjectStore } from "@/stores/projectStore";
 import { useAuthStore } from "@/stores/authStore";
+import { useUiStore } from "@/stores/uiStore";
 import { useFocusStore } from "@/stores/focusStore";
-import { projectFromWire } from "@/utils/typeFactories";
-import { openProjectDetail } from "@/services/core/projectSelection";
 import { nextTick } from "vue";
 import {
-  flyToGeometry,
+  mobileAwareFlyTo,
   mobileAwareFlyToBounds,
   MOBILE_CONTENT_TOP_INSET,
 } from "@/services/core/mapNavigation";
@@ -37,14 +36,15 @@ export async function handleProjectDeepLink(
   if (signal.aborted || typeof resolvedSlug !== "string" || resolvedSlug.length === 0) return;
 
   const projectStore = useProjectStore();
-  const authStore = useAuthStore();
-  const epoch = authStore.getSessionEpoch();
+  const session = useAuthStore().currentSession();
   const focus = useFocusStore();
   let ownsNavigation = focus.beginNavigation();
   function isCurrent(): boolean {
-    return !signal.aborted && ownsNavigation() && epoch === authStore.getSessionEpoch();
+    return !signal.aborted && ownsNavigation() && session.isCurrent();
   }
 
+  // Reserve the read before the request so a later lookup by ID can supersede its gallery.
+  const read = projectStore.beginRead();
   const result = await loadOrNull(
     () => trpc.project.getBySlug.query({ slug: resolvedSlug }, { signal }),
     { signal },
@@ -53,27 +53,29 @@ export async function handleProjectDeepLink(
   if (!result || !isCurrent()) return;
 
   if (result.found) {
-    const project = projectFromWire(result.project);
-    projectStore.upsertHydratedProject(project);
-    const { lat, lng } = project;
+    const project = projectStore.ingestProjectDetail(result.project, read);
+    if (!project) return;
     // In production the map already booted framed on this project (the SEO shell injected its
     // bounds), so set the final camera instantly instead of flying in from the default view. On the
     // dev server, where nothing is injected, it falls back to the animated move.
     const instant = bootedFromDeeplinkView.value;
     const camera = { mobileTopInset: MOBILE_CONTENT_TOP_INSET, instant };
     const shapeBounds = buildShapeBounds(project.geometry);
-    openProjectDetail(project);
+    focus.selectProject(project.id);
     ownsNavigation = focus.beginNavigation();
     const selection = focus.selection;
     const cancelFrame = onMapReady((target) => {
       if (!isCurrent()) return;
       function frameProject(): void {
-        if (!isCurrent() || getMapOrNull() !== target || focus.selection !== selection) return;
-        if (shapeBounds) {
+        if (
+          !isCurrent() ||
+          useUiStore().osmEditorOpen ||
+          getMapOrNull() !== target ||
+          focus.selection !== selection
+        )
+          return;
+        if (shapeBounds)
           mobileAwareFlyToBounds(shapeBounds, { maxZoom: DEEPLINK_FIT_MAX_ZOOM, ...camera });
-        } else if (typeof lat === "number" && typeof lng === "number") {
-          flyToGeometry([lat, lng], project.geometrySizeM ?? 0, camera);
-        }
       }
 
       // Frame only once the detail is rendered: on mobile the bottom inset is measured off the
@@ -90,11 +92,12 @@ export async function handleProjectDeepLink(
     if (typeof result.lat === "number" && typeof result.lng === "number") {
       const lat = result.lat;
       const lng = result.lng;
-      onMapReady(() => {
+      const cancelFrame = onMapReady((target) => {
         if (!isCurrent()) return;
-        flyToGeometry([lat, lng], 0);
+        mobileAwareFlyTo([lat, lng], Math.max(target.getZoom(), 14));
       });
+      signal.addEventListener("abort", cancelFrame, { once: true });
     }
-    toastInfo(t("project.deepLink.goneDetail"), t("project.deepLink.goneTitle"));
+    toastInfo(t("project.deepLink.goneTitle"), t("project.deepLink.goneDetail"));
   }
 }

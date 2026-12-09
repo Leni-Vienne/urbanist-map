@@ -4,6 +4,8 @@
     modal
     :header="$t('moderation.replacementConflicts.title')"
     :style="{ width: '700px', maxHeight: '80vh' }"
+    :closable="!isLoading"
+    :close-on-escape="!isLoading"
     @update:visible="onDialogToggle"
   >
     <div v-if="conflicts" class="flex flex-col gap-6">
@@ -18,11 +20,14 @@
           </div>
           <img
             :src="buildImageUrl(conflicts.originalOverlayFilename, false)"
-            :alt="conflicts.originalOverlayCaption || 'Original overlay'"
+            alt=""
             class="w-full h-auto max-h-50 object-contain rounded-lg border-2 border-surface bg-content-background"
           />
-          <div class="text-sm text-(--p-text-color-secondary) text-center font-medium">
-            {{ conflicts.originalOverlayCaption || $t("overlay.untitled") }}
+          <div
+            v-if="conflicts.originalOverlayCaption"
+            class="text-sm text-(--p-text-color-secondary) text-center font-medium"
+          >
+            {{ conflicts.originalOverlayCaption }}
           </div>
         </div>
         <div class="text-4xl text-primary-color shrink-0">
@@ -34,11 +39,14 @@
           </div>
           <img
             :src="buildImageUrl(conflicts.newOverlayFilename, true)"
-            :alt="conflicts.newOverlayCaption || 'New overlay'"
+            alt=""
             class="w-full h-auto max-h-50 object-contain rounded-lg border-2 border-surface bg-content-background"
           />
-          <div class="text-sm text-(--p-text-color-secondary) text-center font-medium">
-            {{ conflicts.newOverlayCaption || $t("overlay.untitled") }}
+          <div
+            v-if="conflicts.newOverlayCaption"
+            class="text-sm text-(--p-text-color-secondary) text-center font-medium"
+          >
+            {{ conflicts.newOverlayCaption }}
           </div>
         </div>
       </div>
@@ -59,10 +67,7 @@
             :key="change.id"
             class="p-4 bg-(--p-content-hover-background) border border-surface rounded-lg"
           >
-            <div class="flex justify-between items-center mb-2">
-              <strong>{{ $t(`fields.${change.fieldName}`) }}</strong>
-              <Tag severity="warning" :value="$t('approvalStatus.pending')" />
-            </div>
+            <strong>{{ $t(`fields.${change.fieldName}`) }}</strong>
             <div class="flex items-center gap-3 mt-2 p-2 bg-content-background rounded-md">
               <span class="px-2 py-1 bg-(--p-content-hover-background) rounded text-sm font-mono">{{
                 formatValue(change.oldValue)
@@ -106,14 +111,14 @@
             <div class="flex gap-4 items-center">
               <img
                 :src="buildThumbnailUrl(competing.filename, true)"
-                :alt="competing.caption || 'Competing overlay'"
+                alt=""
                 class="w-20 h-20 object-cover rounded-md border-2 border-surface shrink-0"
               />
               <div class="flex-1 min-w-0">
                 <div class="flex justify-between items-center mb-2">
                   <strong>{{ competing.caption || $t("overlay.untitled") }}</strong>
                   <span class="text-sm text-(--p-text-color-secondary)">{{
-                    formatDate(competing.createdAt) || "—"
+                    formatDate(competing.createdAt) || $t("common.unknown")
                   }}</span>
                 </div>
               </div>

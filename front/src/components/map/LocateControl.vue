@@ -169,3 +169,10 @@ watch([getMapOrNull, controlRevision], attachControl, { immediate: true });
 onMounted(observePermission);
 onBeforeUnmount(stopObservingPermission);
 </script>
+
+<style scoped>
+/* The control supplies geolocation tracking and the map dot; this button is its UI. */
+:global(.maplibregl-ctrl-group:has(> .maplibregl-ctrl-geolocate)) {
+  display: none;
+}
+</style>

@@ -4,22 +4,8 @@ import { expect, mock, spyOn, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
 import type { Map as MaplibreMap } from "maplibre-gl";
 
-const originalStorage = globalThis.localStorage;
-const storage: Pick<Storage, "getItem"> = { getItem: () => null };
-globalThis.localStorage = storage as Storage;
-const originalMatchMedia = globalThis.matchMedia;
-globalThis.matchMedia = (media) =>
-  Object.assign(new EventTarget(), {
-    media,
-    matches: false,
-    onchange: null,
-    addListener() {},
-    removeListener() {},
-  });
-const { startBasemap, switchTileLayer } = await import("./basemap");
-const map = await import("@/services/core/map");
-globalThis.matchMedia = originalMatchMedia;
-globalThis.localStorage = originalStorage;
+import { startBasemap, switchTileLayer } from "./basemap";
+import * as map from "@/services/core/map";
 
 // Only events and style requests are simulated; these tests do not render MapLibre layers.
 function pendingMap() {

@@ -22,8 +22,8 @@ import {
   applyTagFiltersToVectorLayers,
 } from "./layers";
 import {
+  applyBasemapVisibilityOverrides,
   applyPlanStyleRoadOverrides,
-  applyPoiVisibilityOverrides,
   applyRailStyleOverrides,
   applySky,
 } from "../basemapStyleOverrides";
@@ -272,22 +272,6 @@ function refreshProjectFilters(): void {
   syncOverlaysFromTiles();
 }
 
-watch(
-  [
-    selectedProjectTags,
-    selectedStatusFilters,
-    sizeFilterRange,
-    selectedNameFilter,
-    lastModifiedDateRange,
-    showOnlyWithImages,
-  ],
-  refreshProjectFilters,
-);
-
-watch(show3DBuildings, (extruded) => {
-  applyBuildings3DState(extruded);
-});
-
 /**
  * Build a minimal MapLibre style containing only the given satellite raster source.
  * Project data layers are re-added on top after the style loads.
@@ -350,6 +334,8 @@ export function startBasemap(target: MaplibreMap): () => void {
 
   function stop(): void {
     cancelMetadata();
+    stopFilterWatch();
+    stopBuildingsWatch();
     target.off("style.load", onStyleLoad);
     target.off("idle", onStyleLoad);
     target.off("moveend", onMoveEnd);
@@ -359,6 +345,20 @@ export function startBasemap(target: MaplibreMap): () => void {
     }
   }
 
+  // These follow the mounted map, so they live and die with it instead of with the module.
+  const stopFilterWatch = watch(
+    [
+      selectedProjectTags,
+      selectedStatusFilters,
+      sizeFilterRange,
+      selectedNameFilter,
+      lastModifiedDateRange,
+      showOnlyWithImages,
+    ],
+    refreshProjectFilters,
+  );
+  const stopBuildingsWatch = watch(show3DBuildings, applyBuildings3DState);
+
   // Initial load and style replacements restore exactly the same application layers.
   function onStyleLoad(): void {
     target.off("idle", onStyleLoad);
@@ -367,7 +367,7 @@ export function startBasemap(target: MaplibreMap): () => void {
       if (currentTileLayer.value === "plan") {
         applyPlanStyleRoadOverrides(target);
         applyRailStyleOverrides(target);
-        applyPoiVisibilityOverrides(target);
+        applyBasemapVisibilityOverrides(target);
         applySky(target);
         applyMapLabelLanguage(target);
         applyBuildings3DState(show3DBuildings.value);
@@ -381,7 +381,7 @@ export function startBasemap(target: MaplibreMap): () => void {
       checkEsriMaxZoom();
     } catch (error) {
       console.error("Failed to initialize MapLibre project layers:", error);
-      toastError(error instanceof Error ? error.message : undefined, t("errors.mapInitFailed"));
+      toastError(t("errors.mapInitFailed"), error instanceof Error ? error.message : undefined);
     }
   }
 

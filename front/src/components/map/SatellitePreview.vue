@@ -52,13 +52,10 @@ let isToggling = false;
 async function toggleLayer() {
   if (isToggling) return;
   isToggling = true;
-  setTimeout(() => {
+  try {
+    await switchTileLayer(isSatellite.value ? "plan" : lastSatelliteLayer);
+  } finally {
     isToggling = false;
-  }, 500);
-  if (isSatellite.value) {
-    await switchTileLayer("plan");
-  } else {
-    await switchTileLayer(lastSatelliteLayer);
   }
 }
 </script>

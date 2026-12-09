@@ -1,47 +1,51 @@
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useFocusStore } from "@/stores/focusStore";
-import { getImageHandle, isGestureOwned } from "@/services/overlay/mapLayers";
+import { getRasterCorners, preview } from "@/services/overlay/mapLayers";
 import { isTypingTarget } from "@/utils/keyboard";
+import { registerKeyboardCommand } from "@/services/core/keyboardCommands";
 import { useUiStore } from "@/stores/uiStore";
 
-export function undo() {
-  applyHistoryAction("undo");
+export function undo(): boolean {
+  return applyHistoryAction("undo");
 }
 
-export function redo() {
-  applyHistoryAction("redo");
+export function redo(): boolean {
+  return applyHistoryAction("redo");
 }
 
-function applyHistoryAction(action: "undo" | "redo") {
-  if (useUiStore().mode !== "edit") return;
-
+// Returns whether an edit was actually undone/redone. The keyboard dispatcher lets the next
+// command run when this one did nothing, which is what keeps OSM polygon undo working.
+function applyHistoryAction(action: "undo" | "redo"): boolean {
+  const id = useUiStore().editingOverlayId;
   const overlayStore = useOverlayStore();
-
-  const id = useFocusStore().selectedOverlayId;
-  if (!id || !getImageHandle(id) || isGestureOwned(id)) return;
-
-  if (action === "undo") overlayStore.undoHistory(id);
-  else overlayStore.redoHistory(id);
+  if (
+    !id ||
+    overlayStore.getOverlayById(id)?.showApprovedPosition ||
+    !getRasterCorners(id) ||
+    preview.value?.id === id
+  )
+    return false;
+  return overlayStore.stepHistory(id, action) !== null;
 }
 
-function handleKeyDown(event: KeyboardEvent) {
+function handleKeyDown(event: KeyboardEvent): boolean {
   // Let the browser's native undo/redo win while typing in a field, otherwise the global
   // capture-phase handler would also revert the selected overlay's position.
-  if (isTypingTarget(event.target)) return;
+  if (isTypingTarget(event.target)) return false;
 
-  // Ctrl+Z
   if (event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === "z") {
-    undo();
-    // Ctrl+Y (AZERTY) or Ctrl+Shift+Z (QWERTY)
-  } else if (
+    return undo();
+  }
+  // Ctrl+Y (AZERTY) or Ctrl+Shift+Z (QWERTY)
+  if (
     event.ctrlKey &&
     (event.key.toLowerCase() === "y" || (event.shiftKey && event.key.toLowerCase() === "z"))
   ) {
-    redo();
+    return redo();
   }
+  return false;
 }
 
-/** Document-level undo/redo shortcuts. */
-export function initializeKeyboardShortcuts(): void {
-  globalThis.addEventListener("keydown", handleKeyDown, true);
+/** Document-level undo/redo shortcuts, registered with the keyboard dispatcher. */
+export function registerOverlayHistoryShortcuts(): () => void {
+  return registerKeyboardCommand(handleKeyDown);
 }

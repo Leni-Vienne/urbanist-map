@@ -1,0 +1,1703 @@
+{
+  "af": {
+    "language": "Afrikaans",
+    "labels": {
+      "name": "Naam",
+      "description": "Beskrywing",
+      "website": "Webwerf",
+      "building/yes": "Gebou",
+      "building/residential": "Residensiële gebou",
+      "building/apartments": "Woonstelgebou",
+      "building/house": "Huis",
+      "building/commercial": "Kommersiële gebou",
+      "building/industrial": "Industriële gebou",
+      "building/construction": "Gebou in aanbou",
+      "landuse/construction": "Bougebied",
+      "landuse/residential": "Residensiële gebied",
+      "landuse/commercial": "Handelsgebied",
+      "landuse/industrial": "Nywerheidsgebied",
+      "landuse/retail": "Kleinhandel-gebied",
+      "featureType": "Baken tipe"
+    }
+  },
+  "am": {
+    "language": "አማርኛ",
+    "labels": {
+      "building/yes": "ህንፃ",
+      "building/apartments": "የመኖሪያ ቤት",
+      "building/house": "የመኖሪያ ቤት",
+      "building/commercial": "የንግድ ህንፃ",
+      "building/industrial": "የኢንዱስትሪ ቢሮ",
+      "landuse/industrial": "ኢንዱስትሪ"
+    }
+  },
+  "ar-AA": {
+    "language": "ar-AA",
+    "labels": {
+      "name": "الاسم",
+      "description": "الوصف",
+      "website": "الموقع الإلكتروني",
+      "opening_date": "تاريخ الافتتاح المتوقع",
+      "building/yes": "مبنى",
+      "building/residential": "مبنى سكني",
+      "building/apartments": "مبنى شقق سكنية",
+      "building/house": "منزل",
+      "building/commercial": "مبني تجاري",
+      "building/industrial": "مبنى صناعي",
+      "building/construction": "مبنى تحت الإنشاء",
+      "landuse/construction": "منطقة بناء تحت الإنشاء",
+      "landuse/residential": "منطقة سكنية",
+      "landuse/commercial": "منطقة تجارية",
+      "landuse/industrial": "منطقة صناعية",
+      "landuse/retail": "منطقة بيع بالتجزئة",
+      "featureType": "نوع الميزة/العنصر",
+      "featureTypeSearch": "نوع ميزة البحث"
+    }
+  },
+  "ar": {
+    "language": "العربية",
+    "labels": {
+      "name": "الاسم",
+      "description": "الوصف",
+      "website": "الموقع الإلكتروني",
+      "opening_date": "تاريخ الافتتاح المتوقع",
+      "building/yes": "مبنى",
+      "building/residential": "مبنى سكني",
+      "building/apartments": "مبنى شقق سكنية",
+      "building/house": "منزل",
+      "building/commercial": "مبني تجاري",
+      "building/industrial": "مبنى صناعي",
+      "building/construction": "مبنى تحت الإنشاء",
+      "landuse/construction": "منطقة بناء تحت الإنشاء",
+      "landuse/residential": "منطقة سكنية",
+      "landuse/commercial": "منطقة تجارية",
+      "landuse/industrial": "منطقة صناعية",
+      "landuse/retail": "منطقة بيع بالتجزئة",
+      "featureType": "نوع الميزة/العنصر",
+      "featureTypeSearch": "نوع ميزة البحث"
+    }
+  },
+  "ast": {
+    "language": "asturianu",
+    "labels": {
+      "name": "Nome",
+      "description": "Descripción",
+      "website": "Sitiu web",
+      "building/yes": "Edificiu",
+      "building/residential": "Edificiu residencial",
+      "building/house": "Casa",
+      "building/commercial": "Edificiu comercial",
+      "building/industrial": "Edificiu industrial",
+      "building/construction": "Edificiu en construcción",
+      "landuse/residential": "Área de viviendes",
+      "landuse/commercial": "Área comercial",
+      "landuse/industrial": "Área industrial",
+      "landuse/retail": "Área comercial"
+    }
+  },
+  "be": {
+    "language": "беларуская",
+    "labels": {
+      "description": "Апісанне",
+      "featureType": "Тып аб'екту"
+    }
+  },
+  "be-tarask": {
+    "language": "be-tarask",
+    "labels": {
+      "name": "Назва",
+      "description": "Апісаньне",
+      "website": "Сайт",
+      "building/yes": "Будынак",
+      "building/house": "Дом",
+      "featureType": "Тып аб'екту"
+    }
+  },
+  "bg": {
+    "language": "български",
+    "labels": {
+      "name": "Име",
+      "description": "Описание",
+      "website": "Уебсайт",
+      "building/yes": "Сграда",
+      "building/residential": "Жилищна сграда",
+      "building/house": "Къща",
+      "building/industrial": "Индустриална сграда",
+      "building/construction": "Сграда в строеж",
+      "landuse/construction": "Строителна площадка",
+      "landuse/residential": "Жилищна зона",
+      "landuse/industrial": "Индустриална зона",
+      "featureType": "Вид обект"
+    }
+  },
+  "bn": {
+    "language": "বাংলা",
+    "labels": {
+      "name": "নাম",
+      "description": "বর্ননা",
+      "website": "ওয়েবসাইট",
+      "building/yes": "দালান",
+      "building/residential": "আবাসিক ভবন",
+      "building/house": "বাড়ি",
+      "building/commercial": "বানিজ্যিক ভবন",
+      "building/industrial": "শিল্পায়িত ভবন"
+    }
+  },
+  "br": {
+    "language": "brezhoneg",
+    "labels": {
+      "name": "Anv",
+      "description": "Deskrivadur",
+      "website": "Lec'hienn",
+      "opening_date": "Deiziad digeriñ raktreset",
+      "building/yes": "Savadur",
+      "building/residential": "Savadur annez",
+      "building/apartments": "Kendi",
+      "building/house": "Ti",
+      "building/commercial": "Savadur koñvers",
+      "building/industrial": "Savadur greantel",
+      "building/construction": "Savadur war ober",
+      "landuse/construction": "Takad sevel",
+      "landuse/residential": "Takad annez",
+      "landuse/commercial": "Takad koñvers",
+      "landuse/industrial": "Takad greantel",
+      "landuse/retail": "Takad koñvers",
+      "featureType": "Seurt elfenn",
+      "featureTypeSearch": "Klask seurt an elfenn"
+    }
+  },
+  "bs": {
+    "language": "bosanski",
+    "labels": {
+      "name": "Naziv",
+      "description": "Opis",
+      "website": "Internet stranica",
+      "building/yes": "Građevina",
+      "building/residential": "Stambena zgrada",
+      "building/house": "Kuća",
+      "building/commercial": "Poslovna zgrada",
+      "building/industrial": "Industrijska građevina"
+    }
+  },
+  "ca": {
+    "language": "català",
+    "labels": {
+      "name": "Nom",
+      "description": "Descripció",
+      "website": "Lloc web",
+      "opening_date": "Data d'obertura esperada",
+      "building/yes": "Edifici",
+      "building/residential": "Edifici residencial",
+      "building/apartments": "Edifici d'apartaments",
+      "building/house": "Casa",
+      "building/commercial": "Edifici comercial",
+      "building/industrial": "Edifici industrial",
+      "building/construction": "Edifici en construcció",
+      "landuse/construction": "Àrea en construcció",
+      "landuse/residential": "Zona Residencial",
+      "landuse/commercial": "Zona Comercial",
+      "landuse/industrial": "Zona Industrial",
+      "landuse/retail": "Zona de Comerç minorista",
+      "featureType": "Tipus d'objecte",
+      "featureTypeSearch": "Cerqueu un tipus d'objecte"
+    }
+  },
+  "ckb": {
+    "language": "کوردیی ناوەندی",
+    "labels": {
+      "name": "ناو",
+      "description": "پێناسە",
+      "website": "وێبگە",
+      "building/yes": "باڵەخانە",
+      "building/residential": "باڵەخانەی نیشتەجێبوون",
+      "building/house": "خانوو",
+      "building/commercial": "باڵەخانەی بازرگانی",
+      "building/industrial": "باڵەخانەی پیشەسازی",
+      "building/construction": "باڵەخانەکە لەژێر بونیاتناندایە",
+      "landuse/construction": "ڕووبەری بنیاتنان",
+      "landuse/residential": "ناوچەی نیشتەجێبوون",
+      "landuse/commercial": "ناوچەی بارزگانی",
+      "landuse/industrial": "ناوچەی پیشەسازی",
+      "landuse/retail": "گۆڕەپانی تاکفرۆشی"
+    }
+  },
+  "cs": {
+    "language": "Čeština",
+    "labels": {
+      "name": "Název",
+      "description": "Popis",
+      "website": "Webová stránka",
+      "opening_date": "Očekávané datum otevření",
+      "building/yes": "Budova",
+      "building/residential": "Obytná budova",
+      "building/apartments": "Budova s byty",
+      "building/house": "Rodinný dům",
+      "building/commercial": "Komerční budova",
+      "building/industrial": "Průmyslová budova",
+      "building/construction": "Budova ve výstavbě",
+      "landuse/construction": "Staveniště",
+      "landuse/residential": "Rezidenční oblast",
+      "landuse/commercial": "Komerční oblast (oblast služeb)",
+      "landuse/industrial": "Průmyslová oblast",
+      "landuse/retail": "Maloobchodní oblast",
+      "featureType": "Typ prvku",
+      "featureTypeSearch": "Hledat typ prvku"
+    }
+  },
+  "cy": {
+    "language": "Cymraeg",
+    "labels": {
+      "name": "Enw",
+      "description": "Disgrifiad",
+      "website": "Gwefan",
+      "opening_date": "Dyddiad Agor Disgwyliedig",
+      "building/yes": "Adeilad",
+      "building/residential": "Adeilad Preswyl",
+      "building/apartments": "Adeilad Fflatiau",
+      "building/house": "Tŷ",
+      "building/commercial": "Adeilad Masnachol",
+      "building/industrial": "Adeilad Diwydiannol",
+      "building/construction": "Adeilad sy'n cael ei Adeiladu",
+      "landuse/construction": "Man Adeiladu",
+      "landuse/residential": "Ardal Breswyl",
+      "landuse/commercial": "Ardal Fasnachol",
+      "landuse/industrial": "Ardal Ddiwydiannol",
+      "landuse/retail": "Ardal Fanwerthu",
+      "featureType": "Math o Nodwedd",
+      "featureTypeSearch": "Chwilio am fath o nodwedd"
+    }
+  },
+  "da": {
+    "language": "dansk",
+    "labels": {
+      "name": "Navn",
+      "description": "Beskrivelse",
+      "website": "Websted",
+      "opening_date": "Forventet åbningsdato",
+      "building/yes": "Bygning",
+      "building/residential": "Beboelsesbygning",
+      "building/apartments": "Lejlighedskompleks",
+      "building/house": "Hus",
+      "building/commercial": "Erhvervsbygning",
+      "building/industrial": "Industribygning",
+      "building/construction": "Bygning under konstruktion",
+      "landuse/construction": "Byggeplads",
+      "landuse/residential": "Boligområde",
+      "landuse/commercial": "Erhvervsområde",
+      "landuse/industrial": "Industriområde",
+      "landuse/retail": "Handelsområde",
+      "featureType": "Kortobjekt-type",
+      "featureTypeSearch": "Søg objektype"
+    }
+  },
+  "de": {
+    "language": "Deutsch",
+    "labels": {
+      "name": "Eigenname",
+      "description": "Beschreibung",
+      "website": "Webseite",
+      "opening_date": "Erwartetes Öffnungsdatum",
+      "building/yes": "Gebäude",
+      "building/residential": "Allgemeines Wohngebäude",
+      "building/apartments": "Mehrfamilienhaus",
+      "building/house": "Einfamilienhaus",
+      "building/commercial": "Gewerbegebäude",
+      "building/industrial": "Fabrikgebäude",
+      "building/construction": "im Bau befindliches Gebäude",
+      "landuse/construction": "Baustelle",
+      "landuse/residential": "Wohngebiet",
+      "landuse/commercial": "Gewerbegebiet",
+      "landuse/industrial": "Industriegebiet",
+      "landuse/retail": "Einzelhandel",
+      "featureType": "Objekttyp",
+      "featureTypeSearch": "Suche Objekttyp"
+    }
+  },
+  "dv": {
+    "language": "maldivien",
+    "labels": {
+      "name": "ނަން",
+      "building/yes": "އިމާރާތް",
+      "building/residential": "މީީހުން ދިރިއުޅޭ ޢިމާރާތްތައް",
+      "building/house": "ގެެދޮރު",
+      "building/commercial": "ވިިޔަފާރި ޢިމާރާތްތައް",
+      "building/industrial": "ސިނާާޢީ ޢިމާރާތްތައް",
+      "landuse/residential": "މީހުން ދިރިއުޅޭ ސަރަޙައްދު",
+      "landuse/commercial": "ވިޔަފާރި ސަރަޙައްދު",
+      "landuse/industrial": "ސިނާޢީ ސަރަޙައްދު",
+      "landuse/retail": "ވިޔަފާރި ސަރަޙައްދު"
+    }
+  },
+  "el": {
+    "language": "Ελληνικά",
+    "labels": {
+      "name": "Όνομα",
+      "description": "Περιγραφή",
+      "website": "Ιστότοπος",
+      "opening_date": "Ημερομηνία Αναμενόμενης Λειτουργίας",
+      "building/yes": "Κτίριο",
+      "building/residential": "Πολυκατοικία",
+      "building/apartments": "Πολυκατοικία Διαμερισμάτων",
+      "building/house": "Κατοικία",
+      "building/commercial": "Κτίριο με Γραφεία Επιχειρήσεων",
+      "building/industrial": "Βιομηχανικό Κτίριο",
+      "building/construction": "Κτίριο Υπό Κατασκευή",
+      "landuse/construction": "Κατασκευαστική Περιοχή",
+      "landuse/residential": "Οικιστική Περιοχή",
+      "landuse/commercial": "Επιχειρηματική Περιοχή",
+      "landuse/industrial": "Βιομηχανική Περιοχή",
+      "landuse/retail": "Περιοχή Καταστημάτων Λιανεμπορίου",
+      "featureType": "Είδος Στοιχείου",
+      "featureTypeSearch": "Αναζήτηση είδους στοιχείου"
+    }
+  },
+  "en-AU": {
+    "language": "Australian English",
+    "labels": {
+      "website": "Website",
+      "building/yes": "Building"
+    }
+  },
+  "en-CA": {
+    "language": "Canadian English",
+    "labels": {
+      "website": "Website",
+      "building/yes": "Building"
+    }
+  },
+  "en-GB": {
+    "language": "British English",
+    "labels": {
+      "name": "Name",
+      "description": "Description",
+      "website": "Website",
+      "opening_date": "Expected Opening Date",
+      "building/yes": "Building",
+      "building/residential": "Residential Building",
+      "building/apartments": "Block of Flats",
+      "building/house": "House",
+      "building/commercial": "Commercial Building",
+      "building/industrial": "Industrial Building",
+      "building/construction": "Building Under Construction",
+      "landuse/construction": "Construction Area",
+      "landuse/residential": "Residential Area",
+      "landuse/commercial": "Commercial Area",
+      "landuse/industrial": "Industrial Area",
+      "landuse/retail": "Retail Area",
+      "featureType": "Feature Type",
+      "featureTypeSearch": "Search feature type"
+    }
+  },
+  "en-IN": {
+    "language": "English (India)",
+    "labels": {
+      "website": "Website",
+      "building/yes": "Building"
+    }
+  },
+  "en-NZ": {
+    "language": "English (New Zealand)",
+    "labels": {
+      "name": "Name",
+      "description": "Description",
+      "website": "Website",
+      "building/yes": "Building",
+      "building/house": "House",
+      "landuse/construction": "Construction Site"
+    }
+  },
+  "en": {
+    "language": "English",
+    "labels": {
+      "name": "Name",
+      "description": "Description",
+      "website": "Website",
+      "opening_date": "Expected Opening Date",
+      "building/yes": "Building",
+      "building/residential": "Residential Building",
+      "building/apartments": "Apartment Building",
+      "building/house": "House",
+      "building/commercial": "Commercial Building",
+      "building/industrial": "Industrial Building",
+      "building/construction": "Building Under Construction",
+      "landuse/construction": "Construction Area",
+      "landuse/residential": "Residential Area",
+      "landuse/commercial": "Commercial Area",
+      "landuse/industrial": "Industrial Area",
+      "landuse/retail": "Retail Area",
+      "featureType": "Feature Type",
+      "featureTypeSearch": "Search feature type"
+    }
+  },
+  "eo": {
+    "language": "Esperanto",
+    "labels": {
+      "name": "Nomo",
+      "description": "Priskribo",
+      "website": "Retejo",
+      "opening_date": "Dato de malfermo (esperata)",
+      "building/yes": "Konstruaĵo",
+      "building/residential": "Loĝeja konstruaĵo",
+      "building/apartments": "Apartamentaro",
+      "building/house": "Domo",
+      "building/commercial": "Oficeja/komerca konstruaĵo",
+      "building/industrial": "Industria konstruaĵo",
+      "building/construction": "Konstruaĵo dum konstruado",
+      "landuse/construction": "Konstruejo",
+      "landuse/residential": "Privatdoma tereno",
+      "landuse/commercial": "Oficeja tereno",
+      "landuse/industrial": "Industria tereno",
+      "landuse/retail": "Komerca tereno",
+      "featureType": "Speco de objekto",
+      "featureTypeSearch": "Serĉi specon de objekto"
+    }
+  },
+  "es": {
+    "language": "Español",
+    "labels": {
+      "name": "Nombre",
+      "description": "Descripción",
+      "website": "Sitio web",
+      "opening_date": "Fecha de apertura prevista",
+      "building/yes": "Edificio",
+      "building/residential": "Edificio residencial",
+      "building/apartments": "Edificio de apartamentos",
+      "building/house": "Casa",
+      "building/commercial": "Edificio comercial",
+      "building/industrial": "Edificio industrial",
+      "building/construction": "Edificio en construcción",
+      "landuse/construction": "Área de construcción",
+      "landuse/residential": "Área residencial",
+      "landuse/commercial": "Área de servicios comerciales",
+      "landuse/industrial": "Área industrial",
+      "landuse/retail": "Área de tiendas comerciales",
+      "featureType": "Tipo de elemento",
+      "featureTypeSearch": "Buscar tipo de elemento"
+    }
+  },
+  "et": {
+    "language": "eesti",
+    "labels": {
+      "name": "Nimi",
+      "description": "Kirjeldus",
+      "website": "Veebisait",
+      "opening_date": "Eeldatav avamisaeg",
+      "building/yes": "Hoone",
+      "building/residential": "Elamu",
+      "building/apartments": "Kortermaja",
+      "building/house": "Eramu",
+      "building/commercial": "Ärihoone",
+      "building/industrial": "Tööstushoone",
+      "building/construction": "Ehitusjärgus hoone",
+      "landuse/construction": "Ehitusala",
+      "landuse/residential": "Elamuala",
+      "landuse/commercial": "Ärimaa",
+      "landuse/industrial": "Tööstuspiirkond",
+      "landuse/retail": "Jaekaubandusala",
+      "featureType": "Objekti tüüp",
+      "featureTypeSearch": "Otsi objekti tüüpi"
+    }
+  },
+  "eu": {
+    "language": "euskara",
+    "labels": {
+      "name": "Izena",
+      "description": "Deskripzio",
+      "website": "Webgunea",
+      "building/yes": "Eraikina",
+      "building/residential": "Bizitegi-eraikina",
+      "building/apartments": "Apartamentu-blokea",
+      "building/house": "Etxea",
+      "building/commercial": "Eraikin komertziala",
+      "building/industrial": "Industria-eraikina",
+      "building/construction": "Eraikitzen",
+      "landuse/residential": "Bizitegi-eremua",
+      "featureType": "Elementu mota"
+    }
+  },
+  "fa-IR": {
+    "language": "فارسی (ایران)",
+    "labels": {
+      "name": "نام",
+      "description": "توضیح",
+      "website": "وب‌سایت",
+      "opening_date": "تاریخ افتتاح پیش‌بینی شده",
+      "building/yes": "ساختمان",
+      "building/residential": "ساختمان مسکونی",
+      "building/apartments": "ساختمان آپارتمان",
+      "building/house": "خانه",
+      "building/commercial": "ساختمان تجاری",
+      "building/industrial": "ساختمان صنعتی",
+      "building/construction": "ساختمان در دست ساخت",
+      "landuse/construction": "منطقه ساخت و ساز",
+      "landuse/residential": "منطقهٔ مسکونی",
+      "landuse/commercial": "منطقه تجاری",
+      "landuse/industrial": "محیط صنعتی",
+      "landuse/retail": "منطقه خرید و فروش جزئی / بازارچه",
+      "featureType": "نوع عارضه",
+      "featureTypeSearch": "جستجوی نوع عارضه"
+    }
+  },
+  "fa": {
+    "language": "فارسی",
+    "labels": {
+      "name": "نام",
+      "description": "توضیحات",
+      "website": "وب سايت",
+      "opening_date": "تاریخ افتتاح پیش‌بینی شده",
+      "building/yes": "ساختمان",
+      "building/residential": "ساختمان مسکونی",
+      "building/apartments": "ساختمان آپارتمانی",
+      "building/house": "خانه",
+      "building/commercial": "ساختمان تجاری",
+      "building/industrial": "ساختمان صنعتی",
+      "building/construction": "ساختمان در دست ساخت",
+      "landuse/construction": "منطقه ساخت و ساز",
+      "landuse/residential": "منطقهٔ مسکونی",
+      "landuse/commercial": "منطقه تجاری",
+      "landuse/industrial": "محیط صنعتی",
+      "landuse/retail": "منطقه خرید و فروش جزئی / بازارچه",
+      "featureType": "نوع عارضه"
+    }
+  },
+  "fi": {
+    "language": "suomi",
+    "labels": {
+      "name": "Nimi",
+      "description": "Kuvaus",
+      "website": "Verkkosivusto",
+      "opening_date": "Uudelleenavaamispäivä",
+      "building/yes": "Rakennus",
+      "building/residential": "Asuinrakennus",
+      "building/apartments": "Kerrostalo",
+      "building/house": "Pientalo",
+      "building/commercial": "Kaupallinen rakennus",
+      "building/industrial": "Teollisuusrakennus",
+      "building/construction": "Keskeneräinen rakennus",
+      "landuse/construction": "Työmaa-alue",
+      "landuse/residential": "Asuinalue",
+      "landuse/commercial": "Liiketoiminta-alue",
+      "landuse/industrial": "Teollisuusalue",
+      "landuse/retail": "Vähittäiskauppa-alue",
+      "featureType": "Kohdetyyppi",
+      "featureTypeSearch": "Etsi kohdetyyppiä"
+    }
+  },
+  "fil": {
+    "language": "Filipino",
+    "labels": {
+      "name": "Pangalan",
+      "description": "Paglalarawan"
+    }
+  },
+  "fr": {
+    "language": "français",
+    "labels": {
+      "name": "Nom",
+      "description": "Description",
+      "website": "Site Web",
+      "opening_date": "Date d'ouverture prévue",
+      "building/yes": "Bâtiment",
+      "building/residential": "Bâtiment résidentiel",
+      "building/apartments": "Immeuble",
+      "building/house": "Maison",
+      "building/commercial": "Bâtiment de bureaux et d'affaires",
+      "building/industrial": "Bâtiment industriel",
+      "building/construction": "Bâtiment en construction",
+      "landuse/construction": "Site en construction",
+      "landuse/residential": "Zone résidentielle",
+      "landuse/commercial": "Zone tertiaire",
+      "landuse/industrial": "Zone industrielle",
+      "landuse/retail": "Zone commerciale",
+      "featureType": "Type d'élément",
+      "featureTypeSearch": "Rechercher des types d'éléments"
+    }
+  },
+  "ga": {
+    "language": "Gaeilge",
+    "labels": {
+      "name": "Ainm",
+      "description": "Cur Síos",
+      "website": "Suíomh Gréasáin",
+      "building/yes": "Foirgneamh",
+      "building/residential": "Foirgneamh Cónaithe",
+      "building/apartments": "Bloc Árasán",
+      "building/house": "Teach",
+      "building/industrial": "Foirgneamh Tionsclaíochta",
+      "building/construction": "Foirgneamh Á Tógáil",
+      "landuse/construction": "Limistéar Tógála",
+      "featureType": "Saghas Gné"
+    }
+  },
+  "gan": {
+    "language": "gan",
+    "labels": {
+      "name": "名稱",
+      "description": "說明",
+      "website": "網站",
+      "opening_date": "預計開放日期",
+      "building/yes": "建筑",
+      "building/residential": "住宅建築",
+      "building/apartments": "公寓建築",
+      "building/house": "房屋",
+      "building/commercial": "商業建築",
+      "building/industrial": "工業建築",
+      "building/construction": "興建中建築",
+      "landuse/construction": "建设区域",
+      "landuse/residential": "住宅區",
+      "landuse/commercial": "商業區",
+      "landuse/industrial": "工業區",
+      "landuse/retail": "零售商場區",
+      "featureType": "圖徵類型",
+      "featureTypeSearch": "搜尋圖徵類型"
+    }
+  },
+  "gl": {
+    "language": "galego",
+    "labels": {
+      "name": "Nome",
+      "description": "Descrición",
+      "website": "Sitio web",
+      "opening_date": "Data esperada da apertura",
+      "building/yes": "Edificio",
+      "building/residential": "Edificio residencial",
+      "building/apartments": "Edificio de apartamentos",
+      "building/house": "Casa",
+      "building/commercial": "Edificio de oficinas",
+      "building/industrial": "Edificio industrial",
+      "building/construction": "Edificio en construción",
+      "landuse/construction": "Área de construción",
+      "landuse/residential": "Área residencial",
+      "landuse/commercial": "Área de oficinas",
+      "landuse/industrial": "Área industrial",
+      "landuse/retail": "Área comercial",
+      "featureType": "Tipo de elemento"
+    }
+  },
+  "gu": {
+    "language": "ગુજરાતી",
+    "labels": {
+      "name": "નામ"
+    }
+  },
+  "he-IL": {
+    "language": "עברית (ישראל)",
+    "labels": {
+      "name": "שם",
+      "description": "תיאור",
+      "website": "אתר",
+      "opening_date": "מועד הפתיחה הצפוי",
+      "building/yes": "בניין",
+      "building/residential": "מבנה מגורים",
+      "building/apartments": "בניין דירות",
+      "building/house": "בית",
+      "building/commercial": "מבנה מסחרי",
+      "building/industrial": "מבנה תעשייתי",
+      "building/construction": "מבנה בהקמה",
+      "landuse/construction": "אתר בנייה",
+      "landuse/residential": "אזור מגורים",
+      "landuse/commercial": "אזור מסחרי",
+      "landuse/industrial": "אזור תעשיה",
+      "landuse/retail": "אזור מסחרי",
+      "featureType": "סוג תכונה",
+      "featureTypeSearch": "חיפוש סוג תכונה"
+    }
+  },
+  "he": {
+    "language": "עברית",
+    "labels": {
+      "name": "שם",
+      "description": "תיאור",
+      "website": "אתר",
+      "opening_date": "מועד הפתיחה הצפוי",
+      "building/yes": "בניין",
+      "building/residential": "בניין מגורים",
+      "building/apartments": "בניין דירות",
+      "building/house": "בית",
+      "building/commercial": "בניין מסחרי",
+      "building/industrial": "בניין תעשייתי",
+      "building/construction": "מבנה בהקמה",
+      "landuse/construction": "אתר בנייה",
+      "landuse/residential": "אזור מגורים",
+      "landuse/commercial": "אזור מסחרי",
+      "landuse/industrial": "אזור תעשיה",
+      "landuse/retail": "אזור מסחרי",
+      "featureType": "סוג תכונה",
+      "featureTypeSearch": "חיפוש סוג תכונה"
+    }
+  },
+  "hi": {
+    "language": "हिन्दी",
+    "labels": {
+      "name": "नाम",
+      "building/yes": "इमारत",
+      "building/house": "मकान"
+    }
+  },
+  "hr": {
+    "language": "Hrvatski",
+    "labels": {
+      "name": "Ime",
+      "description": "Opis",
+      "website": "Web stranica",
+      "opening_date": "Očekivan datum otvorenja",
+      "building/yes": "Građevina",
+      "building/residential": "Zgrada za stanovanje",
+      "building/apartments": "Stambena zgrada",
+      "building/house": "Kuća",
+      "building/commercial": "Komercijalna zgrada",
+      "building/industrial": "Industrijska zgrada",
+      "building/construction": "Zgrada u izgradnji",
+      "landuse/construction": "Zemljište pod izgradnjom",
+      "landuse/residential": "Stambena zona",
+      "landuse/commercial": "Poslovna zona",
+      "landuse/industrial": "Industrijska zona",
+      "landuse/retail": "Trgovačka zona",
+      "featureType": "Vrsta značajke",
+      "featureTypeSearch": "Traži vrstu značajke"
+    }
+  },
+  "hu": {
+    "language": "magyar",
+    "labels": {
+      "name": "Név",
+      "description": "Leírás",
+      "website": "Weboldal",
+      "opening_date": "Megnyitás várható dátuma",
+      "building/yes": "Épület",
+      "building/residential": "Lakóépület",
+      "building/apartments": "Társasház",
+      "building/house": "Családi ház",
+      "building/commercial": "Üzleti épület",
+      "building/industrial": "Ipari épület",
+      "building/construction": "Épülő épület",
+      "landuse/construction": "Építési terület",
+      "landuse/residential": "Lakóövezet",
+      "landuse/commercial": "Üzleti terület",
+      "landuse/industrial": "Ipari terület",
+      "landuse/retail": "Kiskereskedelmi terület",
+      "featureType": "Elemtípus",
+      "featureTypeSearch": "Objektumtípus keresése"
+    }
+  },
+  "hy": {
+    "language": "հայերեն",
+    "labels": {
+      "name": "Անուն",
+      "description": "Նկարագրութիւն",
+      "website": "Կայք",
+      "building/yes": "Շինություն"
+    }
+  },
+  "id": {
+    "language": "Indonesia",
+    "labels": {
+      "name": "Nama",
+      "description": "Deskripsi",
+      "website": "Laman\nWebsite",
+      "opening_date": "Rencana selesai/diresmikan",
+      "building/yes": "Bangunan",
+      "building/residential": "Bangunan Perumahan",
+      "building/apartments": "Rumah Susun",
+      "building/house": "Bangunan Rumah",
+      "building/commercial": "Bangunan Niaga (CBD)",
+      "building/industrial": "Bangunan Industri",
+      "building/construction": "Bangunan sedang dalam konstruksi",
+      "landuse/construction": "Area Konstruksi",
+      "landuse/residential": "Kawasan Permukiman",
+      "landuse/commercial": "Kawasan Niaga (CBD)",
+      "landuse/industrial": "Kawasan Industri",
+      "landuse/retail": "Daerah Pertokoan",
+      "featureType": "Tipe Fitur",
+      "featureTypeSearch": "Cari tipe fitur"
+    }
+  },
+  "is": {
+    "language": "íslenska",
+    "labels": {
+      "name": "Nafn",
+      "description": "Lýsing",
+      "website": "Vefsvæði",
+      "building/yes": "Bygging",
+      "building/residential": "Íbúðarhúsnæði",
+      "building/house": "Einbýlishús",
+      "building/commercial": "Atvinnuhúsnæði",
+      "building/industrial": "Iðnaðarhúsnæði",
+      "building/construction": "Á byggingarstigi",
+      "landuse/residential": "Íbúðahverfi",
+      "landuse/commercial": "Atvinnusvæði",
+      "landuse/industrial": "Iðnaðarsvæði",
+      "landuse/retail": "Svæði fyrir verslun og þjónustu",
+      "featureType": "Gerð fitju"
+    }
+  },
+  "it": {
+    "language": "Italiano",
+    "labels": {
+      "name": "Nome",
+      "description": "Descrizione",
+      "website": "Sito web",
+      "opening_date": "Data di apertura prevista",
+      "building/yes": "Edificio",
+      "building/residential": "Edificio residenziale",
+      "building/apartments": "Edificio di appartamenti",
+      "building/house": "Casa",
+      "building/commercial": "Edificio per uffici di servizio alla persona",
+      "building/industrial": "Edificio industriale",
+      "building/construction": "Edificio in costruzione",
+      "landuse/construction": "Cantiere",
+      "landuse/residential": "Area residenziale",
+      "landuse/commercial": "Area per uffici di servizio alla persona",
+      "landuse/industrial": "Area industriale",
+      "landuse/retail": "Area di negozi",
+      "featureType": "Tipo di elemento",
+      "featureTypeSearch": "Cerca tipo di oggetto"
+    }
+  },
+  "ja": {
+    "language": "日本語",
+    "labels": {
+      "name": "名称",
+      "description": "説明",
+      "website": "ウェブサイト",
+      "opening_date": "完成予定日",
+      "building/yes": "建物全般",
+      "building/residential": "住居全般（建物）",
+      "building/apartments": "集合住宅（個々の建物）",
+      "building/house": "住宅全般",
+      "building/commercial": "商業全般用の建物",
+      "building/industrial": "工場（建物）",
+      "building/construction": "建設中の建物",
+      "landuse/construction": "建設用地",
+      "landuse/residential": "住宅地全般（区画）",
+      "landuse/commercial": "事務所用地",
+      "landuse/industrial": "工業用地",
+      "landuse/retail": "店舗用地",
+      "featureType": "地物の種類",
+      "featureTypeSearch": "地物の種類を検索"
+    }
+  },
+  "kab": {
+    "language": "Taqbaylit",
+    "labels": {
+      "name": "Isem",
+      "featureType": "Anaw n tmeẓluyt",
+      "featureTypeSearch": "Nadi anaw n tmeẓluyt"
+    }
+  },
+  "kk": {
+    "language": "қазақ тілі",
+    "labels": {
+      "name": "Атауы",
+      "description": "Сипаттамасы",
+      "website": "Веб-сайт",
+      "opening_date": "Болжамды ашылу күні",
+      "building/yes": "Ғимарат",
+      "building/residential": "Тұрғын үй",
+      "building/apartments": "Көп пәтерлі үй",
+      "building/house": "Үй",
+      "building/commercial": "Коммерциялық ғимарат",
+      "building/industrial": "Өнеркәсіптік ғимарат",
+      "building/construction": "Салынып жатқан ғимарат",
+      "landuse/construction": "Құрылыс алаңы",
+      "landuse/residential": "Тұрғын аймақ",
+      "landuse/industrial": "Өнеркәсіптік аймақ",
+      "landuse/retail": "Сауда аймағы",
+      "featureType": "Объекттің түрі",
+      "featureTypeSearch": "Объекттің түрін іздеу"
+    }
+  },
+  "kn": {
+    "language": "ಕನ್ನಡ",
+    "labels": {
+      "name": "ಹೆಸರು",
+      "description": "ವಿವರಣೆ",
+      "website": "ಜಾಲತಾಣ",
+      "building/yes": "‍ಕಟ್ಟಡ",
+      "building/residential": "ವಾಸಯೋಗ್ಯ ಕಟ್ಟಡ",
+      "building/house": "ಮನೆ",
+      "building/industrial": "ಕೈಗಾರಿಕಾ ಕಟ್ಟಡ",
+      "landuse/industrial": "ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ"
+    }
+  },
+  "ko": {
+    "language": "한국어",
+    "labels": {
+      "name": "이름",
+      "description": "설명",
+      "website": "웹사이트",
+      "opening_date": "예상 개업일",
+      "building/yes": "건물",
+      "building/residential": "주거 건물",
+      "building/apartments": "아파트 건물",
+      "building/house": "주택",
+      "building/commercial": "상업 건물",
+      "building/industrial": "산업 건물",
+      "building/construction": "공사 중인 건물",
+      "landuse/construction": "공사 중인 지역",
+      "landuse/residential": "주거 지역",
+      "landuse/commercial": "상업 지역",
+      "landuse/industrial": "산업 지역",
+      "landuse/retail": "소매 지역",
+      "featureType": "지물 유형",
+      "featureTypeSearch": "지물 유형 검색"
+    }
+  },
+  "ku": {
+    "language": "kurdî (kurmancî)",
+    "labels": {
+      "name": "Nav",
+      "description": "Danasîn"
+    }
+  },
+  "kw": {
+    "language": "kernewek",
+    "labels": {
+      "name": "Hanow",
+      "description": "Deskrifans",
+      "featureType": "Eghen Nas",
+      "featureTypeSearch": "Hwilas eghen nas"
+    }
+  },
+  "lb": {
+    "language": "Lëtzebuergesch",
+    "labels": {
+      "name": "Numm",
+      "description": "Beschreiwung",
+      "website": "Websäit",
+      "building/house": "Haus"
+    }
+  },
+  "lt": {
+    "language": "lietuvių",
+    "labels": {
+      "name": "Pavadinimas",
+      "description": "Aprašymas",
+      "website": "Interneto svetainė",
+      "building/yes": "Pastatas",
+      "building/residential": "Gyvenamasis pastatas",
+      "building/house": "Namas",
+      "building/commercial": "Komercinis pastatas",
+      "building/industrial": "Pramoninis pastatas",
+      "building/construction": "Statomas pastatas",
+      "landuse/residential": "Gyvenamoji zona",
+      "landuse/commercial": "Komercinė zona",
+      "landuse/industrial": "Pramoninė zona",
+      "landuse/retail": "Prekybos zona",
+      "featureType": "Ypatybės Tipas"
+    }
+  },
+  "lv": {
+    "language": "latviešu",
+    "labels": {
+      "name": "Nosaukums",
+      "description": "Apraksts",
+      "website": "Interneta lapa",
+      "opening_date": "Plānotais atvēršanas datums",
+      "building/yes": "Ēka",
+      "building/residential": "Dzīvojamā Ēka",
+      "building/apartments": "Daudzdzīvokļu ēka",
+      "building/house": "Māja",
+      "building/commercial": "Komerciāla ēka",
+      "building/industrial": "Rūpnieciskā ēka",
+      "building/construction": "Būvniecībā esoša ēka",
+      "landuse/construction": "Būvlaukums",
+      "landuse/residential": "Dzīvojamā apbūve",
+      "landuse/commercial": "Komercplatība",
+      "landuse/industrial": "Rūpniecības zona",
+      "featureType": "Objekta Veids"
+    }
+  },
+  "mg": {
+    "language": "Malagasy",
+    "labels": {
+      "name": "Anarana",
+      "description": "Famariparitana"
+    }
+  },
+  "mi": {
+    "language": "Māori",
+    "labels": {
+      "building/yes": "Whare",
+      "building/industrial": "Whare ahumahi",
+      "landuse/construction": "He Wāhi Whaihanga Tēnei",
+      "landuse/industrial": "Papa ahumahi",
+      "landuse/retail": "Ngā Toa"
+    }
+  },
+  "mk": {
+    "language": "македонски",
+    "labels": {
+      "name": "Име",
+      "description": "Опис",
+      "website": "Мрежно место",
+      "opening_date": "Очекувано пуштање",
+      "building/yes": "Градба",
+      "building/residential": "Станбена градба",
+      "building/apartments": "Станбена зграда",
+      "building/house": "Куќа",
+      "building/commercial": "Деловен објект",
+      "building/industrial": "Индустриски објект",
+      "building/construction": "Градилиште",
+      "landuse/construction": "Градилиште",
+      "landuse/residential": "Станбено подрачје",
+      "landuse/commercial": "Стопанско подрачје",
+      "landuse/industrial": "Индустриско подрачје",
+      "landuse/retail": "Продажно подрачје",
+      "featureType": "Вид елемент"
+    }
+  },
+  "ms": {
+    "language": "Melayu",
+    "labels": {
+      "name": "Nama",
+      "description": "Keterangan",
+      "website": "Tapak Web",
+      "building/yes": "Bangunan",
+      "building/residential": "Bangunan Kediaman",
+      "building/house": "Rumah",
+      "building/commercial": "Bangunan Perniagaan",
+      "building/industrial": "Bangunan Perindustrian",
+      "building/construction": "Bangunan Dalam Pembinaan"
+    }
+  },
+  "nb": {
+    "language": "norsk bokmål",
+    "labels": {
+      "name": "Navn",
+      "description": "Beskrivelse",
+      "website": "Nettside",
+      "featureTypeSearch": "Søk etter objekttype"
+    }
+  },
+  "ne": {
+    "language": "नेपाली",
+    "labels": {
+      "building/house": "घर"
+    }
+  },
+  "nl-BE": {
+    "language": "Vlaams",
+    "labels": {
+      "name": "Naam",
+      "description": "Beschrijving",
+      "website": "Website",
+      "opening_date": "Verwachte openingsdatum",
+      "building/yes": "Gebouw",
+      "building/residential": "Residentieel gebouw",
+      "building/apartments": "Appartementencomplex",
+      "building/house": "Huis",
+      "building/commercial": "Commercieel gebouw",
+      "building/industrial": "Industrieel gebouw",
+      "building/construction": "Gebouw in aanbouw",
+      "landuse/construction": "Bouwterrein",
+      "landuse/residential": "Woongebied",
+      "landuse/commercial": "Commercieel gebied",
+      "landuse/industrial": "Industriegebied",
+      "landuse/retail": "Handelsgebied",
+      "featureType": "Objecttype",
+      "featureTypeSearch": "Zoek soort functie"
+    }
+  },
+  "nl-NL": {
+    "language": "Nederlands (Nederland)",
+    "labels": {
+      "name": "Naam",
+      "description": "Beschrijving",
+      "website": "Website",
+      "opening_date": "Verwachte openingsdatum",
+      "building/yes": "Gebouw",
+      "building/residential": "Residentieel gebouw",
+      "building/apartments": "Appartementencomplex",
+      "building/house": "Huis",
+      "building/commercial": "Commercieel gebouw",
+      "building/industrial": "Industrieel gebouw",
+      "building/construction": "Gebouw in aanbouw",
+      "landuse/construction": "Bouwterrein",
+      "landuse/residential": "Woongebied",
+      "landuse/commercial": "Commercieel gebied",
+      "landuse/industrial": "Industriegebied",
+      "landuse/retail": "Handelsgebied",
+      "featureType": "Objecttype",
+      "featureTypeSearch": "Zoek soort functie"
+    }
+  },
+  "nl": {
+    "language": "Nederlands",
+    "labels": {
+      "name": "Naam",
+      "description": "Omschrijving",
+      "website": "Website",
+      "opening_date": "Verwachte openingsdatum",
+      "building/yes": "Gebouw",
+      "building/residential": "Woongebouw",
+      "building/apartments": "Appartementencomplex",
+      "building/house": "Huis",
+      "building/commercial": "Commercieel gebouw",
+      "building/industrial": "Industrieel gebouw",
+      "building/construction": "Gebouw in aanbouw",
+      "landuse/construction": "Bouwterrein",
+      "landuse/residential": "Woongebied",
+      "landuse/commercial": "Commercieel gebied",
+      "landuse/industrial": "Industriegebied",
+      "landuse/retail": "Handelsgebied",
+      "featureType": "Objecttype",
+      "featureTypeSearch": "Zoek soort functie"
+    }
+  },
+  "nn": {
+    "language": "norsk nynorsk",
+    "labels": {
+      "name": "Namn",
+      "description": "Skildring",
+      "opening_date": "Forventa opningsdato",
+      "building/yes": "Bygning"
+    }
+  },
+  "no": {
+    "language": "norsk",
+    "labels": {
+      "name": "Navn",
+      "description": "Beskrivelse",
+      "website": "Nettside",
+      "opening_date": "Forventet åpningstid",
+      "building/yes": "Bygning",
+      "building/residential": "Boliger",
+      "building/apartments": "Leilighetsbygg",
+      "building/house": "Hus",
+      "building/commercial": "Kommersiell bygning",
+      "building/industrial": "Industribygg",
+      "building/construction": "Bygning under oppføring",
+      "landuse/construction": "Byggeplass",
+      "landuse/residential": "Boligområde",
+      "landuse/commercial": "Kommersielt område",
+      "landuse/industrial": "Industrielt område",
+      "landuse/retail": "Butikkområde",
+      "featureType": "Objekttype",
+      "featureTypeSearch": "Søk objekttype"
+    }
+  },
+  "pa-PK": {
+    "language": "پنجابی (پاکستان)",
+    "labels": {
+      "name": "ناں",
+      "description": "تفصیل",
+      "website": "ویب‌سائیٹ",
+      "building/yes": "عمارت",
+      "building/house": "گھر",
+      "featureType": "چیز دی قِسم"
+    }
+  },
+  "pa": {
+    "language": "ਪੰਜਾਬੀ",
+    "labels": {
+      "name": "ਨਾਮ",
+      "description": "ਵਰਣਨ",
+      "website": "ਵੈੱਬਸਾਈਟ",
+      "building/yes": "ਇਮਾਰਤ",
+      "building/house": "ਘਰ",
+      "featureType": "ਵਿਸ਼ੇਸ਼ਤਾ ਕਿਸਮ"
+    }
+  },
+  "pap": {
+    "language": "papiamento",
+    "labels": {
+      "website": "Wèpsait"
+    }
+  },
+  "pl": {
+    "language": "polski",
+    "labels": {
+      "name": "Nazwa",
+      "description": "Opis",
+      "website": "Strona WWW",
+      "opening_date": "Oczekiwana data otwarcia",
+      "building/yes": "Budynek (nieokreślony)",
+      "building/residential": "Budynek mieszkalny",
+      "building/apartments": "Budynek wielorodzinny",
+      "building/house": "Dom jednorodzinny",
+      "building/commercial": "Budynek komercyjny",
+      "building/industrial": "Budynek przemysłowy",
+      "building/construction": "Budynek w budowie",
+      "landuse/construction": "Teren budowy",
+      "landuse/residential": "Teren zabudowy mieszkaniowej",
+      "landuse/commercial": "Teren biurowo-biznesowy",
+      "landuse/industrial": "Teren przemysłowy",
+      "landuse/retail": "Teren handlu detalicznego",
+      "featureType": "Rodzaj obiektu",
+      "featureTypeSearch": "Wyszukaj rodzaj obiektu"
+    }
+  },
+  "pt-BR": {
+    "language": "Português (Brasil)",
+    "labels": {
+      "name": "Nome",
+      "description": "Descrição",
+      "website": "Página da internet",
+      "opening_date": "Data de abertura esperada",
+      "building/yes": "Edifício",
+      "building/residential": "Edifício residencial",
+      "building/apartments": "Edifício de apartamentos",
+      "building/house": "Casa",
+      "building/commercial": "Edifício empresarial",
+      "building/industrial": "Edifício industrial",
+      "building/construction": "Edifício em construção",
+      "landuse/construction": "Área de construção",
+      "landuse/residential": "Área residencial",
+      "landuse/commercial": "Área empresarial",
+      "landuse/industrial": "Área industrial",
+      "landuse/retail": "Área de comércio e varejo",
+      "featureType": "Tipo de recurso",
+      "featureTypeSearch": "Pesquisar tipo de elemento"
+    }
+  },
+  "pt": {
+    "language": "Português",
+    "labels": {
+      "name": "Nome",
+      "description": "Descrição",
+      "website": "Sítio oficial",
+      "opening_date": "Data de abertura esperada",
+      "building/yes": "Edifício",
+      "building/residential": "Edifício residencial",
+      "building/apartments": "Edifício de apartamentos",
+      "building/house": "Casa",
+      "building/commercial": "Edifício empresarial",
+      "building/industrial": "Edifício industrial",
+      "building/construction": "Edifício em construção",
+      "landuse/construction": "Área de construção",
+      "landuse/residential": "Área residencial",
+      "landuse/commercial": "Área empresarial",
+      "landuse/industrial": "Área industrial",
+      "landuse/retail": "Área comercial",
+      "featureType": "Tipo de elemento",
+      "featureTypeSearch": "Pesquisar tipo de elemento"
+    }
+  },
+  "ro": {
+    "language": "română",
+    "labels": {
+      "name": "Nume",
+      "description": "Descripție",
+      "website": "Website",
+      "building/yes": "Clădire",
+      "building/residential": "Clădire Rezidențială",
+      "building/apartments": "Bloc de apartamente",
+      "building/house": "Casă",
+      "building/commercial": "Clădire Comercială",
+      "building/industrial": "Clădire Industrială",
+      "building/construction": "Clădire în Construcție",
+      "landuse/residential": "Zonă Rezidențială",
+      "landuse/commercial": "Zonă Comercială",
+      "landuse/industrial": "Zonă Industrială",
+      "landuse/retail": "Zonă de Retail"
+    }
+  },
+  "ru": {
+    "language": "Русский",
+    "labels": {
+      "name": "Название",
+      "description": "Описание",
+      "website": "Веб-сайт",
+      "opening_date": "Предполагаемая дата открытия",
+      "building/yes": "Здание без уточнения типа",
+      "building/residential": "Жилой дом",
+      "building/apartments": "Многоквартирный дом",
+      "building/house": "Частный жилой дом",
+      "building/commercial": "Коммерческое здание",
+      "building/industrial": "Промышленное здание",
+      "building/construction": "Строящееся здание",
+      "landuse/construction": "Строительная площадка",
+      "landuse/residential": "Жилая территория",
+      "landuse/commercial": "Коммерческая застройка",
+      "landuse/industrial": "Промышленная зона",
+      "landuse/retail": "Торговая зона",
+      "featureType": "Тип объекта",
+      "featureTypeSearch": "Поиск типа объекта"
+    }
+  },
+  "sat": {
+    "language": "ᱥᱟᱱᱛᱟᱲᱤ",
+    "labels": {
+      "name": "ᱧᱩᱛᱩᱢ",
+      "description": "ᱵᱤᱵᱨᱚᱱ",
+      "featureType": "ᱜᱩᱱ ᱯᱨᱟᱹᱠᱟᱨ"
+    }
+  },
+  "si": {
+    "language": "සිංහල",
+    "labels": {
+      "name": "නම",
+      "description": "විස්තරය"
+    }
+  },
+  "sk": {
+    "language": "Slovenčina",
+    "labels": {
+      "name": "Meno",
+      "description": "Popis",
+      "website": "Internetová stránka",
+      "opening_date": "Očakávaný termín otvorenia",
+      "building/yes": "Budova",
+      "building/residential": "Obytná budova",
+      "building/apartments": "Bytová budova",
+      "building/house": "Dom",
+      "building/commercial": "Komerčná budova",
+      "building/industrial": "Priemyselná budova",
+      "building/construction": "Budova vo výstavbe",
+      "landuse/construction": "Stavenisko",
+      "landuse/residential": "Rezidenčná zóna",
+      "landuse/commercial": "Komerčná zóna",
+      "landuse/industrial": "Priemyselná zóna",
+      "landuse/retail": "Maloobchodná zóna",
+      "featureType": "Typ objektu",
+      "featureTypeSearch": "Hľadaj typ objektu"
+    }
+  },
+  "sl": {
+    "language": "slovenščina",
+    "labels": {
+      "name": "Naziv",
+      "description": "Opis",
+      "website": "Spletno mesto",
+      "opening_date": "Pričakovan datum odprtja",
+      "building/yes": "Zgradba",
+      "building/residential": "Stanovanjska zgradba",
+      "building/apartments": "Večstanovanjska zgradba",
+      "building/house": "Hiša",
+      "building/commercial": "Poslovna zgradba",
+      "building/industrial": "Industrijska zgradba",
+      "building/construction": "Zgradba v gradnji",
+      "landuse/construction": "Gradbišče",
+      "landuse/residential": "Stanovanjsko območje",
+      "landuse/commercial": "Poslovno področje",
+      "landuse/industrial": "Industrijsko področje",
+      "landuse/retail": "Nakupovalno področje"
+    }
+  },
+  "so": {
+    "language": "Soomaali",
+    "labels": {
+      "name": "Magaca",
+      "description": "Sharaxaad",
+      "building/yes": "Dhismo",
+      "building/residential": "Dhismo Degaan",
+      "building/house": "Guri",
+      "building/commercial": "Dhismaha Ganacsiga",
+      "building/industrial": "Dhismaha Warshadaha",
+      "landuse/residential": "Aag Degaan",
+      "landuse/commercial": "Aagga Ganacsiga",
+      "landuse/industrial": "Aagga Warshadaha",
+      "landuse/retail": "Goobta Tafaariiqda"
+    }
+  },
+  "sq": {
+    "language": "shqip",
+    "labels": {
+      "name": "Emri",
+      "description": "Përshkrim",
+      "building/yes": "Ndërtesa"
+    }
+  },
+  "sr": {
+    "language": "српски",
+    "labels": {
+      "name": "Назив",
+      "description": "Опис",
+      "website": "Веб-сајт",
+      "opening_date": "Очекивани датум отварања",
+      "building/yes": "Зграда",
+      "building/residential": "Стамбена зграда",
+      "building/apartments": "Стамбена зграда",
+      "building/house": "Кућа",
+      "building/commercial": "Пословна зграда",
+      "building/industrial": "Индустријска зграда",
+      "building/construction": "Зграда у изградњи",
+      "landuse/construction": "Градилиште",
+      "landuse/residential": "Стамбена област",
+      "landuse/commercial": "Пословна област",
+      "landuse/industrial": "Индустријска област",
+      "landuse/retail": "Малопродајна област",
+      "featureType": "Врста обележја",
+      "featureTypeSearch": "Претражи тип објекта"
+    }
+  },
+  "sv": {
+    "language": "Svenska",
+    "labels": {
+      "name": "Namn",
+      "description": "Beskrivning",
+      "website": "Hemsida",
+      "opening_date": "Förväntat öppningsdatum",
+      "building/yes": "Byggnad",
+      "building/residential": "Bostadshus",
+      "building/apartments": "Lägenhetsbyggnad",
+      "building/house": "Enfamiljshus",
+      "building/commercial": "Kontorsbyggnad",
+      "building/industrial": "Industribyggnad",
+      "building/construction": "Byggnad under uppförande",
+      "landuse/construction": "Byggarbetsplats",
+      "landuse/residential": "Bostadsområde",
+      "landuse/commercial": "Kommersiell område",
+      "landuse/industrial": "Industriområde",
+      "landuse/retail": "Detaljhandel",
+      "featureType": "Objekttyp",
+      "featureTypeSearch": "Sök bland objekttyp"
+    }
+  },
+  "ta": {
+    "language": "தமிழ்",
+    "labels": {
+      "name": "பெயர்",
+      "description": "விளக்கம்",
+      "website": "இணையதளம்",
+      "building/yes": "கட்டடம்",
+      "building/residential": "குடியிருப்புக் கட்டிடம்",
+      "building/house": "வீடு",
+      "building/commercial": "வியாபாரக் கட்டிடம்",
+      "building/construction": "கட்டிடம் கட்டப்பட்டுக் கொண்டிருக்கிறது"
+    }
+  },
+  "te": {
+    "language": "తెలుగు",
+    "labels": {
+      "name": "పేరు",
+      "description": "వివరణ",
+      "website": "జాలగూడు",
+      "building/yes": "కట్టడం",
+      "building/house": "ఇల్లు"
+    }
+  },
+  "th": {
+    "language": "ไทย",
+    "labels": {
+      "name": "ชื่อ",
+      "description": "คำอธิบาย",
+      "website": "เว็บไซต์",
+      "opening_date": "วันที่คาดว่าจะเปิด",
+      "building/yes": "อาคาร",
+      "building/residential": "อาคารที่อยู่อาศัย",
+      "building/apartments": "อาคารห้องชุดอยู่อาศัย",
+      "building/house": "บ้าน",
+      "building/commercial": "อาคารพาณิชย์",
+      "building/industrial": "อาคารอุตสาหกรรม",
+      "building/construction": "อาคารกำลังก่อสร้าง",
+      "landuse/construction": "พื้นที่ก่อสร้าง",
+      "landuse/residential": "พื้นที่อยู่อาศัย",
+      "landuse/commercial": "พื้นที่พาณิชยกรรม",
+      "landuse/industrial": "พื้นที่อุตสาหกรรม",
+      "landuse/retail": "พื้นที่ค้าปลีก",
+      "featureType": "ประเภทคุณลักษณะ",
+      "featureTypeSearch": "ค้นหาประเภทคุณลักษณะ"
+    }
+  },
+  "tl": {
+    "language": "tagalog",
+    "labels": {
+      "name": "Pangalan",
+      "description": "Paglalarawan",
+      "building/yes": "Gusali"
+    }
+  },
+  "tr": {
+    "language": "Türkçe",
+    "labels": {
+      "name": "İsim",
+      "description": "Açıklama",
+      "website": "Web Sitesi",
+      "opening_date": "Beklenen Açılış Tarihi",
+      "building/yes": "Bina",
+      "building/residential": "Mesken Binası",
+      "building/apartments": "Apartman binası",
+      "building/house": "Ev",
+      "building/commercial": "Ticari Bina",
+      "building/industrial": "Endüstriyel Bina",
+      "building/construction": "Bina İnşaatı",
+      "landuse/construction": "İnşaat Alanı",
+      "landuse/residential": "Yerleşim Alanı",
+      "landuse/commercial": "Ticari Alan",
+      "landuse/industrial": "Sanayi Bölgesi",
+      "landuse/retail": "Çarşı",
+      "featureType": "Nesne Türü",
+      "featureTypeSearch": "Nesne çeşidi ara"
+    }
+  },
+  "uk": {
+    "language": "Українська",
+    "labels": {
+      "name": "Назва",
+      "description": "Опис",
+      "website": "Вебсайт",
+      "opening_date": "Очікувана дата відкриття",
+      "building/yes": "Будівля",
+      "building/residential": "Житловий будинок",
+      "building/apartments": "Багатоквартирний будинок",
+      "building/house": "Дім",
+      "building/commercial": "Комерційна нерухомість",
+      "building/industrial": "Промислова будівля",
+      "building/construction": "Споруджуваний будинок",
+      "landuse/construction": "Будівельний майданчик",
+      "landuse/residential": "Житлова зона",
+      "landuse/commercial": "Діловий район",
+      "landuse/industrial": "Промислова зона",
+      "landuse/retail": "Торговельний квартал",
+      "featureType": "Тип об’єкта",
+      "featureTypeSearch": "Шукати за типом обʼєкта"
+    }
+  },
+  "ur": {
+    "language": "اردو",
+    "labels": {
+      "name": "نام",
+      "description": "تفصیل",
+      "website": "ویب سائیٹ",
+      "building/yes": "عمارت",
+      "building/residential": "رہائشی عمارت",
+      "building/house": "گھر",
+      "building/industrial": "صنعتی عمارت",
+      "building/construction": "زیر تعمیر عمارت",
+      "landuse/residential": "رہائشی علاقہ",
+      "landuse/industrial": "صنعتی علاقہ",
+      "featureType": "صفت",
+      "featureTypeSearch": "صفت تالاش کریں"
+    }
+  },
+  "vi": {
+    "language": "Tiếng Việt",
+    "labels": {
+      "name": "Tên",
+      "description": "Miêu tả",
+      "website": "Trang Web",
+      "opening_date": "Ngày Dự kiến Khai trương",
+      "building/yes": "Tòa nhà",
+      "building/residential": "Tòa nhà Dân cư",
+      "building/apartments": "Tòa nhà Chung cư",
+      "building/house": "Nhà ở",
+      "building/commercial": "Tòa nhà Thương mại",
+      "building/industrial": "Tòa nhà Công nghiệp",
+      "building/construction": "Tòa nhà đang Xây dựng",
+      "landuse/construction": "Khu vực đang Xây dựng",
+      "landuse/residential": "Đất Dân cư",
+      "landuse/commercial": "Đất Thương mại",
+      "landuse/industrial": "Đất Công nghiệp",
+      "landuse/retail": "Khu vực Bán lẻ",
+      "featureType": "Thể loại Đối tượng",
+      "featureTypeSearch": "Tìm thể loại đối tượng"
+    }
+  },
+  "yue": {
+    "language": "粵語",
+    "labels": {
+      "name": "名",
+      "description": "描述",
+      "website": "網站",
+      "opening_date": "預計開放日期",
+      "building/yes": "屋宇",
+      "building/residential": "住宅樓宇",
+      "building/apartments": "公寓",
+      "building/house": "屋",
+      "building/commercial": "商業樓宇",
+      "building/industrial": "工業樓宇",
+      "building/construction": "興建中屋宇",
+      "landuse/construction": "地盤範圍",
+      "landuse/residential": "住地",
+      "landuse/commercial": "商地",
+      "landuse/industrial": "工地",
+      "landuse/retail": "舖地",
+      "featureType": "地貌",
+      "featureTypeSearch": "搵地貌類"
+    }
+  },
+  "zh-CN": {
+    "language": "中文（中国）",
+    "labels": {
+      "name": "名称",
+      "description": "描述",
+      "website": "网站",
+      "opening_date": "预计开放日期",
+      "building/yes": "建筑物",
+      "building/residential": "住宅建筑",
+      "building/apartments": "公寓楼",
+      "building/house": "别墅楼",
+      "building/commercial": "商务建筑",
+      "building/industrial": "工业建筑",
+      "building/construction": "在建建筑",
+      "landuse/construction": "建设区域",
+      "landuse/residential": "居民区",
+      "landuse/commercial": "商务区",
+      "landuse/industrial": "工业区",
+      "landuse/retail": "零售区",
+      "featureType": "要素类型",
+      "featureTypeSearch": "搜索要素类型"
+    }
+  },
+  "zh-HK": {
+    "language": "中文（中國香港特別行政區）",
+    "labels": {
+      "name": "名稱",
+      "description": "描述",
+      "website": "網站",
+      "opening_date": "預計開放日期",
+      "building/yes": "建築物",
+      "building/residential": "住宅建築物",
+      "building/apartments": "公寓建築",
+      "building/house": "洋房",
+      "building/commercial": "商業樓宇",
+      "building/industrial": "工業建築物",
+      "building/construction": "興建中建築物",
+      "landuse/construction": "建设区域",
+      "landuse/residential": "住宅區",
+      "landuse/commercial": "商業區",
+      "landuse/industrial": "工業區",
+      "landuse/retail": "零售區",
+      "featureType": "特徵種類",
+      "featureTypeSearch": "搜尋圖徵類型"
+    }
+  },
+  "zh-TW": {
+    "language": "中文（台灣）",
+    "labels": {
+      "name": "名稱",
+      "description": "說明",
+      "website": "網站",
+      "opening_date": "預計開放日期",
+      "building/yes": "建築物",
+      "building/residential": "住宅建築",
+      "building/apartments": "公寓建築",
+      "building/house": "房屋",
+      "building/commercial": "商業建築",
+      "building/industrial": "工業建築",
+      "building/construction": "興建中建築",
+      "landuse/construction": "建築工地",
+      "landuse/residential": "住宅區",
+      "landuse/commercial": "商業區",
+      "landuse/industrial": "工業區",
+      "landuse/retail": "零售用地",
+      "featureType": "圖徵類型",
+      "featureTypeSearch": "搜尋圖徵類型"
+    }
+  },
+  "zh": {
+    "language": "中文",
+    "labels": {
+      "name": "名称",
+      "description": "描述",
+      "website": "网站",
+      "opening_date": "預計開放日期",
+      "building/yes": "建筑物",
+      "building/residential": "住宅建築",
+      "building/apartments": "公寓建築",
+      "building/house": "房屋",
+      "building/commercial": "商業建築",
+      "building/industrial": "工業建築",
+      "building/construction": "興建中建築",
+      "landuse/construction": "建设区域",
+      "landuse/residential": "住宅區",
+      "landuse/commercial": "商業區",
+      "landuse/industrial": "工業區",
+      "landuse/retail": "零售商場區",
+      "featureType": "圖徵類型",
+      "featureTypeSearch": "搜尋圖徵類型"
+    }
+  }
+}

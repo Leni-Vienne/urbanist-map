@@ -1,6 +1,7 @@
+import { useImageStore } from "@/stores/imageStore";
+import { PENDING_FOOTPRINTS_SOURCE } from "./pendingSources";
+import { usesDraftFootprint } from "@/services/overlay/mapContext";
 import type {
-  AllLayoutProperties,
-  AllPaintProperties,
   Map as MaplibreMap,
   MapGeoJSONFeature,
   MapMouseEvent,
@@ -10,17 +11,15 @@ import type {
   LineLayerSpecification,
   CircleLayerSpecification,
   ExpressionSpecification,
+  VectorTileSource,
 } from "maplibre-gl";
 import type { TileProperties } from "@/types/index";
 import { getMap, getMapOrNull } from "@/services/core/map";
-import { MAP_CONFIG, getEffectiveThreshold } from "@/constants/mapConstants";
-import { openProjectDetailById } from "@/services/core/projectSelection";
-import { handleBackgroundClick, openOverlayDetail } from "@/services/overlay/selection";
+import { overlayMinZoom } from "@/constants/mapConstants";
+import { openOverlayDetail, selectRenderedOverlayAtPoint } from "@/services/overlay/selection";
 import { VECTOR_QUERY_LAYERS } from "@/services/map/tiles/queryLayers";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
-import { isOverlayUnsaved } from "@/services/overlay/unsavedState";
 import { watch } from "vue";
 
 import { useFocusStore } from "@/stores/focusStore";
@@ -60,6 +59,13 @@ import {
 // Map style using grid-cell clustering with quality scoring plus a hover preview card.
 // Reads its own backend endpoint (projects).
 const TILE_URL = `${getApiUrl()}/api/tiles/projects/{z}/{x}/{y}`;
+let projectTileUrl = TILE_URL;
+
+export function refreshProjectTiles(): void {
+  clearHoverPreview();
+  projectTileUrl = `${TILE_URL}?edit=${Date.now()}`;
+  getMapOrNull()?.getSource<VectorTileSource>(VECTOR_SOURCE)?.setTiles([projectTileUrl]);
+}
 
 // ── Zoom level constants (native MapLibre zoom) ─────────────────────────────
 /** Source/layer minzoom for project points. Density-based grouping is done server-side. */
@@ -67,38 +73,30 @@ const PROJECT_POINTS_MIN_ZOOM = 4;
 /** Clusters only appear as numbered circles; no faint low-zoom cluster dots. */
 const PROJECT_CLUSTERS_MIN_ZOOM = 9;
 /** Zoom level at which project shapes (MVT) become visible.
- *  The server owns size-based visibility and the corresponding center-marker suppression. */
+ *  The server decides when a project switches from a dot to a shape. */
 const PROJECT_SHAPES_MIN_ZOOM = 4;
 /** Max zoom for MVT tile source. At this zoom every remaining point is individual. */
 const MVT_SOURCE_MAX_ZOOM = 14;
 
 // Overlay footprints use double width because half the stroke is covered by the overlay image.
-// They only render from MIN_ZOOM_FOR_OVERLAYS up, where a zoom ramp would already sit at its max,
+// They only render from the overlay zoom threshold up, where a zoom ramp would already sit at its max,
 // so the width is flat.
 const FOOTPRINT_LINE_WIDTH = 2;
 
 const VECTOR_HOVER_HIT_RADIUS_PX = 6;
-// Clicking a cluster marker zooms in by this many levels to spread its grid cell apart (the
+// Clicking a cluster zooms in by this many levels to spread its grid cell apart (the
 // conventional "expand cluster" gesture). No detail opens, since a cluster has no single project.
 const CLUSTER_EXPAND_ZOOM_STEP = 2;
 
 const CLICK_QUERY_LAYERS = [
   ...VECTOR_QUERY_LAYERS,
   "project-points",
-  "pending-project-points",
-  "pending-project-shapes-fill",
-  "pending-project-shapes",
-  "pending-project-shapes-completed",
-  "pending-project-shapes-proposed-dashed",
   "pending-overlay-footprints-fill",
   "pending-overlay-footprints-outline",
 ] as const;
 
 const DEFAULT_PROJECT_LINE_COLOR = "#7ea2b7";
 
-// Cluster markers (cell_count > 1) aggregate many projects, so a tag color would just be the tag of
-// whichever project won the representative slot, misleading at the cluster level. They render in this
-// neutral slate instead; tag color is reserved for lone markers (cell_count == 1), where it is honest.
 const CLUSTER_NEUTRAL_COLOR = "#64748b";
 
 const PROJECT_LINE_COLOR_BY_TAG: Record<string, string> = {};
@@ -107,24 +105,16 @@ for (const tag of PROJECT_TAGS) {
   PROJECT_LINE_COLOR_BY_TAG[tag.slug] = tag.color;
 }
 
-function getTagColorExpression(tagExpression: unknown[]): ExpressionSpecification {
+function getProjectLineColorExpression(): ExpressionSpecification {
   const expression: unknown[] = [
     "match",
-    ["downcase", ["to-string", ["coalesce", ...tagExpression, ""]]],
+    ["downcase", ["to-string", ["coalesce", ["get", "first_tag"], ""]]],
   ];
   for (const [tag, color] of Object.entries(PROJECT_LINE_COLOR_BY_TAG)) {
     expression.push(tag, color);
   }
   expression.push(DEFAULT_PROJECT_LINE_COLOR);
   return expression as ExpressionSpecification;
-}
-
-function getProjectLineColorExpression(): ExpressionSpecification {
-  return [
-    "coalesce",
-    ["get", "color"],
-    getTagColorExpression([["get", "first_tag"]]),
-  ] as ExpressionSpecification;
 }
 
 // Per-cluster count of a single tag, read from the count_<tag> property the tile bakes in (0 when
@@ -134,7 +124,7 @@ function getTagCountExpression(tag: string): ExpressionSpecification {
 }
 
 function getProjectPointColorExpression(): ExpressionSpecification {
-  const loneColor = getTagColorExpression([["get", "first_tag"]]);
+  const loneColor = getProjectLineColorExpression();
 
   // Clusters are neutral by default. When a tag filter is active, a cluster adopts the color of the
   // most numerous selected tag it contains, compared via the per-tag counts (count_<tag>). A tag
@@ -166,26 +156,6 @@ function getProjectPointColorExpression(): ExpressionSpecification {
   ] as ExpressionSpecification;
 }
 
-function getPointStrokeWidthExpression(): ExpressionSpecification {
-  return ["match", ["get", "status"], "pending", 3, "rejected", 2, 0] as ExpressionSpecification;
-}
-
-function getPointStrokeOpacityExpression(): ExpressionSpecification {
-  return ["match", ["get", "status"], "pending", 1, "rejected", 0.8, 0] as ExpressionSpecification;
-}
-
-function getPointStrokeColorExpression(): ExpressionSpecification {
-  return [
-    "match",
-    ["get", "status"],
-    "pending",
-    "#ffffff",
-    "rejected",
-    "#9ca3af",
-    "rgba(0, 0, 0, 0)",
-  ] as ExpressionSpecification;
-}
-
 // Cluster count label. With no tag filter it shows the raw cell total. With a tag filter active it
 // sums the per-tag counts the tile bakes in (count_<tag> / count_untagged), capped at cell_count
 // since a project carrying two selected tags is counted in each, so the bare sum can overshoot.
@@ -206,7 +176,7 @@ function getClusterCountExpression(): ExpressionSpecification {
   return ["to-string", ["min", sum, ["get", "cell_count"]]] as ExpressionSpecification;
 }
 
-// Lone markers stay small. Cluster radius follows the label's digit count rather than the raw count.
+// Single-project dots stay small. Cluster radius follows the label's digit count.
 // `hovered` adds a small bump applied to both via the hover/selected case in the layer paint.
 function getPointRadiusExpression(hovered: boolean): ExpressionSpecification {
   const bump = hovered ? 2 : 0;
@@ -231,8 +201,6 @@ function hoverOrSelectedCondition(): ExpressionSpecification {
   ] as ExpressionSpecification;
 }
 
-// Circle paint shared by the MVT project-points layer and the geojson pending-project-points layer,
-// so a pending marker is pixel-identical to the approved marker it becomes on approval.
 function getProjectPointPaint(): CircleLayerSpecification["paint"] {
   const thumbnailVisible: ExpressionSpecification = [
     "boolean",
@@ -246,9 +214,6 @@ function getProjectPointPaint(): CircleLayerSpecification["paint"] {
       getPointRadiusExpression(false),
       getPointRadiusExpression(true),
     ),
-    "circle-stroke-width": getPointStrokeWidthExpression(),
-    "circle-stroke-color": getPointStrokeColorExpression(),
-    "circle-stroke-opacity": ["case", thumbnailVisible, 0, getPointStrokeOpacityExpression()],
   };
 }
 
@@ -398,14 +363,11 @@ function getImageFilterExpression(): FilterSpecification | null {
 }
 
 /**
- * Retires the center marker of a project whose approved overlay image renders in its place, from
- * getEffectiveThreshold(MIN_ZOOM_FOR_OVERLAYS) up.
- *
- * has_map_image is project-specific, so it can only retire a lone marker.
- * A render thumbnail keeps its own marker even when a map image is also visible.
+ * In Explore, an approved map image replaces its project dot at overlay zoom.
+ * Clusters and render thumbnail pins stay visible.
  */
 function getOverlayCoveredPointFilter(): FilterSpecification | null {
-  if (useUiStore().mode !== "view") return null;
+  if (useUiStore().mapMode !== "view") return null;
   return [
     "!",
     [
@@ -413,7 +375,7 @@ function getOverlayCoveredPointFilter(): FilterSpecification | null {
       ["==", ["get", "cell_count"], 1],
       ["==", ["get", "has_map_image"], true],
       ["!", ["has", "render_filename"]],
-      [">=", ["zoom"], getEffectiveThreshold(MAP_CONFIG.MIN_ZOOM_FOR_OVERLAYS)],
+      [">=", ["zoom"], overlayMinZoom()],
     ],
   ] as FilterSpecification;
 }
@@ -480,44 +442,33 @@ const appliedLayerFilters = new Map<string, string>();
 function setLayerFilter(
   mlMap: MaplibreMap,
   layerId: string,
-  filter: FilterSpecification | null | undefined,
+  filter: FilterSpecification | null,
 ): void {
-  const serialized = JSON.stringify(filter ?? null);
+  const serialized = JSON.stringify(filter);
   if (appliedLayerFilters.get(layerId) === serialized) return;
   appliedLayerFilters.set(layerId, serialized);
-  mlMap.setFilter(layerId, filter ?? null);
+  mlMap.setFilter(layerId, filter);
 }
 
-// setPaintProperty/setLayoutProperty also force a repaint on every call. These expressions only
-// change with the tag selection, yet applyTagFiltersToVectorLayers runs on every filter change,
-// so skip the call when the value is unchanged. Keyed by `${kind}:${layerId}:${name}`.
-// Cleared alongside appliedLayerFilters in addProjectDataToMlMap.
-const appliedLayerProperties = new Map<string, string>();
+// The color and count expressions depend on tag selection. Skip paint and layout updates
+// when other filters change.
+let appliedPointColor: string | undefined;
+let appliedCountLabel: string | undefined;
 
-function setLayerPaintProperty(
-  mlMap: MaplibreMap,
-  layerId: string,
-  name: string,
-  value: ExpressionSpecification,
-): void {
-  const key = `paint:${layerId}:${name}`;
-  const serialized = JSON.stringify(value);
-  if (appliedLayerProperties.get(key) === serialized) return;
-  appliedLayerProperties.set(key, serialized);
-  mlMap.setPaintProperty(layerId, name as keyof AllPaintProperties, value);
+function syncPointColor(mlMap: MaplibreMap): void {
+  const color = getProjectPointColorExpression();
+  const serialized = JSON.stringify(color);
+  if (appliedPointColor === serialized) return;
+  appliedPointColor = serialized;
+  mlMap.setPaintProperty("project-points", "circle-color", color);
 }
 
-function setLayerLayoutProperty(
-  mlMap: MaplibreMap,
-  layerId: string,
-  name: string,
-  value: ExpressionSpecification,
-): void {
-  const key = `layout:${layerId}:${name}`;
-  const serialized = JSON.stringify(value);
-  if (appliedLayerProperties.get(key) === serialized) return;
-  appliedLayerProperties.set(key, serialized);
-  mlMap.setLayoutProperty(layerId, name as keyof AllLayoutProperties, value);
+function syncCountLabel(mlMap: MaplibreMap): void {
+  const label = getClusterCountExpression();
+  const serialized = JSON.stringify(label);
+  if (appliedCountLabel === serialized) return;
+  appliedCountLabel = serialized;
+  mlMap.setLayoutProperty("project-points-count", "text-field", label);
 }
 
 /** Apply current project filters to all project vector layers. */
@@ -527,14 +478,9 @@ export function applyTagFiltersToVectorLayers(mlMap: MaplibreMap): void {
   const nameFilter = getNameFilterExpression();
   const dateFilter = getLastModifiedDateFilterExpression();
   const imageFilter = getImageFilterExpression();
-  const hiddenIds = getHiddenProjectIds();
-  const hiddenFilter = hiddenIds.length > 0 ? buildHiddenIdExclusionFilter(hiddenIds) : null;
-
   const baseFilter = combineFilters(tagFilter, statusFilter, nameFilter, dateFilter, imageFilter);
 
-  const shapesBaseFilter = combineFilters(hiddenFilter, baseFilter);
   const pointsFilter = combineFilters(
-    hiddenFilter,
     baseFilter,
     getSizeFilterExpressionForPoints(),
     getOverlayCoveredPointFilter(),
@@ -545,17 +491,10 @@ export function applyTagFiltersToVectorLayers(mlMap: MaplibreMap): void {
     ] as FilterSpecification,
   );
 
-  const pointColor = getProjectPointColorExpression();
-
   // project-points: filters and tag-driven color
   if (mlMap.getLayer("project-points")) {
     setLayerFilter(mlMap, "project-points", pointsFilter);
-    setLayerPaintProperty(mlMap, "project-points", "circle-color", pointColor);
-  }
-
-  // Pending points share the tag-driven color.
-  if (mlMap.getLayer("pending-project-points")) {
-    setLayerPaintProperty(mlMap, "pending-project-points", "circle-color", pointColor);
+    syncPointColor(mlMap);
   }
 
   // Cluster counts ride the same filters as the points.
@@ -565,39 +504,17 @@ export function applyTagFiltersToVectorLayers(mlMap: MaplibreMap): void {
       pointsFilter,
     );
     setLayerFilter(mlMap, "project-points-count", countFilter);
-    setLayerLayoutProperty(
-      mlMap,
-      "project-points-count",
-      "text-field",
-      getClusterCountExpression(),
-    );
+    syncCountLabel(mlMap);
   }
 
-  const shapeSpecs = getProjectShapeLayerSpecs();
   const sizeFilter = getSizeFilterExpressionForShapes();
-  const editorProjectId = readShapeEditorProjectId();
-  const pendingHiddenFilter = editorProjectId
-    ? buildHiddenIdExclusionFilter([editorProjectId])
-    : null;
-
-  for (const spec of shapeSpecs) {
+  if (mlMap.getLayer("retired-render-pins")) {
+    setLayerFilter(mlMap, "retired-render-pins", combineFilters(baseFilter, sizeFilter));
+  }
+  for (const spec of PROJECT_SHAPE_LAYER_SPECS) {
     if (mlMap.getLayer(spec.id)) {
-      setLayerFilter(mlMap, spec.id, combineFilters(spec.filter, shapesBaseFilter, sizeFilter));
+      setLayerFilter(mlMap, spec.id, combineFilters(spec.filter, baseFilter, sizeFilter));
     }
-
-    // Pending geometry keeps the same discriminator and minimum zoom, but ignores view-mode
-    // filters so the user can always see their contributions from z4.
-    const layerId = `pending-${spec.id}`;
-    if (!mlMap.getLayer(layerId)) continue;
-    setLayerFilter(
-      mlMap,
-      layerId,
-      combineFilters(
-        ["==", ["get", "sourceLayer"], "project-shapes"] as FilterSpecification,
-        spec.filter,
-        pendingHiddenFilter,
-      ),
-    );
   }
 
   applyFootprintLayerFilters(mlMap);
@@ -606,12 +523,11 @@ export function applyTagFiltersToVectorLayers(mlMap: MaplibreMap): void {
 function queryFeaturesAtPoint(
   point: { x: number; y: number },
   mlMap: MaplibreMap,
-  layers: readonly string[],
-  hitRadius: number,
 ): MapGeoJSONFeature[] {
-  const existingLayers = layers.filter((l) => mlMap.getLayer(l));
+  const existingLayers = CLICK_QUERY_LAYERS.filter((l) => mlMap.getLayer(l));
   if (existingLayers.length === 0) return [];
 
+  const hitRadius = VECTOR_HOVER_HIT_RADIUS_PX;
   const bbox: [PointLike, PointLike] = [
     [point.x - hitRadius, point.y - hitRadius],
     [point.x + hitRadius, point.y + hitRadius],
@@ -625,62 +541,20 @@ function buildHiddenIdExclusionFilter(hiddenIds: string[]): FilterSpecification 
 }
 
 let hiddenOverlayIdsCache: string[] = [];
-let hiddenProjectIdsCache: string[] = [];
-
-function computeHiddenProjectIds(): string[] {
-  const store = useProjectStore();
-  const uiStore = useUiStore();
-  const hidden = new Set<string>();
-  if (uiStore.editingTarget.type === "shape") {
-    hidden.add(uiStore.editingTarget.projectId);
-  }
-  if (uiStore.mode === "edit") {
-    for (const project of Object.values(store.projects)) {
-      if (store.hasProjectDraft(project.id)) hidden.add(project.id);
-    }
-  }
-  return [...hidden];
-}
-
-function getHiddenProjectIds(): string[] {
-  return hiddenProjectIdsCache;
-}
-
-function hiddenProjectIdsKey(): string {
-  return computeHiddenProjectIds().toSorted().join("|");
-}
-
-function readShapeEditorProjectId(): string | null {
-  const target = useUiStore().editingTarget;
-  return target.type === "shape" ? target.projectId : null;
-}
-
-function syncHiddenProjectFilters([key]: [string, string | null]): void {
-  hiddenProjectIdsCache = key.length > 0 ? key.split("|") : [];
-  const mlMap = getMapOrNull();
-  if (mlMap) applyTagFiltersToVectorLayers(mlMap);
-}
-
-function watchHiddenProjects(): () => void {
-  // Editor identity controls pending layers separately from the hidden-ID cache used by vector layers.
-  return watch([hiddenProjectIdsKey, readShapeEditorProjectId], syncHiddenProjectFilters, {
-    immediate: true,
-  });
-}
-
 function computeHiddenOverlayIds(): string[] {
   const store = useOverlayStore();
   const hidden = new Set<string>();
-  // Hide the selected overlay's static footprint only in edit mode, where edit handles draw their
-  // own outline and the image may be dragged off its DB position. In view/moderation there are no
-  // edit handles, so keeping the outline is what gives the image its permanent border (otherwise it
-  // vanishes once the cursor leaves and the hover border clears).
-  const selectedOverlayId = useFocusStore().selectedOverlayId;
-  if (selectedOverlayId && useUiStore().mode === "edit") {
-    hidden.add(selectedOverlayId);
+  const ui = useUiStore();
+  const editingId = ui.editingOverlayId;
+  if (editingId && !store.getOverlayById(editingId)?.showApprovedPosition) hidden.add(editingId);
+  const ids = new Set(ui.overlayEditors.keys());
+  if (ui.mapMode === "contributions") {
+    for (const id of store.draftIds) ids.add(id);
+    for (const id of useImageStore().proposedPlacementIds) ids.add(id);
   }
-  for (const [id, o] of Object.entries(store.liveOverlays)) {
-    if (isOverlayUnsaved(o)) hidden.add(id);
+  for (const id of ids) {
+    const overlay = store.getOverlayById(id);
+    if (overlay && usesDraftFootprint(overlay)) hidden.add(id);
   }
   return [...hidden];
 }
@@ -705,7 +579,7 @@ function applyFootprintLayerFilters(mlMap: MaplibreMap): void {
 
   for (const layerId of ["overlay-footprints-outline", "overlay-footprints-fill"]) {
     if (mlMap.getLayer(layerId)) {
-      setLayerFilter(mlMap, layerId, filter ?? undefined);
+      setLayerFilter(mlMap, layerId, filter);
     }
   }
 }
@@ -725,8 +599,6 @@ function watchHiddenOverlays(): () => void {
 }
 
 const VECTOR_SOURCE = "project-sources";
-const PENDING_POINTS_SOURCE = "pending-project-points-source";
-const PENDING_SHAPES_SOURCE = "pending-project-shapes-source";
 
 // Per "source|sourceLayer|stateKey", the set of feature ids that currently carry that state.
 // Lets each update be a minimal diff (setFeatureState for newly-active ids, removeFeatureState for
@@ -747,7 +619,7 @@ function diffFeatureState(
   mlMap: MaplibreMap,
   source: string,
   sourceLayer: string | undefined,
-  stateKey: "hover" | "selected",
+  stateKey: "hover" | "selected" | "hideFill",
   nextIds: Set<string>,
 ): void {
   const trackingKey = `${source}|${sourceLayer ?? ""}|${stateKey}`;
@@ -800,8 +672,7 @@ function setCursorHoverState(
   diffFeatureState(mlMap, VECTOR_SOURCE, "project-shapes", "hover", idSet(shapeId));
   diffFeatureState(mlMap, VECTOR_SOURCE, "overlay-footprints", "hover", footprintIds);
   diffFeatureState(mlMap, VECTOR_SOURCE, "project-points", "hover", pointIds);
-  diffFeatureState(mlMap, PENDING_POINTS_SOURCE, undefined, "hover", pointIds);
-  diffFeatureState(mlMap, PENDING_SHAPES_SOURCE, undefined, "hover", idSet(shapeId, overlayId));
+  diffFeatureState(mlMap, PENDING_FOOTPRINTS_SOURCE, undefined, "hover", idSet(overlayId));
 }
 
 // Pinned/external highlight (selected overlay, open project detail, sidebar card, detail pin).
@@ -816,14 +687,7 @@ function setSelectedHoverState(mlMap: MaplibreMap): void {
   diffFeatureState(mlMap, VECTOR_SOURCE, "project-shapes", "selected", selectedProjectIds);
   diffFeatureState(mlMap, VECTOR_SOURCE, "overlay-footprints", "selected", overlayIds);
   diffFeatureState(mlMap, VECTOR_SOURCE, "project-points", "selected", selectedProjectIds);
-  diffFeatureState(mlMap, PENDING_POINTS_SOURCE, undefined, "selected", selectedProjectIds);
-  diffFeatureState(
-    mlMap,
-    PENDING_SHAPES_SOURCE,
-    undefined,
-    "selected",
-    idSet(...selectedProjectIds, ...overlayIds),
-  );
+  diffFeatureState(mlMap, PENDING_FOOTPRINTS_SOURCE, undefined, "selected", overlayIds);
 }
 
 function getVectorFeatureFromFeatures(
@@ -857,7 +721,7 @@ function handleVectorFeatureClick(feature: MapGeoJSONFeature): void {
       openOverlayDetail(overlayId);
     }
   } else {
-    openProjectDetailById(projectId);
+    useFocusStore().selectProject(projectId);
   }
 }
 
@@ -869,27 +733,26 @@ function handlePointFeatureClick(pointFeature: MapGeoJSONFeature): void {
   const geometry = pointFeature.geometry;
   const [lng, lat] = geometry.type === "Point" ? geometry.coordinates : [];
 
-  // Cluster marker (drawn larger with a count): zoom in to spread the cell apart, the conventional
-  // expand gesture, and open no detail since a cluster has no single project.
+  // Zoom in on a cluster to spread the projects in its cell apart.
   const cellCount = Number(props.cell_count ?? 1);
   if (lng !== undefined && lat !== undefined && cellCount > 1) {
     mobileAwareFlyTo([lat, lng], getMap().getZoom() + CLUSTER_EXPAND_ZOOM_STEP);
     return;
   }
 
-  // Lone marker: open its detail. The marker is on-screen (the tap came through), so the camera
-  // stays put on both platforms, matching shape/footprint clicks.
-  openProjectDetailById(projectId);
+  // A dot opens the project details with the camera in place.
+  useFocusStore().selectProject(projectId);
 }
 
 function watchSelectedHoverState(): () => void {
   const focusStore = useFocusStore();
   return watch(
-    [() => focusStore.highlightedProjectId, () => focusStore.highlightedOverlayId],
-    () => {
-      const mlMap = getMapOrNull();
-      if (mlMap) setSelectedHoverState(mlMap);
-    },
+    [
+      () => focusStore.highlightedProjectId,
+      () => focusStore.highlightedOverlayId,
+      () => focusStore.selection,
+    ],
+    syncTileLayerState,
   );
 }
 
@@ -901,39 +764,54 @@ export function syncModeVectorFilters(): void {
 }
 
 export function watchTileLayerState(): void {
-  watchHiddenProjects();
   watchHiddenOverlays();
   watchSelectedHoverState();
 }
 
 export function syncTileLayerState(): void {
   const mlMap = getMapOrNull();
-  if (mlMap) setSelectedHoverState(mlMap);
+  if (!mlMap?.getLayer("project-shapes-fill")) return;
+  setSelectedHoverState(mlMap);
+  const { selection } = useFocusStore();
+  const ids = idSet(selection?.kind === "overlay" ? selection.projectId : null);
+  diffFeatureState(mlMap, VECTOR_SOURCE, "project-shapes", "hideFill", ids);
 }
 
-// Features under the cursor, with the point/cluster marker split out. A marker under the cursor owns
-// the interaction and suppresses the shape behind it, so hover and click agree on the target.
+// A dot or cluster takes precedence over the shape behind it for hover and click.
 function queryInteractionFeatures(event: MapMouseEvent, mlMap: MaplibreMap) {
-  const features = queryFeaturesAtPoint(
-    event.point,
-    mlMap,
-    CLICK_QUERY_LAYERS,
-    VECTOR_HOVER_HIT_RADIUS_PX,
-  );
+  const features = queryFeaturesAtPoint(event.point, mlMap);
 
-  const pointFeature = features.find(
-    (f) => f.layer.id === "project-points" || f.layer.id === "pending-project-points",
-  );
+  const pointFeature = features.find((f) => f.layer.id === "project-points");
 
   return { features, pointFeature };
 }
 
+export function queryProjectTile(event: MapMouseEvent, mlMap: MaplibreMap) {
+  const { features, pointFeature } = queryInteractionFeatures(event, mlMap);
+  if (pointFeature && Number(getFeatureProperty(pointFeature, "cell_count") ?? 1) > 1) return null;
+  const shape = pointFeature ? null : getVectorFeatureFromFeatures(features);
+  if (shape && getFeatureSourceLayer(shape) !== "project-shapes") return null;
+  const feature = pointFeature ?? shape;
+  const id = feature && getFeatureProperty(feature, "id");
+  return id ? { id, shape } : null;
+}
+
+export function setHoveredProjectTile(
+  mlMap: MaplibreMap,
+  project: ReturnType<typeof queryProjectTile>,
+): void {
+  setCursorHoverState(mlMap, project?.shape ?? null, project && !project.shape ? project.id : null);
+}
+
 function registerMapInteractionListeners(mlMap: MaplibreMap): void {
+  const uiStore = useUiStore();
+
   // queryRenderedFeatures is synchronous and walks MapLibre's internal feature tree.
   // mousemove fires at up to 500+/sec, which would saturate the main thread.
   // Throttling to ~30fps caps the cost to ~8ms/s instead of ~460ms/s.
   // Position updates are exempt from throttling so the card follows the cursor smoothly.
   function processHover(event: MapMouseEvent, clientX: number, clientY: number): void {
+    if (editorOwnsMap()) return;
     // A DOM thumbnail owns hover above the canvas. Check the current pointer target as well
     // as stopping its mousemove events, so a queued canvas hover cannot cover its preview.
     if (document.elementFromPoint(clientX, clientY)?.closest(".render-image-marker")) {
@@ -958,6 +836,7 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
   const throttledHover = throttle(processHover, 32);
 
   mlMap.on("mousemove", (event: MapMouseEvent) => {
+    if (editorOwnsMap()) return;
     const orig = event.originalEvent;
     if ("pointerType" in orig && (orig as PointerEvent).pointerType === "touch") {
       return;
@@ -972,7 +851,7 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
     throttledHover(event, clientX, clientY);
   });
 
-  mlMap.on("mouseout", () => {
+  function clearProjectHover(): void {
     throttledHover.cancel();
     mlMap.getContainer().classList.remove("cursor-pointer");
     clearHoverPreview();
@@ -980,7 +859,16 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
     // Clear only the cursor-driven hover. The pinned/external highlight lives in its own
     // "selected" feature-state and persists; its popup-close watcher handles cleanup.
     setCursorHoverState(mlMap, null, null);
-  });
+  }
+
+  mlMap.on("mouseout", clearProjectHover);
+  function pauseProjectHover(open: boolean): void {
+    if (open) clearProjectHover();
+  }
+  function editorOwnsMap(): boolean {
+    return uiStore.osmEditorOpen;
+  }
+  const stopEditorWatch = watch(editorOwnsMap, pauseProjectHover);
 
   // Camera gestures keep the card hidden for their whole duration. Rotate and pitch keep firing
   // mousemove while the map turns under a still cursor, so a one-shot clear at gesture start is
@@ -994,9 +882,16 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
   }
 
   mlMap.on("click", (event: MapMouseEvent) => {
+    if (editorOwnsMap()) return;
     throttledHover.cancel();
     clearHoverPreview();
 
+    const contributions = uiStore.mapMode === "contributions";
+    if (
+      (contributions || uiStore.overlayEditors.size > 0) &&
+      selectRenderedOverlayAtPoint(event.lngLat, contributions ? "contributions" : "open-editors")
+    )
+      return;
     const { features, pointFeature } = queryInteractionFeatures(event, mlMap);
     if (pointFeature) {
       handlePointFeatureClick(pointFeature);
@@ -1009,10 +904,16 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
       return;
     }
 
-    handleBackgroundClick(event.lngLat);
+    if (
+      uiStore.mapMode === "moderation" &&
+      selectRenderedOverlayAtPoint(event.lngLat, "moderation")
+    )
+      return;
+    useFocusStore().setSelectionTarget(null);
   });
 
   function onRemove(): void {
+    stopEditorWatch();
     throttledHover.cancel();
     if (interactionListenersMap === mlMap) interactionListenersMap = null;
     for (const gesture of ["drag", "rotate", "pitch"]) endHoverPreviewGesture(gesture);
@@ -1127,7 +1028,6 @@ function getFeatureSourceLayer(feature: MapGeoJSONFeature): string {
 function getHoverDataFromFeature(feature: MapGeoJSONFeature): HoverProjectData {
   const name = getFeatureProperty(feature, "name");
   const construction: unknown = feature.properties.construction;
-  const importSourceType = getFeatureProperty(feature, "import_source_type");
   const timelineStatus = parseTimelineStatus(getFeatureProperty(feature, "timeline_status"));
   // Tags are encoded as a JSON array string in the tile (e.g. '["building","road"]')
   let tags: string[] = [];
@@ -1140,7 +1040,6 @@ function getHoverDataFromFeature(feature: MapGeoJSONFeature): HoverProjectData {
   return {
     name,
     externalProperties: typeof construction === "string" ? { construction } : null,
-    importSource: importSourceType ? { type: importSourceType } : null,
     timelineStatus,
     tags,
   };
@@ -1154,82 +1053,74 @@ type ProjectShapeLayerSpec =
       filter: FilterSpecification;
     });
 
-// The project-shape band, in stack order. Rendered twice: once from the MVT source and once from
-// the pending-geojson source, so a pending shape is pixel-identical to the approved shape it
-// becomes on approval. `filter` holds only the discriminator; the pending band ANDs in its own
-// sourceLayer clause. The paint expressions read the live tag selection, so this is rebuilt per call.
-function getProjectShapeLayerSpecs(): ProjectShapeLayerSpec[] {
-  return [
-    {
-      id: "project-shapes-fill",
-      type: "fill",
-      filter: ["==", ["geometry-type"], "Polygon"],
-      paint: {
-        "fill-color": getProjectLineColorExpression(),
-        "fill-opacity": withHoverState(["coalesce", ["get", "fillOpacity"], 0.2], 0.35),
-      },
+const PROJECT_SHAPE_LAYER_SPECS: ProjectShapeLayerSpec[] = [
+  {
+    id: "project-shapes-fill",
+    type: "fill",
+    filter: ["==", ["geometry-type"], "Polygon"],
+    paint: {
+      "fill-color": getProjectLineColorExpression(),
+      "fill-opacity": [
+        "case",
+        ["boolean", ["feature-state", "hideFill"], false],
+        0,
+        withHoverState(0.2, 0.35),
+      ],
     },
-    {
-      // under_construction / planned / canceled: long dashes
-      id: "project-shapes",
-      type: "line",
-      filter: isNeitherProposedNorCompletedFilterExpression,
-      paint: {
-        "line-color": getProjectLineColorExpression(),
-        // Dashed bases stay static; the solid project-shapes-hover-solid overlay draws the
-        // continuous hover/selected highlight on top (line-dasharray can't read feature-state).
-        "line-width": SHAPE_LINE_WIDTH,
-        "line-dasharray": SHAPE_LONG_DASH,
-        "line-opacity": ["coalesce", ["get", "opacity"], 1],
-      },
+  },
+  {
+    // under_construction / planned / canceled: long dashes
+    id: "project-shapes",
+    type: "line",
+    filter: isNeitherProposedNorCompletedFilterExpression,
+    paint: {
+      "line-color": getProjectLineColorExpression(),
+      // Dashed bases stay static; the solid project-shapes-hover-solid overlay draws the
+      // continuous hover/selected highlight on top (line-dasharray can't read feature-state).
+      "line-width": SHAPE_LINE_WIDTH,
+      "line-dasharray": SHAPE_LONG_DASH,
     },
-    {
-      id: "project-shapes-completed",
-      type: "line",
-      filter: isCompletedFilterExpression,
-      layout: { "line-cap": "round" },
-      paint: {
-        "line-color": getProjectLineColorExpression(),
-        "line-width": mergeZoomHoverState(SHAPE_LINE_WIDTH, SHAPE_LINE_WIDTH_HOVER),
-        "line-opacity": ["coalesce", ["get", "opacity"], 1],
-      },
+  },
+  {
+    id: "project-shapes-completed",
+    type: "line",
+    filter: isCompletedFilterExpression,
+    layout: { "line-cap": "round" },
+    paint: {
+      "line-color": getProjectLineColorExpression(),
+      "line-width": mergeZoomHoverState(SHAPE_LINE_WIDTH, SHAPE_LINE_WIDTH_HOVER),
     },
-    {
-      // Short dashes, reduced opacity to visually de-emphasize speculative projects.
-      id: "project-shapes-proposed-dashed",
-      type: "line",
-      filter: isProposedFilterExpression,
-      layout: { "line-cap": "round" },
-      paint: {
-        "line-color": getProjectLineColorExpression(),
-        "line-width": SHAPE_LINE_WIDTH,
-        "line-opacity": ["coalesce", ["get", "opacity"], 0.9],
-        "line-dasharray": SHAPE_SHORT_DASH,
-      },
+  },
+  {
+    // Short dashes, reduced opacity to visually de-emphasize speculative projects.
+    id: "project-shapes-proposed-dashed",
+    type: "line",
+    filter: isProposedFilterExpression,
+    layout: { "line-cap": "round" },
+    paint: {
+      "line-color": getProjectLineColorExpression(),
+      "line-width": SHAPE_LINE_WIDTH,
+      "line-opacity": 0.9,
+      "line-dasharray": SHAPE_SHORT_DASH,
     },
-    {
-      // Solid continuous highlight for the dashed shapes (everything except completed, which is
-      // already solid). Stays fully transparent until the feature is hovered/selected, then draws an
-      // opaque line over the dashes. Driven purely by feature-state opacity, so toggling it only
-      // repaints (no tile reload) the way a setFilter hover layer would have. The same
-      // tag/status/size/zoom filters apply to this layer and the dashed bases.
-      id: "project-shapes-hover-solid",
-      type: "line",
-      filter: ["!=", ["get", "timeline_status"], "completed"],
-      layout: { "line-cap": "round" },
-      paint: {
-        "line-color": getProjectLineColorExpression(),
-        "line-width": SHAPE_LINE_WIDTH_HOVER,
-        "line-opacity": [
-          "case",
-          hoverOrSelectedCondition(),
-          ["coalesce", ["get", "hoverOpacity"], 1],
-          0,
-        ],
-      },
+  },
+  {
+    // Solid continuous highlight for the dashed shapes (everything except completed, which is
+    // already solid). Stays fully transparent until the feature is hovered/selected, then draws an
+    // opaque line over the dashes. Driven purely by feature-state opacity, so toggling it only
+    // repaints (no tile reload) the way a setFilter hover layer would have. The same
+    // tag/status/size/zoom filters apply to this layer and the dashed bases.
+    id: "project-shapes-hover-solid",
+    type: "line",
+    filter: ["!=", ["get", "timeline_status"], "completed"],
+    layout: { "line-cap": "round" },
+    paint: {
+      "line-color": getProjectLineColorExpression(),
+      "line-width": SHAPE_LINE_WIDTH_HOVER,
+      "line-opacity": withHoverState(0, 1),
     },
-  ];
-}
+  },
+];
 
 /**
  * Called once from mlMap.on('load') and after every style switch.
@@ -1237,7 +1128,8 @@ function getProjectShapeLayerSpecs(): ProjectShapeLayerSpec[] {
 export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
   // The layers below are (re)created with their default filters/paint, so any cached value is stale.
   appliedLayerFilters.clear();
-  appliedLayerProperties.clear();
+  appliedPointColor = undefined;
+  appliedCountLabel = undefined;
   // Feature states live on the old sources, which the style switch discards; drop the tracking too.
   appliedFeatureStates.clear();
 
@@ -1250,19 +1142,15 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
   // The footprint outline/fill layers insert just below the first project-shapes layer.
   const FOOTPRINT_BAND_BEFORE_ID = "project-shapes-fill";
 
-  // Cluster/point layers insert at the top of the stack (undefined beforeId) so the markers and
-  // their counts draw above the project shapes, not buried beneath them.
-
-  // ── MVT source: project shapes + overlay footprints + points ──────────────
-  mlMap.addSource("project-sources", {
+  mlMap.addSource(VECTOR_SOURCE, {
     type: "vector",
-    tiles: [TILE_URL],
+    tiles: [projectTileUrl],
     minzoom: PROJECT_POINTS_MIN_ZOOM,
     maxzoom: MVT_SOURCE_MAX_ZOOM,
     promoteId: { "overlay-footprints": "id", "project-shapes": "id", "project-points": "id" },
   });
 
-  for (const spec of getProjectShapeLayerSpecs()) {
+  for (const spec of PROJECT_SHAPE_LAYER_SPECS) {
     mlMap.addLayer({
       ...spec,
       source: "project-sources",
@@ -1282,7 +1170,7 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
     type: "fill",
     source: "project-sources",
     "source-layer": "overlay-footprints",
-    minzoom: getEffectiveThreshold(MAP_CONFIG.MIN_ZOOM_FOR_OVERLAYS),
+    minzoom: overlayMinZoom(),
     paint: {
       "fill-color": getProjectLineColorExpression(),
       "fill-opacity": 0.001,
@@ -1301,7 +1189,7 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
     type: "line",
     source: "project-sources",
     "source-layer": "overlay-footprints",
-    minzoom: getEffectiveThreshold(MAP_CONFIG.MIN_ZOOM_FOR_OVERLAYS),
+    minzoom: overlayMinZoom(),
     layout: { "line-cap": "round" },
     paint: {
       "line-color": getProjectLineColorExpression(),
@@ -1312,15 +1200,23 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
   if (hiddenFilter !== undefined) footprintsOutlineLayer.filter = hiddenFilter;
   mlMap.addLayer(footprintsOutlineLayer, FOOTPRINT_BAND_BEFORE_ID);
 
-  // Individual MVT points
+  // The thumbnail component queries this transparent layer for approved render positions.
+  mlMap.addLayer({
+    id: "retired-render-pins",
+    type: "circle",
+    source: VECTOR_SOURCE,
+    "source-layer": "retired-render-pins",
+    minzoom: overlayMinZoom(),
+    paint: { "circle-radius": 1, "circle-opacity": 0 },
+  });
+
+  // Dots and clusters draw above project shapes.
   mlMap.addLayer({
     id: "project-points",
     type: "circle",
     source: "project-sources",
     "source-layer": "project-points",
     minzoom: PROJECT_POINTS_MIN_ZOOM,
-    // No maxzoom: standalone (no-geometry) projects have no shape to take over at high zoom,
-    // so the center marker must keep rendering past z15 (overzoomed from the z14 MVT source).
     paint: getProjectPointPaint(),
   });
 
@@ -1344,43 +1240,21 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
     },
   });
 
-  mlMap.addSource("pending-project-points-source", {
+  mlMap.addSource(PENDING_FOOTPRINTS_SOURCE, {
     type: "geojson",
     data: {
       type: "FeatureCollection",
       features: [],
     },
     promoteId: "id",
-  });
-
-  mlMap.addSource("pending-project-shapes-source", {
-    type: "geojson",
-    data: {
-      type: "FeatureCollection",
-      features: [],
-    },
-    promoteId: "id",
-  });
-
-  mlMap.addLayer({
-    id: "pending-project-points",
-    type: "circle",
-    source: "pending-project-points-source",
-    minzoom: PROJECT_POINTS_MIN_ZOOM,
-    paint: getProjectPointPaint(),
   });
 
   mlMap.addLayer(
     {
       id: "pending-overlay-footprints-fill",
       type: "fill",
-      source: "pending-project-shapes-source",
+      source: PENDING_FOOTPRINTS_SOURCE,
       minzoom: PROJECT_SHAPES_MIN_ZOOM,
-      filter: [
-        "all",
-        ["==", ["get", "sourceLayer"], "overlay-footprints"],
-        ["==", ["geometry-type"], "Polygon"],
-      ] as FilterSpecification,
       paint: {
         "fill-color": getProjectLineColorExpression(),
         "fill-opacity": 0.001,
@@ -1393,37 +1267,18 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
     {
       id: "pending-overlay-footprints-outline",
       type: "line",
-      source: "pending-project-shapes-source",
+      source: PENDING_FOOTPRINTS_SOURCE,
       minzoom: PROJECT_SHAPES_MIN_ZOOM,
-      filter: ["==", ["get", "sourceLayer"], "overlay-footprints"] as FilterSpecification,
       layout: { "line-cap": "round" },
       paint: {
         "line-color": getProjectLineColorExpression(),
+        "line-dasharray": [3, 2],
         "line-width": FOOTPRINT_LINE_WIDTH,
         "line-opacity": withHoverState(0.6, 1),
       },
     },
     FOOTPRINT_BAND_BEFORE_ID,
   );
-
-  // The pending source is a single geojson collection holding both shapes and footprints, so each
-  // layer also has to filter on the sourceLayer property the MVT band gets from "source-layer".
-  for (const spec of getProjectShapeLayerSpecs()) {
-    mlMap.addLayer(
-      {
-        ...spec,
-        id: `pending-${spec.id}`,
-        source: "pending-project-shapes-source",
-        minzoom: PROJECT_SHAPES_MIN_ZOOM,
-        filter: [
-          "all",
-          ["==", ["get", "sourceLayer"], "project-shapes"],
-          spec.filter,
-        ] as FilterSpecification,
-      },
-      FOOTPRINT_BAND_BEFORE_ID,
-    );
-  }
 
   applyTagFiltersToVectorLayers(mlMap);
 }

@@ -1,26 +1,33 @@
-import { useMapSessionStore } from "@/stores/mapSessionStore";
+import { useImageStore } from "@/stores/imageStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
 // The single-overlay fixtures and seeded stores below guarantee these lookups exist.
 /* oxlint-disable typescript/no-non-null-assertion */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
+import { computed, ref } from "vue";
 import superjson from "superjson";
 import type { RouterOutput } from "@/client";
-import type { HydratedProject, OverlayObject } from "@/types/index";
-import type { SubmissionBatchInput } from "@shared/validation/schemas";
+import type { ContributionImageEntry, OverlayObject } from "@/types/index";
 import { useAuthStore } from "@/stores/authStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useContributionStore } from "@/stores/contributionStore";
-import { useChangeRequestStore } from "@/stores/changeRequestStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useFocusStore } from "@/stores/focusStore";
-import { createLocalProject, overlayWireToData, projectFromWire } from "@/utils/typeFactories";
-import { getStagedOverlayModifications, isOverlayUnsaved } from "@/services/overlay/unsavedState";
-import type { SubmissionDraft } from "./submissionTypes";
+import { projectFixture } from "@/testUtils/projectFixture";
+import { overlayWireToData, projectFromWire } from "@/utils/typeFactories";
+import { getProjectImageEdits, isOverlayUnsaved } from "@/services/overlay/unsavedState";
+import { editImage } from "@/services/overlay/navigation";
+import { useUserContributions } from "@/composables/project/useUserContributions";
+import { useProjectRender } from "@/composables/project/useProjectImages";
 
-import { detectProjectChanges, submitDraft } from "./submissionService";
-import { prepareSubmission, confirmSubmission } from "./submissionWorkflow";
+import { submitDraft, type SubmissionDraft } from "./submissionService";
+import {
+  prepareSubmission,
+  confirmSubmission,
+  handleRemoveChange,
+  useSubmissionSummary,
+} from "./submissionWorkflow";
 import { signOut } from "@/services/auth/signOut";
 import { acknowledgeSubmission } from "./submissionReceipt";
 
@@ -36,73 +43,62 @@ const corners = [
   { lat: 47.999, lng: 2 },
 ];
 
-function receipt(status: "pending" | "approved" = "pending"): SubmissionResult {
+function imageWire(status: "pending" | "approved" = "pending") {
   return {
-    outcome: { createdEntities: 2, changeRequests: 0 },
-    render: undefined,
+    kind: "map" as const,
+    id: OVERLAY_ID,
+    filename: "123456-image.webp",
+    caption: "Submitted caption",
+    status,
+    projectId: PROJECT_ID,
+    authorId: USER_ID,
+    version: 2,
+    replacesOverlayId: null,
+    replacedByOverlayId: null,
+    corners,
+    centroid: { lat: 48, lng: 2 },
+    createdAt: new Date(0),
+    updatedAt: new Date(1),
+  };
+}
+
+function imageEntry(
+  status: "pending" | "approved" = "pending",
+): Extract<ContributionImageEntry, { kind: "map" }> {
+  const { corners, centroid, createdAt, ...metadata } = imageWire(status);
+  return {
+    ...metadata,
+    authorUsername: "User",
+    authorApprovedCount: 0,
+    authorRejectedCount: 0,
+    rejectionReason: null,
+    requests: [],
+    placement: { corners, centroid, createdAt, ownPending: status === "pending" },
+  };
+}
+
+function receipt(image: ContributionImageEntry = imageEntry()): SubmissionResult {
+  return {
+    outcome: { createdEntities: 1, changeRequests: 0 },
     receipt: {
       project: {
-        ...createLocalProject({
+        ...projectFixture({
           id: PROJECT_ID,
           name: "Example project",
           lat: 48,
           lng: 2,
-          ownerId: USER_ID,
         }),
-        status,
-        importSource: null,
       },
-      mapOverlays: [
-        {
-          id: OVERLAY_ID,
-          filename: "123456-image.webp",
-          caption: "Submitted caption",
-          status,
-          projectId: PROJECT_ID,
-          authorId: USER_ID,
-          version: 2,
-          replacesOverlayId: null,
-          replacedByOverlayId: null,
-          corners,
-          centroid: { lat: 48, lng: 2 },
-          createdAt: new Date(0),
-          updatedAt: new Date(1),
-          ownProposal: undefined,
-        },
-      ],
-      images: [
-        {
-          id: OVERLAY_ID,
-          filename: "123456-image.webp",
-          caption: "Submitted caption",
-          status,
-          projectId: PROJECT_ID,
-          authorId: USER_ID,
-          version: 2,
-          kind: "map",
-          authorUsername: "User",
-          authorApprovedCount: 0,
-          authorRejectedCount: 0,
-          replacesOverlayId: null,
-          replacedByOverlayId: null,
-          rejectionReason: null,
-          updatedAt: new Date(1),
-          countryCode: "FRA",
-          countryName: "France",
-        },
-      ],
-      changeRequests: [],
+      imageUpdates: { [image.id]: image },
     },
   };
 }
 
-function localOverlay(): OverlayObject {
+function localOverlay(): OverlayObject & { status: null } {
   return {
-    ...overlayWireToData(receipt().receipt.mapOverlays[0]!),
+    ...overlayWireToData(imageWire()),
     status: null,
     imageUrl: "https://example.com/123456-image.webp",
-    history: [{ corners, imageUrl: "https://example.com/123456-image.webp" }],
-    redoStack: [],
     showApprovedPosition: false,
   };
 }
@@ -110,27 +106,18 @@ function localOverlay(): OverlayObject {
 function draft(): SubmissionDraft {
   return {
     projectId: PROJECT_ID,
-    entityName: "Example project",
-    projectChanges: [],
-    newOverlayIds: [OVERLAY_ID],
-    overlayModifications: [],
+    edits: getProjectImageEdits(PROJECT_ID),
   };
 }
 
-function seedLocal(): void {
-  useProjectStore().addLocalProject(
-    createLocalProject({
-      id: PROJECT_ID,
-      name: "Example project",
-      lat: 48,
-      lng: 2,
-      ownerId: USER_ID,
-    }),
-  );
-  useOverlayStore().addLocalOverlay(OVERLAY_ID, localOverlay());
+function seedNewImage(): void {
+  useProjectStore().upsertProjectSummary(projectFromWire(receipt().receipt.project));
+  useOverlayStore().addLocalOverlay(localOverlay());
 }
 
-function response(result: SubmissionResult | HydratedProject): Response {
+function response(
+  result: SubmissionResult | NonNullable<RouterOutput["project"]["getById"]>,
+): Response {
   return Response.json([{ result: { data: superjson.serialize(result) } }]);
 }
 
@@ -141,7 +128,6 @@ beforeEach(() => {
     email: "user@example.com",
     username: "User",
     role: null,
-    moderatedCountries: [],
     emailVerified: true,
   };
   useUiStore().activeTab = "contribute";
@@ -151,29 +137,43 @@ afterEach(() => {
 });
 
 describe("submission acknowledgement", () => {
-  test("a receipt replaces an older in-flight detail read before it can restore the old render", async () => {
-    const result = receipt();
-    result.render = {
+  test("a replacement stays in the personal render slot until approval, with a full-size preview", async () => {
+    const submission = useSubmissionStore();
+    const previewUrl = "data:image/png;base64,cmVuZGVy";
+    submission.setStagedRender(PROJECT_ID, {
+      file: new File(["render"], "render.png"),
+      previewUrl,
+    });
+    const staged = submission.stagedRenders.get(PROJECT_ID)!;
+    const pending = {
+      ...imageEntry(),
+      id: staged.id,
+      filename: "123456-new-render.webp",
+      kind: "render" as const,
+    };
+    const result = receipt(pending);
+    const published = {
       id: crypto.randomUUID(),
-      filename: "123456-render.webp",
-      status: "pending",
-      authorId: USER_ID,
+      filename: "123456-published.webp",
+      status: "approved" as const,
+      version: 1,
     };
     const oldDetail = {
       ...projectFromWire(result.receipt.project),
       slug: "example-project",
-      ownerUsername: "User",
+      importSource: { name: "OpenStreetMap", urlTemplate: null },
       boundaryPath: [],
-      render: null,
+      render: published,
       mapOverlays: [],
     };
     const store = useProjectStore();
-    store.upsertHydratedProject(oldDetail);
-    const render = {
-      filename: result.render.filename,
-      caption: null,
-      status: result.render.status,
-    };
+    store.ingestProjectDetail(oldDetail);
+    const personal = ref(true);
+    const render = useProjectRender(
+      computed(() => store.getProjectById(PROJECT_ID) ?? undefined),
+      personal,
+    );
+    expect(render.value?.url).toBe(previewUrl);
     const oldResponse = Promise.withResolvers<Response>();
     const oldStarted = Promise.withResolvers<void>();
     spyOn(globalThis, "fetch")
@@ -186,79 +186,138 @@ describe("submission acknowledgement", () => {
           { preconnect: originalFetch.preconnect },
         ),
       )
-      .mockResolvedValueOnce(response({ ...oldDetail, render }));
+      .mockResolvedValueOnce(response(oldDetail));
     const oldRead = store.loadProjectDetail(PROJECT_ID, true);
     await oldStarted.promise;
-    acknowledgeSubmission(result, { projectId: PROJECT_ID, overlays: [] });
-    expect(store.getPersistedProject(PROJECT_ID)?.render?.filename).toBe(result.render.filename);
+    acknowledgeSubmission(result, {
+      projectId: PROJECT_ID,
+      overlays: [],
+      render: { id: pending.id, filename: pending.filename },
+    });
+    expect(submission.stagedRenders.get(PROJECT_ID)).toBeUndefined();
+    expect(render.value?.id).toBe(pending.id);
+    expect(render.value?.url).toEndWith(`/uploads/${pending.filename}`);
+    expect(render.value?.thumbnailUrl).toEndWith(`/uploads/thumbnails/${pending.filename}`);
+    expect(store.details.get(PROJECT_ID)?.gallery?.renderId).toBe(published.id);
     await store.loadProjectDetail(PROJECT_ID);
-    oldResponse.resolve(response(oldDetail));
+    oldResponse.resolve(response({ ...oldDetail, render: null }));
     expect(await oldRead).toBeNull();
-    expect(store.getHydratedProject(PROJECT_ID)?.render).toEqual(render);
+    expect(render.value?.id).toBe(pending.id);
+    personal.value = false;
+    expect(render.value?.id).toBe(published.id);
+    personal.value = true;
+    useContributionStore().applyImageUpdates({ [pending.id]: null });
+    expect(render.value?.id).toBe(published.id);
   });
 
-  test("acknowledges new entities and list membership without a contributions request", async () => {
-    seedLocal();
-    useMapSessionStore().snapshot = {
-      mode: "edit",
-      projectIds: ["unrelated-project"],
-      overlayIds: ["unrelated-overlay"],
-    };
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(response(receipt()));
-    await submitDraft(draft(), "");
+  test("one acknowledgement feeds the pending list and the map without a contributions request", async () => {
+    seedNewImage();
+    const contributions = useContributionStore();
+    contributions.applyImageUpdates({ unrelated: { ...imageEntry(), id: "unrelated" } });
+    const sidebar = useUserContributions();
+    const image = imageEntry();
+    image.filename = "server-confirmed.webp";
+    const placement = image.placement!;
+    placement.corners = corners.map((corner) => ({ ...corner, lng: corner.lng + 0.001 }));
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(response(receipt(image)));
+    await submitDraft(draft());
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain("submission.submit");
-    expect(useProjectStore().getProjectById(PROJECT_ID)?.status).toBe("pending");
-    expect(useProjectStore().hasProjectDraft(PROJECT_ID)).toBeFalse();
+    expect(useProjectStore().getProjectById(PROJECT_ID)?.id).toBe(PROJECT_ID);
     const saved = useOverlayStore().getOverlayById(OVERLAY_ID)!;
     expect(saved.status).toBe("pending");
     expect(saved.version).toBe(2);
+    expect(saved.filename).toBe(image.filename);
+    expect(saved.caption).toBe(image.caption);
+    expect(saved.baselineCorners).toEqual(placement.corners);
     expect(isOverlayUnsaved(saved)).toBeFalse();
-    expect(useContributionStore().projectIds).toContain(PROJECT_ID);
-    expect(useContributionStore().overlaysById[OVERLAY_ID]?.status).toBe("pending");
-    expect(new Set(useMapSessionStore().snapshot?.overlayIds)).toEqual(
-      new Set(["unrelated-overlay", OVERLAY_ID]),
-    );
+    expect(sidebar.value.pending.map((image) => image.id)).toContain(OVERLAY_ID);
+    expect(contributions.mapOverlayIds).toEqual(["unrelated", OVERLAY_ID]);
+    expect(useOverlayStore().draftIds).not.toContain(OVERLAY_ID);
+    expect(useImageStore().getServerOverlay(OVERLAY_ID)?.status).toBe("pending");
   });
 
-  test("submits only the edited field of a short-named existing project", async () => {
-    const result = receipt("approved");
-    result.receipt.project.name = "Short";
-    result.receipt.mapOverlays = [];
-    result.receipt.images = [];
-    useProjectStore().upsertProjectSummary(projectFromWire(result.receipt.project));
-    useProjectStore().updateProjectDraft(PROJECT_ID, { description: "A correction" });
-    const inputs: SubmissionBatchInput[] = [];
-    spyOn(globalThis, "fetch").mockImplementation(
-      Object.assign(
-        async (_url: URL | RequestInfo, options?: RequestInit) => {
-          inputs.push(
-            superjson.deserialize<SubmissionBatchInput>(JSON.parse(String(options?.body))["0"]),
-          );
-          return response(result);
-        },
-        { preconnect: originalFetch.preconnect },
-      ),
+  test("edits the caption of a pending image using its existing file", async () => {
+    const result = receipt();
+    const wire = imageWire();
+    const overlays = useOverlayStore();
+    const project = projectFromWire(result.receipt.project);
+    useProjectStore().upsertProjectSummary(project);
+    overlays.ingestBackendOverlay(overlayWireToData({ ...wire, caption: "Previous caption" }));
+    await editImage(OVERLAY_ID, "replace");
+    expect(useUiStore().editor).toBeNull();
+    expect(useUiStore().editingOverlayId).toBeNull();
+    await editImage(OVERLAY_ID);
+    expect(useUiStore().editingOverlayId).toBe(OVERLAY_ID);
+    overlays.setCaption(OVERLAY_ID, wire.caption);
+
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(response(result));
+    prepareSubmission(project);
+    expect(useSubmissionSummary().value?.changes).toMatchObject([
+      { field: "caption", overlayId: OVERLAY_ID },
+    ]);
+    await confirmSubmission();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const mutation = fetchSpy.mock.calls[0];
+    expect(String(mutation?.[0])).toContain("submission.submit");
+    expect(String(mutation?.[1]?.body)).toContain(`"filename":"${wire.filename}"`);
+    expect(overlays.getOverlayById(OVERLAY_ID)?.filename).toBe(wire.filename);
+    expect(getProjectImageEdits(PROJECT_ID)).toEqual([]);
+  });
+
+  test("removing one field from review sends only the remaining field", async () => {
+    const result = receipt(imageEntry("approved"));
+    const wire = imageWire("approved");
+    const project = projectFromWire(result.receipt.project);
+    useProjectStore().upsertProjectSummary(project);
+    const store = useOverlayStore();
+    store.ingestBackendOverlay(overlayWireToData(wire));
+    store.setCaption(wire.id, null);
+    store.commitOverlayEdit(
+      wire.id,
+      corners.map((corner) => ({ ...corner, lng: corner.lng + 0.001 })),
     );
-    const project = useProjectStore().getProjectById(PROJECT_ID)!;
-    await submitDraft(
-      { ...draft(), projectChanges: detectProjectChanges(project), newOverlayIds: [] },
-      "Correction",
-    );
-    expect(inputs[0]?.project).toEqual({ id: PROJECT_ID, patch: { description: "A correction" } });
-    expect(useProjectStore().getProjectById(PROJECT_ID)?.name).toBe("Short");
-    expect(useProjectStore().hasProjectDraft(PROJECT_ID)).toBeFalse();
+    prepareSubmission(project);
+    const review = useSubmissionSummary();
+    expect(review.value?.changes.map((change) => change.field)).toEqual(["caption", "corners"]);
+    await handleRemoveChange("corners", wire.id);
+    expect(review.value?.changes).toMatchObject([{ field: "caption", newValue: null }]);
+
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(response(result));
+    await confirmSubmission();
+    const body = String(fetchSpy.mock.calls[0]?.[1]?.body);
+    expect(body).toContain('"changedFields":["caption"]');
+    expect(body).toContain('"caption":null');
+  });
+
+  test("returns to the approved image editor after closing replacement upload", async () => {
+    const { project } = receipt().receipt;
+    useProjectStore().upsertProjectSummary(projectFromWire(project));
+    useOverlayStore().ingestBackendOverlay(overlayWireToData(imageWire("approved")));
+    await editImage(OVERLAY_ID, "replace");
+    const ui = useUiStore();
+    expect(ui.editor).toEqual({
+      type: "upload",
+      step: "overlay",
+      projectId: PROJECT_ID,
+      replacesOverlayId: OVERLAY_ID,
+    });
+    expect(ui.overlayEditors.has(OVERLAY_ID)).toBeTrue();
+    ui.closeEditor();
+    expect(ui.editingOverlayId).toBe(OVERLAY_ID);
   });
 
   test("clears submitted overlay edits while retaining the server's open proposal", async () => {
-    const result = receipt("approved");
-    const wire = result.receipt.mapOverlays[0]!;
-    wire.caption = "Approved caption";
-    wire.ownProposal = { caption: "Submitted caption" };
+    const wire = { ...imageWire("approved"), caption: "Approved caption" };
+    const { corners, centroid, createdAt } = wire;
+    const image = imageEntry("approved");
+    image.caption = wire.caption;
+    image.placement = { corners, centroid, createdAt, ownPending: false };
+    const result = receipt(image);
     useProjectStore().upsertProjectSummary(projectFromWire(result.receipt.project));
     useOverlayStore().ingestBackendOverlay(overlayWireToData({ ...wire, ownProposal: undefined }));
-    useOverlayStore().updateOverlayDraft(OVERLAY_ID, { caption: "Submitted caption" });
-    result.receipt.changeRequests = [
+    useOverlayStore().setCaption(OVERLAY_ID, "Submitted caption");
+    image.requests = [
       {
         id: crypto.randomUUID(),
         entityType: "overlay",
@@ -276,30 +335,39 @@ describe("submission acknowledgement", () => {
       },
     ];
     spyOn(globalThis, "fetch").mockResolvedValue(response(result));
-    await submitDraft(
-      {
-        ...draft(),
-        projectChanges: undefined,
-        newOverlayIds: [],
-        overlayModifications: getStagedOverlayModifications(PROJECT_ID),
-      },
-      "",
-    );
+    await submitDraft(draft());
     const saved = useOverlayStore().getOverlayById(OVERLAY_ID)!;
     expect(saved.baselineCaption).toBe("Approved caption");
     expect(saved.caption).toBe("Submitted caption");
     expect(isOverlayUnsaved(saved)).toBeFalse();
-    expect(useChangeRequestStore().pendingChangeRequests[0]?.newValue).toBe("Submitted caption");
+    expect(useImageStore().getOwnRequestsForImage(OVERLAY_ID)?.[0]?.newValue).toBe(
+      "Submitted caption",
+    );
+  });
+
+  test("a render stays project-level and out of the overlay edit list", function renderCaption() {
+    const result = receipt();
+    const wire = imageWire("approved");
+    useProjectStore().upsertProjectSummary(projectFromWire(result.receipt.project));
+    useImageStore().ingest({
+      kind: "render",
+      id: wire.id,
+      projectId: PROJECT_ID,
+      filename: wire.filename,
+      status: "approved",
+      version: wire.version,
+    });
+    expect(getProjectImageEdits(PROJECT_ID)).toEqual([]);
+    expect(useOverlayStore().getOverlayById(OVERLAY_ID)).toBeNull();
   });
 
   test("freezes draft edits and undo/redo until the submission is acknowledged", async () => {
-    seedLocal();
+    seedNewImage();
     const overlayStore = useOverlayStore();
-    const imageUrl = localOverlay().imageUrl;
     const moved = corners.map((corner) => ({ lat: corner.lat + 0.001, lng: corner.lng }));
     overlayStore.commitOverlayEdit(OVERLAY_ID, moved);
     overlayStore.commitOverlayEdit(OVERLAY_ID, corners);
-    overlayStore.updateOverlayDraft(OVERLAY_ID, { redoStack: [{ corners: moved, imageUrl }] });
+    overlayStore.stepHistory(OVERLAY_ID, "undo");
     const file = new File(["first"], "first.png", { type: "image/png" });
     useSubmissionStore().setStagedRender(PROJECT_ID, { file, previewUrl: "first" });
     const started = Promise.withResolvers<undefined>();
@@ -315,44 +383,34 @@ describe("submission acknowledgement", () => {
         { preconnect: originalFetch.preconnect },
       ),
     );
-    const request = submitDraft(
-      { ...draft(), pendingRender: { id: crypto.randomUUID(), file, previewUrl: "first" } },
-      "",
-    );
+    const request = submitDraft({
+      ...draft(),
+      pendingRender: { id: crypto.randomUUID(), file, previewUrl: "first" },
+    });
     await started.promise;
     expect(useSubmissionStore().isSubmitting).toBeTrue();
-    const duplicate = await submitDraft(draft(), "").catch((error: unknown) => error);
+    const duplicate = await submitDraft(draft()).catch((error: unknown) => error);
     expect(duplicate).toBeInstanceOf(Error);
     expect(useSubmissionStore().isSubmitting).toBeTrue();
-    useProjectStore().updateProjectDraft(PROJECT_ID, { name: "Later project name" });
-    expect(useProjectStore().resetProjectField(PROJECT_ID, "name")).toBeFalse();
-    overlayStore.updateOverlayDraft(OVERLAY_ID, { caption: "Later caption" });
-    expect(overlayStore.undoHistory(OVERLAY_ID)).toBeNull();
-    expect(overlayStore.redoHistory(OVERLAY_ID)).toBeNull();
+    overlayStore.setCaption(OVERLAY_ID, "Later caption");
+    expect(overlayStore.stepHistory(OVERLAY_ID, "undo")).toBeNull();
+    expect(overlayStore.stepHistory(OVERLAY_ID, "redo")).toBeNull();
     const laterFile = new File(["second"], "second.png");
     useSubmissionStore().setStagedRender(PROJECT_ID, { file: laterFile, previewUrl: "second" });
     useSubmissionStore().clearStagedRender(PROJECT_ID);
-    expect(useProjectStore().getProjectById(PROJECT_ID)?.name).toBe("Example project");
     expect(overlayStore.getOverlayById(OVERLAY_ID)?.caption).toBe("Submitted caption");
-    expect(useSubmissionStore().getStagedRender(PROJECT_ID)?.file).toBe(file);
-    const result = receipt();
-    result.render = {
-      id: crypto.randomUUID(),
-      filename: "123456-render.webp",
-      status: "pending",
-      authorId: USER_ID,
-    };
-    delayed.resolve(response(result));
+    expect(useSubmissionStore().stagedRenders.get(PROJECT_ID)?.file).toBe(file);
+    delayed.resolve(response(receipt()));
     await request;
     expect(useSubmissionStore().isSubmitting).toBeFalse();
-    expect(overlayStore.getOverlayById(OVERLAY_ID)?.history).toEqual([]);
-    expect(useSubmissionStore().getStagedRender(PROJECT_ID)).toBeUndefined();
-    overlayStore.updateOverlayDraft(OVERLAY_ID, { caption: "Next edit" });
+    expect(overlayStore.getOverlayById(OVERLAY_ID)?.history).toBeUndefined();
+    expect(useSubmissionStore().stagedRenders.get(PROJECT_ID)).toBeUndefined();
+    overlayStore.setCaption(OVERLAY_ID, "Next edit");
     expect(overlayStore.getOverlayById(OVERLAY_ID)?.caption).toBe("Next edit");
   });
 
   test("freezes edits during uploads and releases them when an upload fails", async () => {
-    seedLocal();
+    seedNewImage();
     const file = new File(["render"], "render.png", { type: "image/png" });
     const started = Promise.withResolvers<undefined>();
     const delayed = Promise.withResolvers<Response>();
@@ -365,51 +423,50 @@ describe("submission acknowledgement", () => {
         { preconnect: originalFetch.preconnect },
       ),
     );
-    const request = submitDraft(
-      { ...draft(), pendingRender: { id: crypto.randomUUID(), file, previewUrl: "render" } },
-      "",
-    );
+    const request = submitDraft({
+      ...draft(),
+      pendingRender: { id: crypto.randomUUID(), file, previewUrl: "render" },
+    });
     await started.promise;
     expect(useSubmissionStore().isSubmitting).toBeTrue();
-    useOverlayStore().updateOverlayDraft(OVERLAY_ID, { caption: "Blocked edit" });
+    useOverlayStore().setCaption(OVERLAY_ID, "Blocked edit");
     expect(useOverlayStore().getOverlayById(OVERLAY_ID)?.caption).toBe("Submitted caption");
     delayed.resolve(Response.json({ error: "upload.error.uploadFailed" }, { status: 500 }));
     expect(await request.catch((error: unknown) => error)).toBeInstanceOf(Error);
     expect(useSubmissionStore().isSubmitting).toBeFalse();
-    useOverlayStore().updateOverlayDraft(OVERLAY_ID, { caption: "Retry caption" });
+    useOverlayStore().setCaption(OVERLAY_ID, "Retry caption");
     expect(useOverlayStore().getOverlayById(OVERLAY_ID)?.caption).toBe("Retry caption");
   });
 
   test("validation failure releases the edit lock without sending a request", async () => {
-    seedLocal();
-    useProjectStore().updateProjectDraft(PROJECT_ID, { name: "Short" });
+    seedNewImage();
+    useOverlayStore().setCaption(OVERLAY_ID, "x".repeat(1000));
     const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected request"));
-    expect(await submitDraft(draft(), "").catch((error: unknown) => error)).toBeInstanceOf(Error);
+    expect(await submitDraft(draft()).catch((error: unknown) => error)).toBeInstanceOf(Error);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(useSubmissionStore().isSubmitting).toBeFalse();
-    useProjectStore().updateProjectDraft(PROJECT_ID, { name: "Corrected project name" });
-    expect(useProjectStore().getProjectById(PROJECT_ID)?.name).toBe("Corrected project name");
+    useOverlayStore().setCaption(OVERLAY_ID, "Corrected caption");
+    expect(useOverlayStore().getOverlayById(OVERLAY_ID)?.caption).toBe("Corrected caption");
   });
 
   test("rejects an overlay without a project before starting a render upload", async () => {
-    seedLocal();
-    useOverlayStore().addLocalOverlay(OVERLAY_ID, { ...localOverlay(), projectId: null });
+    seedNewImage();
+    useOverlayStore().addLocalOverlay({ ...localOverlay(), projectId: null });
     const file = new File(["render"], "render.png", { type: "image/png" });
     const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected request"));
     const submission = {
       ...draft(),
+      edits: [{ overlay: useOverlayStore().getOverlayById(OVERLAY_ID)!, changedFields: [] }],
       pendingRender: { id: crypto.randomUUID(), file, previewUrl: "render" },
     };
 
-    expect(await submitDraft(submission, "").catch((error: unknown) => error)).toBeInstanceOf(
-      Error,
-    );
+    expect(await submitDraft(submission).catch((error: unknown) => error)).toBeInstanceOf(Error);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(useSubmissionStore().isSubmitting).toBeFalse();
   });
 
   test("retains local work and uploads fresh images on mutation retry", async () => {
-    seedLocal();
+    seedNewImage();
     const imageUrl = "data:image/png;base64,aGVsbG8=";
     useOverlayStore().commitOverlayEdit(OVERLAY_ID, corners, { imageUrl });
     const file = new File(["render"], "render.png", { type: "image/png" });
@@ -434,18 +491,18 @@ describe("submission acknowledgement", () => {
         { preconnect: originalFetch.preconnect },
       ),
     );
-    const failure = await submitDraft(submission, "").catch((error: unknown) => error);
+    const failure = await submitDraft(submission).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(Error);
-    expect(useProjectStore().getProjectById(PROJECT_ID)?.status).toBeNull();
+    expect(useProjectStore().getProjectById(PROJECT_ID)?.id).toBe(PROJECT_ID);
     expect(useOverlayStore().getOverlayById(OVERLAY_ID)?.status).toBeNull();
     expect(useSubmissionStore().isSubmitting).toBeFalse();
-    await submitDraft(submission, "");
+    await submitDraft(submission);
     expect(uploads).toBe(4);
     expect(mutations).toBe(2);
   });
 
   test("an older contributions response cannot overwrite the acknowledged state", async () => {
-    seedLocal();
+    seedNewImage();
     const started = Promise.withResolvers<undefined>();
     const delayed = Promise.withResolvers<Response>();
     spyOn(globalThis, "fetch").mockImplementation(
@@ -462,25 +519,25 @@ describe("submission acknowledgement", () => {
     );
     const refresh = useContributionStore().refresh();
     await started.promise;
-    await submitDraft(draft(), "");
+    await submitDraft(draft());
     delayed.resolve(
       Response.json([
         {
           result: {
             data: superjson.serialize({
               projectsById: {},
-              overlaysById: {},
-              changeRequests: [],
-              editSession: { projects: [], overlays: [] },
+              imagesById: {},
             }),
           },
         },
       ]),
     );
     await refresh;
-    expect(useContributionStore().projectIds).toContain(PROJECT_ID);
+    expect(useContributionStore().entries.find((image) => image.id === OVERLAY_ID)?.projectId).toBe(
+      PROJECT_ID,
+    );
     expect(useOverlayStore().getOverlayById(OVERLAY_ID)?.status).toBe("pending");
-    expect(useMapSessionStore().snapshot?.overlayIds).toContain(OVERLAY_ID);
+    expect(useContributionStore().mapOverlayIds).toContain(OVERLAY_ID);
   });
 
   test("resetting contributions invalidates a request without needing an auth or map change", async () => {
@@ -505,9 +562,7 @@ describe("submission acknowledgement", () => {
           result: {
             data: superjson.serialize({
               projectsById: {},
-              overlaysById: {},
-              changeRequests: [],
-              editSession: { projects: [], overlays: [] },
+              imagesById: {},
             }),
           },
         },
@@ -515,17 +570,17 @@ describe("submission acknowledgement", () => {
     );
     await request;
     expect(store.loaded).toBeFalse();
-    expect(useMapSessionStore().snapshot).toBeNull();
+    expect(store.entries).toEqual([]);
     fetchSpy.mockRestore();
   });
 
   test("sign-out clears confirmation immediately and a late response leaves the next account alone", async () => {
-    seedLocal();
+    seedNewImage();
     useSubmissionStore().setStagedRender("other-project", {
       file: new File(["image"], "render.png", { type: "image/png" }),
       previewUrl: "data:image/png;base64,aW1hZ2U=",
     });
-    useMapSessionStore().mergeEditSession(PROJECT_ID, [OVERLAY_ID]);
+    useContributionStore().applyImageUpdates({ unrelated: { ...imageEntry(), id: "unrelated" } });
     prepareSubmission(useProjectStore().getProjectById(PROJECT_ID));
     expect(useSubmissionStore().showSubmissionDialog).toBeTrue();
     const started = Promise.withResolvers<undefined>();
@@ -536,34 +591,34 @@ describe("submission acknowledgement", () => {
         async (url: URL | RequestInfo) => {
           if (String(url).includes("/api/auth/sign-out")) return delayedLogout.promise;
           if (String(url).includes("/api/check-session"))
-            return Response.json({ user: null, infoMessage: null });
+            return Response.json({ user: null, infoMessage: null, osmSandbox: false });
           started.resolve(undefined);
           return delayed.promise;
         },
         { preconnect: originalFetch.preconnect },
       ),
     );
-    const request = confirmSubmission("");
+    const request = confirmSubmission();
     await started.promise;
     const nextUser = { ...useAuthStore().user!, id: "another-user" };
     const logout = signOut();
     expect(useSubmissionStore().showSubmissionDialog).toBeFalse();
     expect(useSubmissionStore().pendingSubmission).toBeNull();
-    expect(useSubmissionStore().hasStagedRenders()).toBeFalse();
-    expect(useMapSessionStore().snapshot).toBeNull();
+    expect(useSubmissionStore().stagedRenders.size).toBe(0);
+    expect(useContributionStore().mapOverlayIds).toEqual([]);
     expect(useSubmissionStore().isSubmitting).toBeTrue();
     delayedLogout.resolve(new Response(null, { status: 204 }));
     await logout;
 
     useAuthStore().user = nextUser;
-    const nextProject = createLocalProject({ id: "another-project", name: "Next project" });
+    const nextProject = projectFixture({ id: "another-project", name: "Next project" });
     prepareSubmission(nextProject);
     useFocusStore().setSelectionTarget({ kind: "project", projectId: nextProject.id });
     delayed.resolve(response(receipt()));
     await request;
     expect(useProjectStore().getProjectById(PROJECT_ID)).toBeNull();
     expect(useOverlayStore().getOverlayById(OVERLAY_ID)).toBeNull();
-    expect(useContributionStore().projectIds).toEqual([]);
+    expect(useContributionStore().entries).toEqual([]);
     expect(useSubmissionStore().pendingSubmission?.projectId).toBe(nextProject.id);
     expect(useFocusStore().selectedProjectId).toBe(nextProject.id);
     expect(useSubmissionStore().isSubmitting).toBeFalse();

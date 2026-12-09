@@ -13,7 +13,6 @@ import tailwindcss from "@tailwindcss/vite";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { visualizer } from "rollup-plugin-visualizer";
-import { qrcode } from "vite-plugin-qrcode";
 import { stringify } from "yaml";
 
 interface BundleReportEntry {
@@ -40,11 +39,16 @@ function createBundleReportEntry(
 export default defineConfig(createViteConfig);
 
 async function createViteConfig({ command, isPreview, mode }: ConfigEnv): Promise<UserConfig> {
+  const enableDevTools = command === "serve" && !isPreview && mode === "development";
+  const recordRolldownBuild = command === "build" && process.env.VITE_DEVTOOLS_ROLLDOWN === "true";
   let devTools: PluginOption = false;
-  if (command === "serve" && !isPreview && mode === "development") {
+  if (enableDevTools) {
     // Builds also evaluate this config. The lazy import skips loading DevTools' dependencies there.
-    const { default: vueDevTools } = await import("vite-plugin-vue-devtools");
-    devTools = vueDevTools();
+    const [{ default: vueDevTools }, { VueTracer }] = await Promise.all([
+      import("vite-plugin-vue-devtools"),
+      import("vite-plugin-vue-tracer"),
+    ]);
+    devTools = [vueDevTools(), VueTracer({ viteDevtools: true })];
   }
 
   const rootDir = fileURLToPath(new URL("..", import.meta.url));
@@ -52,12 +56,13 @@ async function createViteConfig({ command, isPreview, mode }: ConfigEnv): Promis
   const backendTarget = `http://localhost:${PORT || 3000}`;
 
   return {
+    devtools: enableDevTools ? { apply: "serve" } : false,
     envDir: rootDir,
     server: {
       host: true,
       proxy: {
         "/trpc": backendTarget,
-        "/api": backendTarget,
+        "/api": { target: backendTarget, changeOrigin: false },
         "/uploads": backendTarget,
       },
     },
@@ -102,7 +107,6 @@ async function createViteConfig({ command, isPreview, mode }: ConfigEnv): Promis
         },
       },
       vue(),
-      qrcode(),
       visualizer({
         filename: ".bundle-report/stats.md",
         open: false,
@@ -161,13 +165,12 @@ async function createViteConfig({ command, isPreview, mode }: ConfigEnv): Promis
         "primevue/toggleswitch",
         "primevue/tooltip",
         "primevue/usetoast",
-        "terra-draw-maplibre-gl-adapter",
-        "terra-draw",
       ],
     },
     build: {
       license: true,
       rolldownOptions: {
+        devtools: recordRolldownBuild ? {} : undefined,
         output: {
           codeSplitting: {
             groups: [
@@ -195,30 +198,6 @@ async function createViteConfig({ command, isPreview, mode }: ConfigEnv): Promis
                   ) ||
                   id.includes("node_modules/@primeuix/utils/dist/eventbus") ||
                   /node_modules\/(?:pinia|@trpc|superjson|is-what|copy-anything|uuid)\//.test(id),
-              },
-              {
-                name: "app-core",
-                test: (id: string) =>
-                  /\/front\/src\/stores\/(?:authStore|uiStore|projectStore|overlayStore|focusStore|moderationStore|changeRequestStore|submissionStore)\.ts/.test(
-                    id,
-                  ) ||
-                  /\/front\/src\/services\/core\/(?:toast|errorHandling|map|viewport|filters|settings|mapNavigation|projectSelection|markersSvg)\.ts/.test(
-                    id,
-                  ) ||
-                  /\/front\/src\/services\/overlay\/(?:markers|visibility|data|selection|mapLayers|transform|history|editing|unsavedState)\.ts/.test(
-                    id,
-                  ) ||
-                  /\/front\/src\/services\/(?:moderation\/moderationCountrySync|project\/projectMutations)\.ts/.test(
-                    id,
-                  ) ||
-                  /\/front\/src\/utils\/(?:typeFactories|geojson|imageUrl|cornersBounds)\.ts/.test(
-                    id,
-                  ) ||
-                  id.includes("/front/src/constants/mapConstants.ts") ||
-                  id.includes("/shared/overlayValidation.ts") ||
-                  id.includes("/front/src/locales/index.ts") ||
-                  id.includes("/front/src/client.ts") ||
-                  id.includes("/front/src/components/map/FilterPanelContent.vue"),
               },
             ],
           },

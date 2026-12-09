@@ -3,8 +3,8 @@
     <div class="fixed inset-0 z-1100 pointer-events-none">
       <div
         ref="drawer"
-        class="draggable-drawer fixed bottom-0 left-0 right-0 bg-content-background rounded-t-2xl shadow-[0_-4px_20px_rgba(0,0,0,0.15)] flex flex-col overflow-visible z-1101 touch-none pointer-events-auto"
-        :class="{ 'is-dragging': drag }"
+        class="draggable-drawer fixed bottom-0 left-0 right-0 rounded-t-2xl shadow-[0_-4px_20px_rgba(0,0,0,0.15)] flex flex-col overflow-visible z-1101 touch-none pointer-events-auto"
+        :class="[backgroundClass, { 'is-dragging': drag }]"
         :style="{ '--drawer-height': `${(currentHeight / 100) * viewportHeight}px` }"
         @pointerdown="beginDrag"
         @pointermove="moveDrag"
@@ -51,7 +51,7 @@
         <div v-if="$slots.footer" class="drawer-footer shrink-0 overflow-clip">
           <slot name="footer"></slot>
         </div>
-        <div class="h-[env(safe-area-inset-bottom)] shrink-0"></div>
+        <div class="h-[env(safe-area-inset-bottom)] shrink-0 bg-content-background"></div>
       </div>
     </div>
   </Teleport>
@@ -61,10 +61,12 @@
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, useTemplateRef } from "vue";
 
 interface Props {
+  backgroundClass?: string;
   peekTarget?: string | null;
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  backgroundClass: "bg-content-background",
   peekTarget: null,
 });
 
@@ -125,7 +127,7 @@ function beginDrag(event: PointerEvent) {
   const target = event.target;
   const element = event.currentTarget;
   if (!(target instanceof Element) || !(element instanceof HTMLElement)) return;
-  if (!target.closest(".drawer-handle, .drawer-header, .drawer-drag-handle")) return;
+  if (!target.closest(".drawer-handle, .drawer-header")) return;
   // Header controls keep their clicks and focus instead of starting a captured drag.
   if (target.closest("button, a, input, select, textarea, [role=button]")) return;
   event.preventDefault();

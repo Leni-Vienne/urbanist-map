@@ -1,0 +1,58 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "ce1d6d8a-f5e2-44b6-810a-add7aa034294",
+  "prevIds": ["7f1bd8de-6d0c-41b9-a5d4-a08e9083c325"],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "overlays", "idx_overlays_active_render_per_project"],
+      "writes": [
+        "s|idx|public.idx_overlays_active_render_per_project",
+        "n|idx|public.idx_overlays_active_render_per_project",
+        "e|idx|public.idx_overlays_active_render_per_project",
+        "n|rel|public.idx_overlays_active_render_per_project"
+      ],
+      "reads": [
+        "n|tbl|public.overlays",
+        "n|sch|public",
+        "n|col|public.overlays.project_id",
+        "n|col|public.overlays.status"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "overlays",
+        "name": "idx_overlays_active_render_per_project",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "project_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"kind\" = 'render' AND \"status\" IN ('approved', 'pending')",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

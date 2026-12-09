@@ -33,31 +33,16 @@ export async function collectSnapshot(
 ): Promise<Snapshot> {
   const source = sql`(SELECT * FROM projects WHERE ${filter})`;
 
-  const totalsRaw = await db.execute<{
-    total: string;
-    osm: string;
-    user_submitted: string;
-    detached: string;
-  }>(sql`
-    SELECT
-      COUNT(*)                                                              AS total,
-      COUNT(*) FILTER (WHERE import_source_id IS NOT NULL)                 AS osm,
-      COUNT(*) FILTER (WHERE import_source_id IS NULL AND detached_at IS NULL) AS user_submitted,
-      COUNT(*) FILTER (WHERE detached_at IS NOT NULL)                      AS detached
-    FROM ${source} projects
-  `);
-  const t = totalsRaw[0]!;
-  const total = Number(t.total);
+  const [totals] = await db.execute<{ total: string }>(
+    sql`SELECT COUNT(*) AS total FROM ${source} projects`,
+  );
+  const total = Number(totals!.total);
 
-  // The DB has no project-type column, so classify each project by what its
-  // geometry collection actually contains: only lines (linear), only polygons
-  // (areal), both (mixed), or nothing.
   const shapeRaw = await db.execute<{ shape: string; count: string }>(sql`
     SELECT shape, COUNT(*) AS count
     FROM (
       SELECT
         CASE
-          WHEN p.geometry IS NULL THEN '(no geometry)'
           WHEN bool_or(GeometryType(d.geom) LIKE '%LINESTRING')
            AND bool_or(GeometryType(d.geom) LIKE '%POLYGON')    THEN 'mixed'
           WHEN bool_or(GeometryType(d.geom) LIKE '%LINESTRING')  THEN 'linear'
@@ -73,11 +58,6 @@ export async function collectSnapshot(
   `);
   const projectShape: Distribution = {};
   for (const r of shapeRaw) projectShape[r.shape] = Number(r.count);
-
-  const approvalStatus = await queryDistribution(
-    sql`SELECT status, COUNT(*) AS count FROM ${source} projects GROUP BY status ORDER BY count DESC`,
-    "status",
-  );
 
   const timelineStatus = await queryDistribution(
     sql`SELECT timeline_status, COUNT(*) AS count FROM ${source} projects GROUP BY timeline_status ORDER BY count DESC`,
@@ -118,22 +98,11 @@ export async function collectSnapshot(
   const tagsPerProject: Distribution = {};
   for (const r of tagsPerProjectRows) tagsPerProject[r.n_tags] = Number(r.count);
 
-  const countries = await queryDistribution(
-    sql`
-      SELECT COALESCE(country_code, '(null)') AS country_code, COUNT(*) AS count
-      FROM ${source} projects
-      GROUP BY country_code
-      ORDER BY count DESC
-      LIMIT 20
-    `,
-    "country_code",
-  );
-
   const importSources = await queryDistribution(
     sql`
-      SELECT COALESCE(s.slug, '(user-submitted)') AS source, COUNT(*) AS count
+      SELECT s.slug AS source, COUNT(*) AS count
       FROM ${source} p
-      LEFT JOIN import_sources s ON s.id = p.import_source_id
+      JOIN import_sources s ON s.id = p.import_source_id
       GROUP BY s.slug
       ORDER BY count DESC
     `,
@@ -143,16 +112,12 @@ export async function collectSnapshot(
   const compRaw = await db.execute<Record<string, string>>(sql`
     SELECT
       COUNT(*) FILTER (WHERE name IS NOT NULL AND name <> '') AS has_name,
-      COUNT(*) FILTER (WHERE geometry IS NOT NULL)            AS has_geometry,
-      COUNT(*) FILTER (WHERE lat IS NOT NULL)                 AS has_lat,
       COUNT(*) FILTER (WHERE source_url IS NOT NULL)          AS has_source_url
     FROM ${source} projects
   `);
   const comp = compRaw[0]!;
   const completeness: Record<string, number> = {
     name: Number(comp["has_name"]),
-    geometry: Number(comp["has_geometry"]),
-    "lat/lng": Number(comp["has_lat"]),
     source_url: Number(comp["has_source_url"]),
   };
 
@@ -160,7 +125,6 @@ export async function collectSnapshot(
     sql`
       SELECT
         CASE
-          WHEN external_id IS NULL              THEN '(user-submitted)'
           WHEN external_id LIKE 'relation/%'    THEN 'relation'
           WHEN external_id LIKE 'way/%'         THEN 'way'
           ELSE 'other'
@@ -176,7 +140,7 @@ export async function collectSnapshot(
   const sizeRows = await db.execute<{ bucket: string; count: string }>(sql`
     SELECT
       CASE
-        WHEN geometry_size_m IS NULL      THEN '(no geometry)'
+        WHEN geometry_size_m IS NULL      THEN '(size pending)'
         WHEN geometry_size_m < 500        THEN '< 500m'
         WHEN geometry_size_m < 2000       THEN '500m-2km'
         WHEN geometry_size_m < 10000      THEN '2km-10km'
@@ -195,15 +159,10 @@ export async function collectSnapshot(
   return {
     timestamp: new Date().toISOString(),
     total,
-    osm: Number(t.osm),
-    userSubmitted: Number(t.user_submitted),
-    detached: Number(t.detached),
     projectShape,
-    approvalStatus,
     timelineStatus,
     tags,
     tagsPerProject,
-    countries,
     importSources,
     completeness,
     geometrySize,

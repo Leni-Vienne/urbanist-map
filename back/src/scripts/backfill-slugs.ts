@@ -4,7 +4,7 @@
  * interrupted run, since already-filled rows drop out of the WHERE).
  *
  * Slugs are deterministic from the natural key (external id, else row uuid), so the value computed
- * here matches what the OSM import / user-create path would have produced. Each slug ends in a
+ * here matches the format used for stable project URLs. Each slug ends in a
  * per-row-unique suffix (external id or uuid-derived), so cross-row collisions can't occur by
  * construction; the unique constraint on projects.slug is the backstop for the rare uuid-prefix clash.
  *

@@ -2,7 +2,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { SessionUser, AppEnv } from "./lib/types";
 import type { Context as HonoContext } from "hono";
-import { isModeratorOrAdmin } from "./db/helpers";
+import { canModerateImages } from "@shared/types/auth";
 import { ZodError } from "zod";
 
 export { TRPCError } from "@trpc/server";
@@ -75,13 +75,13 @@ const isAdminMiddleware = t.middleware(({ ctx, next }) => {
   });
 });
 
-// Middleware to check if user is admin or moderator (has moderatedCountries set with at least one country)
+// Global image moderation is granted explicitly through the account role.
 const isModeratorOrAdminMiddleware = t.middleware(({ ctx, next }) => {
   if (!ctx.user) {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
   }
 
-  if (!isModeratorOrAdmin(ctx.user)) {
+  if (!canModerateImages(ctx.user.role)) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Moderator or admin access required" });
   }
 

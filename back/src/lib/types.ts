@@ -1,5 +1,5 @@
 // Backend-specific types (storage, file upload)
-// For shared types (ApprovalStatus, AppMode), see @shared/types
+// For shared types, see @shared/types.
 
 import type { AuthUser } from "@shared/types/auth";
 
@@ -7,6 +7,10 @@ export type SessionUser = AuthUser;
 
 // Hono environment shared by the main app and its mounted sub-apps.
 export type AppEnv = {
+  Bindings?: {
+    server?: Bun.Server<unknown>;
+    requestIP?: Bun.Server<unknown>["requestIP"];
+  };
   Variables: {
     user?: SessionUser;
   };

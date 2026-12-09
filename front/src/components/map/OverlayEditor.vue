@@ -1,100 +1,138 @@
 <template>
-  <Dialog
-    :visible="true"
-    :header="$t('overlay.overlayName')"
-    :modal="true"
-    :closable="true"
-    :closeOnEscape="true"
-    :dismissableMask="true"
-    :draggable="false"
-    :appendTo="bodyElement"
-    @update:visible="handleVisibilityChange"
-  >
-    <div @keydown.stop @keyup.stop @keypress.stop>
-      <div class="mb-4">
-        <FloatLabel class="w-full" variant="in">
-          <!-- @vue-expect-error PrimeVue v-model type mismatch -->
-          <InputText
-            id="overlay-name-input"
-            v-model="editingInfo.caption"
-            class="w-full p-3"
-            autocomplete="off"
-            dir="auto"
-          />
-          <label for="overlay-name-input" class="text-(--p-text-color-secondary)">{{
-            $t("common.name")
-          }}</label>
-        </FloatLabel>
+  <section :class="{ 'min-h-0 overflow-y-auto px-4 py-3': !inline }">
+    <header v-if="!inline" class="flex items-center justify-between gap-2">
+      <h2 class="text-base font-semibold">{{ $t("contribute.editImage") }}</h2>
+      <Button
+        icon="pi pi-times"
+        size="small"
+        text
+        rounded
+        severity="secondary"
+        :aria-label="$t('common.close')"
+        @click="closeImageEditor(overlayId)"
+      />
+    </header>
+    <div v-if="!inline" class="mt-2 flex items-center gap-3">
+      <img
+        v-if="preview"
+        :src="preview"
+        alt=""
+        class="size-16 rounded-lg object-cover"
+        :crossorigin="imageRequiresCredentials(preview) ? 'use-credentials' : undefined"
+      />
+      <div class="min-w-0">
+        <p class="truncate text-sm font-medium">{{ getProjectDisplayName(project, i18n) }}</p>
+        <p class="text-sm text-muted-color">
+          {{ $t(mapImage ? imageStatusKey(mapImage) : "approvalStatus.draft") }}
+        </p>
       </div>
     </div>
-    <template #footer>
+    <label v-if="mapImage" class="block text-sm font-medium" :class="{ 'mt-3': !inline }">
+      <span class="mb-1 block">{{ $t("contribute.caption") }}</span>
+      <InputText
+        :id="inline ? `overlay-caption-${mapImage.id}` : undefined"
+        :size="inline ? 'small' : undefined"
+        class="w-full"
+        :model-value="mapImage.caption ?? ''"
+        maxlength="500"
+        :disabled="busy"
+        @update:model-value="overlays.setCaption(mapImage.id, $event || null)"
+      />
+    </label>
+    <p
+      v-if="mapImage?.ownProposal?.caption !== undefined"
+      class="mt-1 wrap-anywhere text-xs text-muted-color"
+    >
+      {{ $t("contribute.publishedCaption") }} ·
+      {{ mapImage.baselineCaption || $t("admin.userContributions.noCaption") }}
+    </p>
+    <div
+      v-if="mapImage?.ownProposal?.corners && !mapImage.history"
+      class="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
+    >
+      <span class="text-sm font-medium">{{ $t("submission.overlayPosition") }}</span>
+      <div
+        role="group"
+        :aria-label="$t('submission.overlayPosition')"
+        class="inline-flex rounded-lg bg-(--p-content-hover-background) p-0.5"
+      >
+        <button
+          v-for="side in sides"
+          :key="side"
+          type="button"
+          class="cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-color hover:text-color aria-pressed:bg-content-background aria-pressed:text-color aria-pressed:shadow-sm disabled:cursor-default disabled:opacity-50"
+          :aria-pressed="mapImage.showApprovedPosition === (side === 'published')"
+          :disabled="busy"
+          @click="comparePosition(mapImage.id, side === 'published')"
+        >
+          {{ $t(side === "published" ? "contribute.published" : "contribute.proposed") }}
+        </button>
+      </div>
+    </div>
+    <footer v-if="!inline" class="mt-3 flex flex-wrap items-center gap-2">
       <Button
-        :label="$t('common.cancel')"
-        icon="pi pi-times"
-        @click="closeDialog"
-        class="p-button-text"
+        size="small"
+        icon="pi pi-send"
+        :label="$t('project.submitChangeRequest') + '...'"
+        :disabled="busy || !hasDraft"
+        @click="prepareSubmission(project, mapImage ?? undefined)"
       />
       <Button
-        :label="$t('forms.saveChanges')"
-        icon="pi pi-check"
-        :disabled="!hasChanges"
-        @click="saveChanges"
+        v-if="mapImage?.status === null || mapImage?.status === 'pending'"
+        size="small"
+        text
+        severity="secondary"
+        :label="$t('contribute.deleteOverlay')"
+        :disabled="busy"
+        @click="remove"
       />
-    </template>
-  </Dialog>
+    </footer>
+  </section>
 </template>
-
 <script setup lang="ts">
-import { toastError } from "@/services/core/toast";
-
-import { ref, computed } from "vue";
-
+import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { updateOverlayInfo } from "@/services/overlay/data";
-import { useUiStore } from "@/stores/uiStore";
 import { useOverlayStore } from "@/stores/overlayStore";
+import { useProjectStore } from "@/stores/projectStore";
+import { useSubmissionStore } from "@/stores/submissionStore";
+import { isProjectUnsaved, imageStatusKey } from "@/services/overlay/unsavedState";
+import { closeImageEditor } from "@/services/overlay/navigation";
+import { openOverlayDetail } from "@/services/overlay/selection";
+import { prepareSubmission } from "@/services/submission/submissionWorkflow";
+import { confirmAndDeleteOverlay } from "@/services/entity/entityRemoval";
+import { imageRequiresCredentials } from "@/utils/imageUrl";
+import { getProjectDisplayName } from "@/utils/projectDisplayName";
 
-const bodyElement = document.body;
+const i18n = useI18n();
+const overlays = useOverlayStore();
+const projects = useProjectStore();
+const submission = useSubmissionStore();
+const sides = ["published", "proposed"] as const;
+const { overlayId, inline } = defineProps<{
+  overlayId: string;
+  inline?: boolean;
+}>();
+const mapImage = computed(() => overlays.getOverlayById(overlayId));
+const project = computed(() => projects.getProjectById(mapImage.value?.projectId ?? ""));
+const preview = computed(() => mapImage.value?.imageUrl);
+const busy = computed(() => submission.isSubmitting || submission.showSubmissionDialog);
+const hasDraft = computed(() => Boolean(project.value && isProjectUnsaved(project.value)));
 
-const { t } = useI18n();
-const uiStore = useUiStore();
-const overlayStore = useOverlayStore();
-const { overlayId } = defineProps<{ overlayId: string }>();
-const initialCaption = overlayStore.liveOverlays[overlayId]?.caption;
-
-const editingInfo = ref({
-  caption: initialCaption ?? "",
-});
-
-function closeDialog() {
-  uiStore.closeEditor("overlay-info");
+watch(
+  () => Boolean(mapImage.value),
+  (available) => {
+    if (!available) closeImageEditor(overlayId);
+  },
+  { immediate: true },
+);
+function comparePosition(id: string, published: boolean): void {
+  openOverlayDetail(id);
+  overlays.comparePosition(id, published);
 }
 
-function handleVisibilityChange(visible: boolean) {
-  if (!visible) closeDialog();
-}
-
-const hasChanges = computed(() => {
-  return editingInfo.value.caption !== (initialCaption ?? "");
-});
-
-function saveChanges() {
-  if (!overlayId || !overlayStore.liveOverlays[overlayId]) {
-    console.error("No overlay to save");
-    return;
-  }
-
-  if (!hasChanges.value) return;
-
-  try {
-    updateOverlayInfo(overlayId, {
-      caption: editingInfo.value.caption ?? undefined,
-    });
-
-    closeDialog();
-  } catch (error) {
-    console.error("Error updating overlay:", error);
-    toastError(error instanceof Error ? error.message : t("overlay.publishFailedDetail"));
-  }
+async function remove(): Promise<void> {
+  const current = overlayId;
+  if (mapImage.value && (await confirmAndDeleteOverlay(current, mapImage.value.caption)))
+    closeImageEditor(current);
 }
 </script>

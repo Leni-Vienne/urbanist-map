@@ -1,0 +1,37 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "91e8e3cc-cc6d-4df6-ac57-1d346febd738",
+  "prevIds": ["ecd33a89-3864-46ba-a688-7561a345f493"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "projects", "in_project_index"],
+      "writes": [
+        "s|col|public.projects.in_project_index",
+        "n|col|public.projects.in_project_index",
+        "e|col|public.projects.in_project_index"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "projects",
+        "name": "in_project_index",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

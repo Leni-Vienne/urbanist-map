@@ -1,0 +1,84 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "ecd33a89-3864-46ba-a688-7561a345f493",
+  "prevIds": ["e1c73ace-315c-49f2-a401-1dbb28865218"],
+  "footprints": [
+    {
+      "statementType": "drop_fk",
+      "statementTarget": ["table", "public", "projects"],
+      "writes": [
+        "s|fk|public.projects.projects_admin_boundary_id_admin_boundaries_osm_id_fk",
+        "n|fk|public.projects.projects_admin_boundary_id_admin_boundaries_osm_id_fk",
+        "e|fk|public.projects.projects_admin_boundary_id_admin_boundaries_osm_id_fk",
+        "n|con|public.projects.projects_admin_boundary_id_admin_boundaries_osm_id_fk"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "e|col|public.projects.admin_boundary_id"]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_admin_boundary"],
+      "writes": [
+        "s|idx|public.idx_projects_admin_boundary",
+        "n|idx|public.idx_projects_admin_boundary",
+        "e|idx|public.idx_projects_admin_boundary",
+        "n|rel|public.idx_projects_admin_boundary"
+      ],
+      "reads": ["e|tbl|public.projects", "n|sch|public", "e|col|public.projects.admin_boundary_id"],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "users", "moderated_countries"],
+      "writes": [
+        "s|col|public.users.moderated_countries",
+        "n|col|public.users.moderated_countries",
+        "e|col|public.users.moderated_countries"
+      ],
+      "reads": ["n|tbl|public.users", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "country_code"],
+      "writes": [
+        "s|col|public.projects.country_code",
+        "n|col|public.projects.country_code",
+        "e|col|public.projects.country_code"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "admin_boundary_id"],
+      "writes": [
+        "s|col|public.projects.admin_boundary_id",
+        "n|col|public.projects.admin_boundary_id",
+        "e|col|public.projects.admin_boundary_id"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"users\",\"moderated_countries\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"country_code\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"admin_boundary_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_projects_admin_boundary\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"projects\",\"projects_admin_boundary_id_admin_boundaries_osm_id_fk\"]"
+    }
+  ]
+}

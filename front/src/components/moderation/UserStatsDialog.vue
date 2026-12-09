@@ -4,7 +4,6 @@
     modal
     :header="$t('moderation.userStats.contributorStats')"
     :style="{ width: '450px' }"
-    @update:visible="handleClose"
   >
     <div class="flex flex-col gap-4 py-2">
       <!-- Submitter header card -->
@@ -66,7 +65,7 @@
 
     <template #footer>
       <Button
-        v-if="isAdmin && userId"
+        v-if="authStore.isAdmin && userId"
         :label="$t('admin.userContributions.manageContributions')"
         icon="pi pi-folder-open"
         severity="info"
@@ -119,8 +118,6 @@ const isVisible = computed({
   get: () => props.visible,
   set: (value) => emit("update:visible", value),
 });
-
-const isAdmin = computed(() => authStore.user?.role === "admin");
 
 const hasHighRejectionRate = computed(() => {
   const approved = props.approvedCount ?? 0;

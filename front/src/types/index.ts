@@ -1,130 +1,55 @@
 import type { RouterOutput } from "@/client";
-import type { ApprovalStatus, TimelineStatus } from "@shared/types/project";
-import type { ChangeRequestFieldName } from "@shared/validation/schemas";
-import type { DatePrecision } from "@shared/types/flexibleDate";
+import type { ApprovalStatus } from "@shared/types/project";
+import type { OverlayFieldName } from "@shared/validation/schemas";
+import type { OverlayHistory } from "@/services/overlay/overlayHistory";
+import type { buildOwnOverlayProposal } from "@shared/overlayProposal";
 
 export type LatLng = { lat: number; lng: number };
-
-type CornersChange = {
-  current: LatLng[];
-  original: LatLng[];
-};
-
-type CaptionChange = {
-  current: string | null;
-  original: string | null;
-};
-
-export type PendingOverlayModification = { overlayId: string } & (
-  | { corners: CornersChange; caption?: CaptionChange }
-  | { caption: CaptionChange; corners?: CornersChange }
-);
 
 export type MarkerColor = "blue" | "green" | "orange" | "red" | "yellow" | "purple" | "grey";
 
 export type PendingChangeRequestWire =
   RouterOutput["moderation"]["getPendingSubmissions"]["changeRequests"][0];
 
-export type PendingChangeRequest = Omit<
-  PendingChangeRequestWire,
-  "fieldName" | "oldValue" | "newValue"
-> &
-  (
-    | {
-        fieldName: "geometry";
-        // null clears shapes; undefined means malformed geometry received from the API.
-        oldValue: GeoJSON.GeometryCollection | null | undefined;
-        newValue: GeoJSON.GeometryCollection | null | undefined;
-      }
-    | {
-        fieldName: Exclude<ChangeRequestFieldName, "geometry">;
-        oldValue: PendingChangeRequestWire["oldValue"];
-        newValue: PendingChangeRequestWire["newValue"];
-      }
-  );
+export type PendingChangeRequest = Omit<PendingChangeRequestWire, "fieldName" | "entityType"> & {
+  entityType: "overlay";
+  fieldName: OverlayFieldName;
+};
 
 export type LatestContribution = RouterOutput["feed"]["getLatestContributions"]["items"][number];
 
 // API shapes are the source for server data; frontend models normalize tags and add local state.
-type ApiProjectSummary =
-  RouterOutput["project"]["getUsersContributions"]["editSession"]["projects"][number];
-// Moderation summaries carry the same core fields without the joined import source.
-export type ProjectWire = Omit<ApiProjectSummary, "importSource"> &
-  Partial<Pick<ApiProjectSummary, "importSource">>;
-
-interface ProjectFields extends Omit<ProjectWire, "status" | "tags"> {
-  // Always an array on the frontend, null coerced to [] at DB boundary
-  tags: string[];
-  hasImage?: boolean;
-  // Included by the contributor's list so moderation feedback stays with the submission.
-  rejectionReason?: string | null;
-
-  // Denormalized country name, populated by location-aware queries (resolved from admin boundaries).
-  countryName?: string | null;
-
-  // Owner display + spam-detection fields, populated by moderation/contribution endpoints.
-  ownerUsername?: string | null;
-  ownerApprovedCount?: number | null;
-  ownerRejectedCount?: number | null;
-  ownerReportCount?: number;
-}
-
-export interface ProjectSummary extends ProjectFields {
-  status: ProjectWire["status"];
-}
-
-type ProjectDetailFields = Pick<
-  NonNullable<RouterOutput["project"]["getById"]>,
-  "slug" | "render" | "mapOverlays" | "ownerUsername" | "boundaryPath"
->;
-
-// Most consumers only need the summary. Detail fields stay optional until getById/getBySlug supplies
-// all of them; HydratedProject represents that complete state without a separate completeness ledger.
-export type LocalProject = ProjectFields & { status: null };
-
-export type Project = (ProjectSummary | LocalProject) & Partial<ProjectDetailFields>;
-
-export type HydratedProject = ProjectSummary & ProjectDetailFields;
-
-export type ProjectMapOverlay = ProjectDetailFields["mapOverlays"][number];
-
-export interface ProjectFormData {
-  name: string;
-  description: string | null;
-  proposalDate: Date | null;
-  proposalDatePrecision: DatePrecision | null;
-  startDate: Date | null;
-  startDatePrecision: DatePrecision | null;
-  endDate: Date | null;
-  endDatePrecision: DatePrecision | null;
-  sourceUrl: string | null;
-  tags: string[];
-  timelineStatus: TimelineStatus;
-}
+export type ProjectDetailWire = NonNullable<RouterOutput["project"]["getById"]>;
+type ProjectMetadata = Pick<ProjectDetailWire, "slug" | "boundaryPath" | "importSource">;
+export type ProjectWire = Omit<
+  ProjectDetailWire,
+  keyof ProjectMetadata | "render" | "mapOverlays"
+> &
+  Partial<ProjectMetadata>;
+export type Project = Omit<ProjectWire, "tags"> & { tags: string[] };
 
 // Wire format from backend API - derived automatically from tRPC route output
-type ApiOverlayData =
-  RouterOutput["project"]["getUsersContributions"]["editSession"]["overlays"][number];
+type ApiOverlayData = Omit<RouterOutput["overlay"]["getOverlay"], "ownRequests" | "projectName">;
 
 // Frontend overlay data type - extends API type with:
 // - null status for local overlays not yet submitted to the backend
 // - optional fields that are absent on locally-constructed overlays
-export type OverlayData = Omit<ApiOverlayData, "status" | "corners" | "ownProposal"> & {
+export type OverlayData = Omit<ApiOverlayData, "status" | "corners" | "kind" | "projectId"> & {
   status: ApprovalStatus | null;
-  // The immutable backend/approved corners, or null when the overlay has no placed footprint
-  // (an un-placed local upload before its corners are computed, or a render with null corners).
-  // Staged edits live in history[]; this is only the server baseline.
+  projectId: string | null;
+  // The published or original corners, or null until placement is available.
   baselineCorners: LatLng[] | null;
   // The immutable backend/approved caption, copied from the wire `caption` at ingest and never
   // overwritten by edits (the mirror of baselineCorners). The live edited caption stays on `caption`.
   baselineCaption: string | null;
   // The current user's own open proposal, absent when none exists. Missing fields are unchanged;
   // caption: null clears the caption. Never another requester's proposal, in any mode.
-  ownProposal?: NonNullable<ApiOverlayData["ownProposal"]>;
+  ownProposal?: ReturnType<typeof buildOwnOverlayProposal>;
 };
 
 export type BackendOverlayData = OverlayData & {
   status: ApprovalStatus;
+  projectId: string;
 };
 
 type RuntimeOverlayCore = Pick<
@@ -139,17 +64,29 @@ export type RuntimeOverlayData = RuntimeOverlayCore &
 // such as `tags` arrives as a JSON string and has to be parsed by the reader.
 export type TileProperties = Record<string, string | number | boolean | null>;
 
-// Lightweight overlay data decoded from the approved-overlay vector tile. It contains only tile
-// fields and values derived directly from them; session-only metadata stays on OverlayData.
+// Public placement shared by vector tiles and Explore. Editing requires the full overlay detail.
 export interface TileOverlayData {
   id: string;
+  version?: number;
   filename: string;
   caption: string | null;
   status: "approved";
   projectId: string | null;
-  centroid: LatLng;
   baselineCorners: LatLng[];
   baselineCaption: string | null;
+}
+
+// A render is a project-level image: no map footprint, no change requests, one visible per
+// project. It is deliberately not an Overlay, whose lifecycle is placement and editing.
+export interface ProjectRender {
+  kind: "render";
+  id: string;
+  projectId: string;
+  filename: string;
+  status: ApprovalStatus;
+  version?: number;
+  authorId?: string | null;
+  updatedAt?: Date;
 }
 
 // A normalized sub-rectangle of an image, u left->right, v top->bottom, each in [0, 1].
@@ -163,7 +100,7 @@ export interface NormalizedRect {
 // One step in an overlay's edit history. Carries both the footprint corners and the image they
 // belong to, so undo/redo restores the right pixels for a step (a crop changes the image, a
 // move/resize reuses the same imageUrl string by reference, so position steps cost no extra memory).
-// cropRect is the region of history[0].imageUrl (the pristine original) that this step's image
+// cropRect is the region of the history baseline's original image URL that this step's image
 // shows; absent means the full original. It lets each crop re-bake from the original instead of
 // the previous crop, so repeated crops stay a single compression generation from the source.
 export interface OverlayHistoryState {
@@ -175,9 +112,8 @@ export interface OverlayHistoryState {
 export type OverlayObject = RuntimeOverlayData & {
   imageUrl: string;
 
-  // Editor state
-  history: OverlayHistoryState[];
-  redoStack: OverlayHistoryState[];
+  // The first committed move, resize, or crop creates the history.
+  history?: OverlayHistory;
   // Explicit viewing choice; staged edits are determined by history, not a separate flag.
   showApprovedPosition: boolean;
 };
@@ -195,20 +131,17 @@ export interface UserStatsPayload {
 }
 
 // Wire shape of an overlay row as the contribution/moderation endpoints return it.
-type BackendOverlayMetadata =
-  RouterOutput["project"]["getUsersContributions"]["overlaysById"][string];
+export type ContributionImageEntry =
+  RouterOutput["project"]["getUsersContributions"]["imagesById"][string];
+
+type BackendOverlayMetadata = Omit<ContributionImageEntry, "placement" | "requests">;
 
 // List-metadata overlay: the lightweight overlay shape used by My Contributions and Moderation
 // (OverlayObject is the heavier map/editor runtime overlay). Core fields are present in every
 // context; the grouped optionals are hydrated only by specific endpoints.
 export type Overlay = Omit<
   BackendOverlayMetadata,
-  | "status"
-  | "authorUsername"
-  | "authorApprovedCount"
-  | "authorRejectedCount"
-  | "countryCode"
-  | "countryName"
+  "status" | "authorUsername" | "authorApprovedCount" | "authorRejectedCount"
 > & {
   // null for local overlays not yet submitted to the backend
   status: ApprovalStatus | null;
@@ -221,10 +154,6 @@ export type Overlay = Omit<
   authorRejectedCount?: number | null;
   // Number of reports for this overlay's author, populated only by moderation getPendingSubmissions.
   authorReportCount?: number;
-
-  // Denormalized location, populated by moderation/contribution endpoints.
-  countryCode?: string | null;
-  countryName?: string | null;
 };
 
 export type ProjectPanelOverlay = Pick<

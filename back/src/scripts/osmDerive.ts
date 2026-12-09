@@ -11,7 +11,6 @@ import {
 } from "@shared/osmRules";
 import type { TimelineStatus } from "../db/schema";
 import type { JsonObject } from "@shared/json";
-import type { DatePrecision } from "@shared/types/flexibleDate";
 
 export function mapTimelineStatus(projectStatus: string | undefined): TimelineStatus {
   switch (projectStatus) {
@@ -19,6 +18,10 @@ export function mapTimelineStatus(projectStatus: string | undefined): TimelineSt
       return "under_construction";
     case "planned":
       return "planned";
+    case "completed":
+      return "completed";
+    case "canceled":
+      return "canceled";
     case "proposed":
     default:
       return "proposed";
@@ -59,42 +62,18 @@ export function extractTags(props: JsonObject): string[] {
 }
 
 // OSM dates can be "YYYY", "YYYY-MM", or "YYYY-MM-DD".
-export function parseOsmDate(value: unknown): { date: Date; precision: DatePrecision } | null {
-  if (!value || typeof value !== "string") return null;
-  const s = value.trim();
-  let date: Date;
-  let precision: DatePrecision;
-
-  if (/^\d{4}$/.test(s)) {
-    date = new Date(`${s}-01-01T00:00:00Z`);
-    precision = "year";
-  } else if (/^\d{4}-\d{2}$/.test(s)) {
-    date = new Date(`${s}-01T00:00:00Z`);
-    precision = "month";
-  } else if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    date = new Date(`${s}T00:00:00Z`);
-    precision = "day";
-  } else {
-    return null;
-  }
-
-  if (isNaN(date.getTime())) return null;
-  return { date, precision };
-}
-
-// Prefer source:url, then the first URL in the source tag, then website as a fallback.
-export function deriveSourceUrl(props: Record<string, unknown>): string | null {
-  const firstUrlInSource =
-    (props["source"] as string | undefined)
-      ?.split(";")
-      .map((s) => s.trim())
-      .find((s) => s.startsWith("http")) ?? null;
-  return (
-    (props["source:url"] as string | undefined) ||
-    firstUrlInSource ||
-    (props["website"] as string | undefined) ||
-    null
-  );
+export function osmProjectFields(props: JsonObject) {
+  const tags = extractTags(props);
+  const { image, ...withoutImage } = props;
+  return {
+    name: typeof props.display_name === "string" ? props.display_name.trim() || null : null,
+    timelineStatus: mapTimelineStatus(
+      typeof props.project_status === "string" ? props.project_status : undefined,
+    ),
+    externalProperties:
+      typeof image === "string" && /^https?:\/\//u.test(image.trim()) ? props : withoutImage,
+    tags: tags.length ? tags : null,
+  };
 }
 
 export function flatCoords(geom: GeoJSON.Geometry): number[][] {

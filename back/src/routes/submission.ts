@@ -1,26 +1,17 @@
-import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
-import {
-  submissionBatchSchema,
-  type SubmissionBatchInput,
-  type SubmittedProject,
-} from "@shared/validation/schemas";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { submissionBatchSchema, type SubmissionBatchInput } from "@shared/validation/schemas";
 import { calculateCentroidFromCorners } from "@shared/overlayValidation";
-import { buildProjectSlug } from "../utils/projectSlug";
 import { db, type Transaction } from "../database";
-import { changeRequests, overlays, projects, uploadedFiles } from "../db/schema";
-import { isUserBlocked } from "../db/helpers";
-import { resolveCountryCode } from "../db/boundaryAssignment";
 import {
-  overlayCornersJsonSql,
-  overlayGeometryValues,
-  pointSql,
-  projectGeometryValues,
-} from "../db/geometry";
-import { captureProjectMapState } from "../db/projectMapState";
-import { reconcileProjectChanges } from "../services/projectEffects";
-import { deleteLocalImages } from "../lib/imageCleanup";
+  archivedProjectImages,
+  changeRequests,
+  overlays,
+  projects,
+  uploadedFiles,
+} from "../db/schema";
+import { isUserBlocked, PROJECT_COORDINATES } from "../db/helpers";
+import { overlayCornersJsonSql, overlayGeometryValues } from "../db/geometry";
 import { getThumbnailFilename } from "../lib/storage";
-import { deleteUnclaimedImage } from "../services/cleanupService";
 import * as rateLimit from "../lib/rateLimit";
 import { notifyNewSubmission } from "../services/discordNotifier";
 import { getSubmissionReceipt } from "../services/submissionReceipt";
@@ -32,37 +23,9 @@ import {
 import { loggedInProcedure, router, TRPCError } from "../trpc";
 import { getClientIp } from "../utils/ip";
 import type { SessionUser } from "../lib/types";
-import type { DatePrecision } from "@shared/types/flexibleDate";
 
 const MAX_PENDING_CONTRIBUTIONS = 50;
 const MAX_TOTAL_CONTRIBUTIONS = 2000;
-
-function normalizePrecisionForStorage(
-  date: Date | null | undefined,
-  precision: DatePrecision | null | undefined,
-) {
-  return date ? (precision ?? "day") : null;
-}
-
-const PROJECT_SUBMISSION_COLUMNS = {
-  id: projects.id,
-  status: projects.status,
-  ownerId: projects.ownerId,
-  name: projects.name,
-  description: projects.description,
-  sourceUrl: projects.sourceUrl,
-  timelineStatus: projects.timelineStatus,
-  proposalDate: projects.proposalDate,
-  startDate: projects.startDate,
-  endDate: projects.endDate,
-  endDatePrecision: projects.endDatePrecision,
-  proposalDatePrecision: projects.proposalDatePrecision,
-  startDatePrecision: projects.startDatePrecision,
-  geometry: sql<GeoJSON.GeometryCollection | null>`CASE WHEN ${projects.geometry} IS NULL THEN NULL ELSE ST_AsGeoJSON(${projects.geometry})::json END`,
-  tags: projects.tags,
-  lat: projects.lat,
-  lng: projects.lng,
-} as const;
 
 const OVERLAY_SUBMISSION_COLUMNS = {
   id: overlays.id,
@@ -83,7 +46,7 @@ async function loadSubmissionState(tx: Transaction, input: SubmissionBatchInput,
     ...(input.render ? [input.render.id] : []),
   ];
   const existingProjectRows = await tx
-    .select(PROJECT_SUBMISSION_COLUMNS)
+    .select({ id: projects.id })
     .from(projects)
     .where(eq(projects.id, input.projectId))
     .limit(1)
@@ -100,34 +63,18 @@ async function loadSubmissionState(tx: Transaction, input: SubmissionBatchInput,
   const existingProject = existingProjectRows[0];
   const existingOverlays = new Map(existingOverlayRows.map((row) => [row.id, row]));
 
-  const [[pendingProjects], [pendingOverlays], [totalProjects], [totalOverlays]] =
-    await Promise.all([
-      tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(projects)
-        .where(and(eq(projects.ownerId, userId), eq(projects.status, "pending"))),
-      tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(overlays)
-        .where(and(eq(overlays.authorId, userId), eq(overlays.status, "pending"))),
-      tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(projects)
-        .where(
-          and(eq(projects.ownerId, userId), inArray(projects.status, ["approved", "pending"])),
-        ),
-      tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(overlays)
-        .where(
-          and(eq(overlays.authorId, userId), inArray(overlays.status, ["approved", "pending"])),
-        ),
-    ]);
+  const [counts] = await tx
+    .select({
+      pending: sql<number>`count(*) FILTER (WHERE ${overlays.status} = 'pending')::int`,
+      total: sql<number>`count(*) FILTER (WHERE ${overlays.status} IN ('approved', 'pending'))::int`,
+    })
+    .from(overlays)
+    .where(eq(overlays.authorId, userId));
   return {
     existingProject,
     existingOverlays,
-    currentPending: (pendingProjects?.count ?? 0) + (pendingOverlays?.count ?? 0),
-    currentTotal: (totalProjects?.count ?? 0) + (totalOverlays?.count ?? 0),
+    currentPending: counts?.pending ?? 0,
+    currentTotal: counts?.total ?? 0,
   };
 }
 
@@ -140,7 +87,6 @@ function validateContributionLimits(
   state: SubmissionState,
 ): void {
   const statuses = [];
-  if (plan.project) statuses.push(state.existingProject?.status);
   for (const overlay of plan.overlays) {
     statuses.push(state.existingOverlays.get(overlay.id)?.status);
   }
@@ -171,7 +117,7 @@ function submissionOutcome(
   plan: SubmissionPlan,
   state: SubmissionState,
 ) {
-  let createdEntities = plan.project && !state.existingProject ? 1 : 0;
+  let createdEntities = 0;
   for (const overlay of plan.overlays) {
     if (!state.existingOverlays.has(overlay.id)) createdEntities += 1;
   }
@@ -179,109 +125,20 @@ function submissionOutcome(
   return { createdEntities, changeRequests: plan.changeRequests.length };
 }
 
-async function writeProject(
-  tx: Transaction,
-  project: SubmittedProject,
-  countryCode: string,
-  slug: string | null,
-  user: SessionUser,
-  existing: SubmissionState["existingProject"],
-  notifications: Notification[],
-): Promise<void> {
-  if (existing) {
-    if (existing.ownerId !== user.id) {
-      throw new TRPCError({ code: "FORBIDDEN", message: "You can only modify your own projects" });
-    }
-    if (existing.status === "approved") {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Cannot directly modify an approved project",
-      });
-    }
-  }
-
-  const values = {
-    name: project.name,
-    description: project.description ?? null,
-    countryCode,
-    timelineStatus: project.timelineStatus,
-    lat: project.lat,
-    lng: project.lng,
-    centerCoordinate: pointSql(project),
-    proposalDate: project.proposalDate ?? null,
-    proposalDatePrecision: normalizePrecisionForStorage(
-      project.proposalDate,
-      project.proposalDatePrecision,
-    ),
-    startDate: project.startDate ?? null,
-    startDatePrecision: normalizePrecisionForStorage(project.startDate, project.startDatePrecision),
-    endDate: project.endDate ?? null,
-    endDatePrecision: normalizePrecisionForStorage(project.endDate, project.endDatePrecision),
-    sourceUrl: project.sourceUrl ?? null,
-    ...projectGeometryValues(project.geometry),
-    tags: project.tags,
-  };
-
-  if (existing) {
-    const updated = await tx
-      .update(projects)
-      .set({
-        ...values,
-        status: "pending",
-        rejectionReason: null,
-        version: sql`${projects.version} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(projects.id, project.id),
-          eq(projects.ownerId, user.id),
-          or(eq(projects.status, "pending"), eq(projects.status, "rejected")),
-        ),
-      )
-      .returning({ id: projects.id });
-    if (!updated[0]) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "Project status changed while it was being updated",
-      });
-    }
-    return;
-  }
-
-  await tx.insert(projects).values({ ...values, id: project.id, ownerId: user.id, slug });
-  notifications.push({
-    kind: "project",
-    author: { email: user.email, username: user.username },
-    projectId: project.id,
-    projectName: project.name,
-    countryCode,
-    lat: project.lat,
-    lng: project.lng,
-  });
-}
-
 type SubmittedImage =
   | (SubmissionBatchInput["overlays"][number] & { kind: "map" })
   | (NonNullable<SubmissionBatchInput["render"]> & { kind: "render" });
-
-type SubmittedImageReceipt = {
-  id: string;
-  filename: string;
-  status: "pending";
-  authorId: string;
-};
 
 // Map geometry and render placement are the only kind-specific part of image persistence.
 async function imagePlacement(tx: Transaction, image: SubmittedImage, projectId: string) {
   if (image.kind === "render") {
     const [project] = await tx
-      .select({ lat: projects.lat, lng: projects.lng })
+      .select(PROJECT_COORDINATES)
       .from(projects)
       .where(eq(projects.id, projectId))
       .limit(1);
     if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-    return { position: {}, location: project };
+    return { position: { caption: null }, location: project };
   }
   if (image.replacesOverlayId) {
     const [target] = await tx
@@ -290,6 +147,7 @@ async function imagePlacement(tx: Transaction, image: SubmittedImage, projectId:
       .where(
         and(
           eq(overlays.id, image.replacesOverlayId),
+          eq(overlays.kind, "map"),
           eq(overlays.projectId, projectId),
           eq(overlays.status, "approved"),
         ),
@@ -322,8 +180,7 @@ async function writeImage(
   user: SessionUser,
   existingOverlays: SubmissionState["existingOverlays"],
   notifications: Notification[],
-  supersededFilenames: string[],
-): Promise<SubmittedImageReceipt> {
+): Promise<void> {
   const existing = existingOverlays.get(image.id);
   if (existing && existing.kind !== image.kind) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Overlay kind cannot be changed" });
@@ -343,38 +200,38 @@ async function writeImage(
   if (existing && existing.projectId !== projectId) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Image belongs to another project" });
   }
+  // A submission replay retains the file already stored for that image ID.
+  const filename = existing?.filename ?? image.filename;
   // Cleanup takes this same lock before checking references and removing files. A legacy
   // image may lack attribution, but only its existing owner may retain that same filename.
   const [upload] = await tx
     .select({ uploaderId: uploadedFiles.uploaderId })
     .from(uploadedFiles)
-    .where(eq(uploadedFiles.filename, image.filename))
+    .where(eq(uploadedFiles.filename, filename))
     .for("update");
   const filesExist = await Promise.all(
-    [image.filename, getThumbnailFilename(image.filename)].map((name) =>
+    [filename, getThumbnailFilename(filename)].map((name) =>
       Bun.file(`./uploads/${name}`).exists(),
     ),
   );
-  if (
-    (upload ? upload.uploaderId !== user.id : existing?.filename !== image.filename) ||
-    !filesExist.every(Boolean)
-  ) {
+  if ((upload ? upload.uploaderId !== user.id : !existing) || !filesExist.every(Boolean)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Image upload is missing or expired. Submit again to upload the image.",
     });
   }
-  const filenameClaim = await tx
-    .select({ id: overlays.id })
-    .from(overlays)
-    .where(and(eq(overlays.filename, image.filename), ne(overlays.id, image.id)))
-    .limit(1);
-  if (filenameClaim[0]) {
+  const [claim] = await tx.execute<{ claimed: boolean }>(sql`
+    SELECT EXISTS (SELECT 1 FROM ${overlays}
+                   WHERE ${overlays.filename} = ${filename} AND ${overlays.id} <> ${image.id})
+        OR EXISTS (SELECT 1 FROM ${archivedProjectImages}
+                   WHERE ${archivedProjectImages.filename} = ${filename}
+                      OR ${archivedProjectImages.id} = ${image.id}) AS claimed
+  `);
+  if (claim?.claimed) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "validation.filenameInvalid" });
   }
   const { position, location } = await imagePlacement(tx, image, projectId);
   const values = {
-    filename: image.filename,
     projectId,
     authorId: user.id,
     kind: image.kind,
@@ -404,20 +261,38 @@ async function writeImage(
         message: "Image status changed while it was being updated",
       });
     }
-    if (existing.filename !== image.filename) supersededFilenames.push(existing.filename);
   } else {
-    await tx.insert(overlays).values({ id: image.id, ...values });
+    await tx.insert(overlays).values({ id: image.id, filename, ...values });
     notifications.push({
       kind: "overlay",
       author: { email: user.email, username: user.username },
       overlayId: image.id,
-      caption: image.kind === "map" ? (image.caption ?? null) : null,
+      caption: values.caption ?? null,
       projectId,
       lat: location.lat,
       lng: location.lng,
     });
   }
-  return { id: image.id, filename: image.filename, status: "pending", authorId: user.id };
+}
+
+async function requireAvailableRenderSlot(
+  tx: Transaction,
+  input: SubmissionBatchInput,
+): Promise<void> {
+  if (!input.render) return;
+  const [pending] = await tx
+    .select({ id: overlays.id })
+    .from(overlays)
+    .where(
+      and(
+        eq(overlays.projectId, input.projectId),
+        eq(overlays.kind, "render"),
+        eq(overlays.status, "pending"),
+        ne(overlays.id, input.render.id),
+      ),
+    )
+    .limit(1);
+  if (pending) throw new TRPCError({ code: "CONFLICT", message: "submission.renderPendingReview" });
 }
 
 async function writeChangeRequest(
@@ -452,7 +327,6 @@ async function writeChangeRequest(
   notifications.push({
     kind: "change_request",
     author: { email: user.email, username: user.username },
-    entityType: request.entityType,
     entityId: request.entityId,
     changes: request.changes.map((change) => ({
       fieldName: change.fieldName,
@@ -481,6 +355,7 @@ export const submissionRouter = router({
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`);
         const state = await loadSubmissionState(tx, input, userId);
         const plan = classifySubmission(input, state);
+        await requireAvailableRenderSlot(tx, input);
         const outcome = submissionOutcome(input, plan, state);
         validateContributionLimits(input, plan, state);
 
@@ -494,35 +369,7 @@ export const submissionRouter = router({
           }
         }
 
-        const countryCode = plan.project
-          ? await resolveCountryCode(plan.project.lat, plan.project.lng)
-          : null;
-        if (plan.project && !countryCode) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Could not determine a country for this location",
-          });
-        }
-        const projectSlug = plan.project
-          ? buildProjectSlug({ name: plan.project.name, externalId: null, id: plan.project.id })
-          : null;
-
         const notifications: Parameters<typeof notifyNewSubmission>[0][] = [];
-        const supersededFilenames: string[] = [];
-        const before = await captureProjectMapState(tx, plan.project ? [plan.project.id] : []);
-
-        if (plan.project && countryCode) {
-          await writeProject(
-            tx,
-            plan.project,
-            countryCode,
-            projectSlug,
-            ctx.user,
-            state.existingProject,
-            notifications,
-          );
-        }
-
         for (const overlay of plan.overlays) {
           await writeImage(
             tx,
@@ -531,21 +378,19 @@ export const submissionRouter = router({
             ctx.user,
             state.existingOverlays,
             notifications,
-            supersededFilenames,
           );
         }
 
-        const render = input.render
-          ? await writeImage(
-              tx,
-              { ...input.render, kind: "render" },
-              input.projectId,
-              ctx.user,
-              state.existingOverlays,
-              notifications,
-              supersededFilenames,
-            )
-          : undefined;
+        if (input.render) {
+          await writeImage(
+            tx,
+            { ...input.render, kind: "render" },
+            input.projectId,
+            ctx.user,
+            state.existingOverlays,
+            notifications,
+          );
+        }
 
         for (const request of plan.changeRequests) {
           await writeChangeRequest(tx, request, ctx.user, notifications);
@@ -554,26 +399,14 @@ export const submissionRouter = router({
         return {
           receipt: await getSubmissionReceipt(tx, input, ctx.user),
           notifications,
-          supersededFilenames,
-          render,
-          before,
           outcome,
         };
       });
 
-      if (committed.before.projectIds.length > 0) await reconcileProjectChanges(committed.before);
-      for (const filename of committed.supersededFilenames) {
-        try {
-          await deleteUnclaimedImage(filename, deleteLocalImages);
-        } catch (error) {
-          console.error("Failed to delete superseded submission image:", filename, error);
-        }
-      }
       for (const notification of committed.notifications) void notifyNewSubmission(notification);
 
       return {
         receipt: committed.receipt,
-        render: committed.render,
         outcome: committed.outcome,
       };
     } catch (error) {

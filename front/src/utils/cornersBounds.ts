@@ -14,7 +14,7 @@ export function buildLngLatBounds(corners: LatLng[]): LngLatBounds {
 
 // Grow `bounds` to enclose every position of a geometry, allocating it on the first position seen.
 // Returns the grown bounds, or null when `bounds` was null and the geometry held no positions.
-export function extendBoundsWithGeometry(
+function extendBoundsWithGeometry(
   bounds: LngLatBounds | null,
   geometry: GeoJSON.Geometry,
 ): LngLatBounds | null {
@@ -43,14 +43,12 @@ export function extendBoundsWithGeometry(
 }
 
 export function buildShapeBounds(
-  ...collections: (GeoJSON.GeometryCollection | null | undefined)[]
+  collection: GeoJSON.GeometryCollection | null | undefined,
 ): LngLatBounds | null {
   let bounds: LngLatBounds | null = null;
-  for (const collection of collections) {
-    for (const geometry of collection?.geometries ?? []) {
-      if (geometry.type === "Point" || geometry.type === "MultiPoint") continue;
-      bounds = extendBoundsWithGeometry(bounds, geometry);
-    }
+  for (const geometry of collection?.geometries ?? []) {
+    if (geometry.type === "Point" || geometry.type === "MultiPoint") continue;
+    bounds = extendBoundsWithGeometry(bounds, geometry);
   }
   return bounds;
 }
@@ -79,10 +77,16 @@ export function cornersIntersectBounds(corners: LatLng[], bounds: LngLatBounds):
     if (c.lng > maxLng) maxLng = c.lng;
   }
 
-  return (
-    maxLat > bounds.getSouth() &&
-    minLat < bounds.getNorth() &&
-    maxLng > bounds.getWest() &&
-    minLng < bounds.getEast()
-  );
+  if (!(maxLat > bounds.getSouth() && minLat < bounds.getNorth())) return false;
+
+  // Longitude wraps: corners are normalized to [-180, 180] while the viewport can sit across
+  // the antimeridian (west > east) or on any repeated world copy. Work on an unwrapped interval
+  // and shift the overlay into the viewport's copy instead of guessing a fixed offset.
+  const west = bounds.getWest();
+  const rawSpan = bounds.getEast() - west;
+  const span = rawSpan >= 0 ? rawSpan : rawSpan + 360;
+  const viewCenter = west + span / 2;
+  const overlayCenter = (minLng + maxLng) / 2;
+  const shift = Math.round((viewCenter - overlayCenter) / 360) * 360;
+  return maxLng + shift > west && minLng + shift < west + span;
 }

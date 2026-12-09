@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { overlayGeometryValues, parseCoordinate, projectGeometryValues } from "./geometry";
+import { overlayGeometryValues } from "./geometry";
 
 const dialect = new PgDialect();
 
@@ -26,14 +26,5 @@ describe("geometry writes", () => {
     { label: "string coordinate", value: Array.from({ length: 4 }, () => ({ lat: 40, lng: "2" })) },
   ])("rejects $label footprint before building SQL", ({ value }) => {
     expect(() => overlayGeometryValues(value)).toThrow();
-  });
-
-  test("clearing project shapes also clears their size", () => {
-    expect(projectGeometryValues(null)).toEqual({ geometry: null, geometrySizeM: null });
-  });
-
-  test("rejects unsupported project geometry and invalid legacy coordinates", () => {
-    expect(() => projectGeometryValues({ type: "Point", coordinates: [2, 40] })).toThrow();
-    expect(() => parseCoordinate({ lat: 40, lng: Number.POSITIVE_INFINITY })).toThrow();
   });
 });

@@ -5,9 +5,9 @@
       compact ? 'py-[0.2rem] px-4' : 'pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] px-2'
     "
   >
-    <a href="/legal" :class="linkClass">{{ $t("footer.legal") }}</a>
+    <RouterLink to="/legal" :class="linkClass">{{ $t("footer.legal") }}</RouterLink>
     <span>•</span>
-    <a href="/contact" :class="linkClass">{{ $t("common.contact") }}</a>
+    <RouterLink to="/contact" :class="linkClass">{{ $t("common.contact") }}</RouterLink>
     <span>•</span>
     <a
       href="https://github.com/Leni-Vienne/urbanist-map"

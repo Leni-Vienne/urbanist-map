@@ -1,8 +1,7 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { GeoJSONGeometryCollectionSchema } from "zod-geojson";
 import { calculateCentroidFromCorners } from "@shared/overlayValidation";
-import { scalarGeometrySizeMSql } from "./geometrySize";
+import { geometrySizeMSql } from "./geometrySize";
 
 type Coordinate = { lat: number; lng: number };
 type Quad = [Coordinate, Coordinate, Coordinate, Coordinate];
@@ -24,21 +23,31 @@ function isCoordinate(value: unknown): value is Coordinate {
   );
 }
 
-export function parseCoordinate(value: unknown): Coordinate {
-  if (!isCoordinate(value)) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid latitude/longitude coordinate" });
-  }
-  return value;
-}
-
 function isQuad(value: unknown): value is Quad {
   return Array.isArray(value) && value.length === 4 && value.every(isCoordinate);
 }
 
-export function pointSql(coordinate: Coordinate): SQL {
+function pointSql(coordinate: Coordinate): SQL {
   return sql`ST_SetSRID(ST_MakePoint(${coordinate.lng}, ${coordinate.lat}), 4326)`;
 }
 
+export function projectPolygonGeometry(polygon: GeoJSON.Polygon) {
+  const geojson = JSON.stringify(polygon);
+  const geom = sql`ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_GeomFromGeoJSON(${geojson})), 3))`;
+  return {
+    geom,
+    values: projectGeometryValues(geom),
+  };
+}
+
+export function projectGeometryValues(geom: SQL) {
+  return {
+    geometry: sql`ST_SetSRID(ST_ForceCollection(${geom}), 4326)`,
+    centerCoordinate: sql`ST_PointOnSurface(${geom})`,
+    geometrySizeM: sql`(SELECT ${sql.raw(geometrySizeMSql("geom", "ST_Envelope(geom)"))}
+      FROM (SELECT ${geom} AS geom) g)`,
+  };
+}
 // Keep the footprint and its arithmetic center in the same write, including approved edits.
 export function overlayGeometryValues(value: unknown) {
   if (!isQuad(value)) {
@@ -58,16 +67,6 @@ export function overlayGeometryValues(value: unknown) {
     ])), 4326)`,
     centroid: pointSql(centroid),
   };
-}
-
-export function projectGeometryValues(value: unknown) {
-  if (value === null || value === undefined) return { geometry: null, geometrySizeM: null };
-  const parsed = GeoJSONGeometryCollectionSchema.safeParse(value);
-  if (!parsed.success) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid GeoJSON GeometryCollection" });
-  }
-  const geometry = sql`ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(parsed.data)}), 4326))`;
-  return { geometry, geometrySizeM: scalarGeometrySizeMSql(geometry) };
 }
 
 // Preserve the editor's corner order; the polygon's closing fifth point is not a corner.

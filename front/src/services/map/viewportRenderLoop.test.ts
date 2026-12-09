@@ -1,39 +1,33 @@
+import { mapQuad, type Quad } from "@/services/overlay/transform";
 // These unit tests supply only the MapLibre methods each protocol uses; no GL map is constructed.
 // oxlint-disable anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion
 import { expect, mock, spyOn, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
-import { nextTick } from "vue";
+import { computed, nextTick, watch } from "vue";
 import { Evented, LngLatBounds, type Map as MaplibreMap } from "maplibre-gl";
 import { useAuthStore } from "@/stores/authStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useFocusStore } from "@/stores/focusStore";
+import { useContributionStore } from "@/stores/contributionStore";
+import { useProjectStore } from "@/stores/projectStore";
+import { projectFixture } from "@/testUtils/projectFixture";
+import { selectedNameFilter } from "@/services/core/filters";
 import type { TileOverlayData } from "@/types/index";
 
-// Map modules read the viewport on import; these tests do not mount a browser map.
-const originalMatchMedia = globalThis.matchMedia;
-globalThis.matchMedia = (media) =>
-  Object.assign(new EventTarget(), {
-    media,
-    matches: false,
-    onchange: null,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-  });
-const { createViewportRenderLoop, watchOverlayReconciliation } =
-  await import("./viewportRenderLoop");
-const map = await import("@/services/core/map");
-const registry = await import("@/services/overlay/mapLayers");
-const { initVectorTileSync } = await import("./tiles/sync");
-globalThis.matchMedia = originalMatchMedia;
+import { createViewportRenderLoop, getMapOverlayPlacements } from "./viewportRenderLoop";
+import { startMapRuntime } from "./mapRuntime";
+import * as map from "@/services/core/map";
+import * as registry from "@/services/overlay/mapLayers";
+import * as markers from "@/services/overlay/markers";
+import { initVectorTileSync } from "./tiles/sync";
 
-const tile: TileOverlayData = {
+const tile: TileOverlayData & { baselineCorners: Quad } = {
   id: "overlay",
   projectId: null,
   filename: "image.webp",
   caption: null,
   status: "approved",
-  centroid: { lat: 0.5, lng: 0.5 },
   baselineCaption: null,
   baselineCorners: [
     { lat: 0, lng: 0 },
@@ -50,12 +44,11 @@ test("tile arrivals, selection and draft history request rendering without a mod
     email: "user@example.com",
     username: "User",
     role: null,
-    moderatedCountries: [],
     emailVerified: true,
   };
   const overlays = useOverlayStore();
   const render = mock(() => undefined);
-  const stop = watchOverlayReconciliation(render);
+  const stop = watch(getMapOverlayPlacements, render);
 
   async function expectRender(change: () => void): Promise<void> {
     render.mockClear();
@@ -69,7 +62,11 @@ test("tile arrivals, selection and draft history request rendering without a mod
     await expectRender(() =>
       useFocusStore().setSelectionTarget({ kind: "overlay", overlayId: tile.id, projectId: null }),
     );
-    await expectRender(() => useUiStore().setMode("edit"));
+    await expectRender(() => useUiStore().selectTab("contribute"));
+    await expectRender(() => {
+      useUiStore().openOverlayEditor(tile.id);
+    });
+    await expectRender(() => useUiStore().closeOverlayEditor(tile.id));
 
     const overlay = overlays.getOverlayById(tile.id);
     if (!overlay) throw new Error("Tile overlay was not ingested");
@@ -77,24 +74,120 @@ test("tile arrivals, selection and draft history request rendering without a mod
     const editedCorners = originalCorners.map((corner) => ({ ...corner, lng: corner.lng + 1 }));
     await expectRender(() => overlays.commitOverlayEdit(tile.id, editedCorners));
     await expectRender(() => {
-      overlays.undoHistory(tile.id);
+      overlays.stepHistory(tile.id, "undo");
     });
     await expectRender(() => {
-      overlays.redoHistory(tile.id);
+      overlays.stepHistory(tile.id, "redo");
     });
-    await expectRender(() =>
-      overlays.addLocalOverlay("local", { ...overlay, id: "local", status: null }),
-    );
+    await expectRender(() => overlays.addLocalOverlay({ ...overlay, id: "local", status: null }));
 
     await expectRender(() => overlays.removeOverlay("local"));
 
     stop();
     render.mockClear();
-    overlays.updateOverlayDraft(tile.id, { caption: "After unmount" });
+    overlays.setCaption(tile.id, "After unmount");
     await nextTick();
     expect(render).not.toHaveBeenCalled();
   } finally {
     stop();
+  }
+});
+
+test("a selected image outside the tiles follows its project through the name filter", () => {
+  setActivePinia(createPinia());
+  const projects = useProjectStore();
+  const project = projectFixture({ name: "Station" });
+  projects.upsertProjectSummary(project);
+  const overlays = useOverlayStore();
+  overlays.replaceTileOverlays(new Map([[tile.id, { ...tile, projectId: project.id }]]));
+  useFocusStore().setSelectionTarget({
+    kind: "overlay",
+    projectId: project.id,
+    overlayId: tile.id,
+  });
+  overlays.replaceTileOverlays(new Map());
+  const placements = computed(getMapOverlayPlacements);
+  const previous = selectedNameFilter.value;
+  try {
+    selectedNameFilter.value = "named";
+    expect(placements.value.has(tile.id)).toBeTrue();
+    projects.upsertProjectSummary({ ...project, name: "" });
+    expect(placements.value.has(tile.id)).toBeFalse();
+  } finally {
+    selectedNameFilter.value = previous;
+  }
+});
+
+test("OSM editing preserves the contribution snapshot and its in-flight refresh", async () => {
+  setActivePinia(createPinia());
+  useAuthStore().user = {
+    id: "user",
+    email: "user@example.com",
+    username: "User",
+    role: null,
+    emailVerified: true,
+  };
+  const ui = useUiStore();
+  const contributions = useContributionStore();
+  const started = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<Response>();
+  const settled = Promise.withResolvers<void>();
+  const unwatch = watch(
+    () => contributions.loading,
+    (loading) => {
+      if (!loading) settled.resolve();
+    },
+    { flush: "sync" },
+  );
+  const originalRequestFrame = globalThis.requestAnimationFrame;
+  const originalCancelFrame = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => undefined;
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      () => {
+        started.resolve();
+        return response.promise;
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    ),
+  );
+  const target = Object.assign(new (class extends Evented {})(), {
+    setMissingStyleImageResolver: () => undefined,
+    isStyleLoaded: () => false,
+  }) as unknown as MaplibreMap;
+  const stop = startMapRuntime(target);
+  try {
+    ui.selectTab("contribute");
+    await started.promise;
+    ui.openOsmEditor(123);
+    await nextTick();
+    ui.closeOsmEditor();
+    await nextTick();
+
+    ui.openOsmEditor(123);
+    await nextTick();
+    const data = { projectsById: {}, imagesById: {} };
+    response.resolve(Response.json([{ result: { data: { json: data } } }]));
+    await settled.promise;
+    expect(contributions.loaded).toBeTrue();
+    ui.closeOsmEditor();
+    await nextTick();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(contributions.loading).toBeFalse();
+
+    ui.openOsmEditor(123);
+    await nextTick();
+    expect(contributions.loaded).toBeTrue();
+    ui.selectTab("explore");
+    await nextTick();
+    expect(contributions.loaded).toBeTrue();
+  } finally {
+    stop();
+    unwatch();
+    fetchSpy.mockRestore();
+    globalThis.requestAnimationFrame = originalRequestFrame;
+    globalThis.cancelAnimationFrame = originalCancelFrame;
   }
 });
 
@@ -115,6 +208,97 @@ test("stopping tile sync cancels its trailing update while the map is still aliv
   } finally {
     stop();
     currentMap.mockRestore();
+  }
+});
+
+test("an open editor keeps its raster when the camera leaves and restores it on close", () => {
+  setActivePinia(createPinia());
+  useAuthStore().user = {
+    id: "user",
+    email: "user@example.com",
+    username: "User",
+    role: null,
+    emailVerified: true,
+  };
+  const overlays = useOverlayStore();
+  const other = { ...tile, id: "other" };
+  overlays.replaceTileOverlays(
+    new Map([
+      [tile.id, tile],
+      [other.id, other],
+    ]),
+  );
+  const moved = mapQuad(tile.baselineCorners, (corner) => ({ ...corner, lng: corner.lng + 1 }));
+  overlays.commitOverlayEdit(tile.id, moved);
+  overlays.commitOverlayEdit(other.id, moved);
+
+  const frames: FrameRequestCallback[] = [];
+  const originalRequestFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+  const sources = new Map<string, { url: string; setCoordinates: () => void }>();
+  const layers = new Set<string>();
+  const addSource = mock((id: string, spec: { url: string }) => {
+    sources.set(id, { url: spec.url, setCoordinates: () => {} });
+  });
+  let bounds = new LngLatBounds([-1, -1], [3, 3]);
+  const target = {
+    getZoom: () => 18,
+    getBounds: () => bounds,
+    getStyle: () => ({ layers: [] }),
+    getSource: (id: string) => (id === "project-sources" ? {} : sources.get(id)),
+    getLayer: (id: string) => layers.has(id),
+    addSource,
+    addLayer: ({ id }: { id: string }) => layers.add(id),
+    removeSource: (id: string) => sources.delete(id),
+    removeLayer: (id: string) => layers.delete(id),
+    moveLayer: () => {},
+  } as unknown as MaplibreMap;
+  const getMap = spyOn(map, "getMap").mockReturnValue(target);
+  const currentMap = spyOn(map, "getMapOrNull").mockReturnValue(target);
+  const createPin = spyOn(markers, "createOverlayMarker").mockImplementation(() => {});
+  const loop = createViewportRenderLoop(target);
+  function renderFrame() {
+    loop.run();
+    frames.shift()?.(0);
+  }
+
+  try {
+    const ui = useUiStore();
+    renderFrame();
+    expect(createPin).not.toHaveBeenCalled();
+    expect(registry.getRasterCorners(tile.id)).toEqual(tile.baselineCorners);
+    ui.openOverlayEditor(tile.id);
+    renderFrame();
+    expect(registry.getRasterCorners(tile.id)).toEqual(moved);
+    expect(registry.getRasterCorners(other.id)).toEqual(other.baselineCorners);
+    expect(createPin.mock.calls.map(([overlay]) => overlay.id)).toEqual([tile.id]);
+
+    ui.closeOverlayEditor(tile.id);
+    renderFrame();
+    expect(registry.getRasterCorners(tile.id)).toEqual(tile.baselineCorners);
+    expect(addSource).toHaveBeenCalledTimes(2);
+
+    ui.selectTab("contribute");
+    ui.openOverlayEditor(tile.id);
+    bounds = new LngLatBounds([10, 10], [12, 12]);
+    overlays.replaceTileOverlays(new Map());
+    renderFrame();
+    frames.shift()?.(0);
+    expect(registry.getEntryIds()).toEqual([tile.id]);
+    expect(registry.getRasterCorners(tile.id)).toEqual(moved);
+    expect(addSource).toHaveBeenCalledTimes(2);
+
+    ui.closeOverlayEditor(tile.id);
+    renderFrame();
+    frames.shift()?.(0);
+    expect(registry.getEntryIds()).toEqual([]);
+  } finally {
+    loop.stop();
+    registry.clearMapObjectRegistry();
+    createPin.mockRestore();
+    currentMap.mockRestore();
+    getMap.mockRestore();
+    globalThis.requestAnimationFrame = originalRequestFrame;
   }
 });
 
@@ -143,7 +327,7 @@ test("map teardown cancels queued rendering and ignores late camera refreshes", 
   // eslint-disable-next-line typescript/no-unsafe-type-assertion
   const target = camera as unknown as MaplibreMap;
   const currentMap = spyOn(map, "getMapOrNull").mockReturnValue(target);
-  const loop = createViewportRenderLoop(target, () => undefined);
+  const loop = createViewportRenderLoop(target);
 
   try {
     loop.run();
@@ -153,7 +337,7 @@ test("map teardown cancels queued rendering and ignores late camera refreshes", 
     loop.run();
     expect(frames.size).toBe(0);
 
-    const nextLoop = createViewportRenderLoop(target, () => undefined);
+    const nextLoop = createViewportRenderLoop(target);
     try {
       styleReady = false;
       nextLoop.run();
@@ -178,14 +362,13 @@ test("map teardown cancels queued rendering and ignores late camera refreshes", 
   }
 });
 
-test("queued viewport removal preserves an overlay whose gesture started before the queue drained", () => {
+test("a viewport frame keeps an active gesture and releases its marker when the gesture ends", () => {
   setActivePinia(createPinia());
   const frames: FrameRequestCallback[] = [];
   const originalRequestFrame = globalThis.requestAnimationFrame;
   const originalCancelFrame = globalThis.cancelAnimationFrame;
   globalThis.requestAnimationFrame = (callback) => frames.push(callback);
   globalThis.cancelAnimationFrame = () => undefined;
-  // Low zoom queues existing objects without creating any map sources or GL layers.
   const target = {
     getBounds: () => new LngLatBounds([-1, -1], [1, 1]),
     getZoom: () => 0,
@@ -193,22 +376,31 @@ test("queued viewport removal preserves an overlay whose gesture started before 
   } as unknown as MaplibreMap;
   const currentMap = spyOn(map, "getMapOrNull").mockReturnValue(target);
   const remove = mock(() => {});
-  registry.setMarker("dragged", { remove } as unknown as NonNullable<
-    ReturnType<typeof registry.getMarker>
-  >);
-  const loop = createViewportRenderLoop(target, () => undefined);
+  const stopMarkerUpdates = mock(() => {});
+  registry.setMarker(
+    "dragged",
+    { remove } as unknown as NonNullable<ReturnType<typeof registry.getMarker>>,
+    stopMarkerUpdates,
+  );
+  const loop = createViewportRenderLoop(target);
   try {
     loop.run();
-    frames.shift()?.(0);
-    registry.takeGestureOwnership("dragged", {
-      center: { lat: 0, lng: 0 },
-      width: 10,
-      height: 10,
-      bearing: 0,
-    });
+    registry.preview.value = {
+      id: "dragged",
+      corners: [
+        { lat: 0, lng: 0 },
+        { lat: 1, lng: 0 },
+        { lat: 1, lng: 1 },
+        { lat: 0, lng: 1 },
+      ],
+    };
     frames.shift()?.(0);
     expect(remove).not.toHaveBeenCalled();
-    expect(registry.isGestureOwned("dragged")).toBeTrue();
+    expect(stopMarkerUpdates).not.toHaveBeenCalled();
+    registry.preview.value = null;
+    loop.run();
+    frames.shift()?.(0);
+    expect(remove).toHaveBeenCalledTimes(1);
   } finally {
     loop.stop();
     registry.clearEntry("dragged");
@@ -216,4 +408,5 @@ test("queued viewport removal preserves an overlay whose gesture started before 
     globalThis.requestAnimationFrame = originalRequestFrame;
     globalThis.cancelAnimationFrame = originalCancelFrame;
   }
+  expect(stopMarkerUpdates).toHaveBeenCalledTimes(1);
 });

@@ -303,7 +303,7 @@ const linePreviewColor = computed(() => {
   return "#6b7280";
 });
 
-const allTags = PROJECT_TAGS.filter((tag) => !tag.hidden);
+const allTags = PROJECT_TAGS;
 const tagGroups = [
   { key: "line", tags: allTags.filter((tag) => !AREAL_PROJECT_TAGS.has(tag.slug)) },
   { key: "building", tags: allTags.filter((tag) => AREAL_PROJECT_TAGS.has(tag.slug)) },

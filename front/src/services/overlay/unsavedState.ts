@@ -1,83 +1,67 @@
-// Single source of truth for "does this entity have local state not yet on the server?".
-// Used by the beforeunload guard, toolbar/popup save buttons, and the contributions sidebar.
-
 import { useSubmissionStore } from "@/stores/submissionStore";
-import type { LatLng, OverlayObject, PendingOverlayModification, Project } from "@/types/index";
+import type { OverlayObject, Project } from "@/types/index";
+import type { OverlayFieldName } from "@shared/validation/schemas";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useProjectStore } from "@/stores/projectStore";
-import { getEditModeDefaultCaption } from "@/services/overlay/defaultState";
+import { getDraftDefaultCaption } from "@/services/overlay/defaultState";
 import { sameCorners } from "@/services/overlay/transform";
 
-type OverlayLike = Pick<OverlayObject, "id" | "status">;
-type ProjectLike = Pick<Project, "id" | "status">;
-
-// History can retain useful undo steps even after moving back to the starting position.
-function getStagedCornersDelta(
-  overlay: Pick<OverlayObject, "status" | "history" | "baselineCorners">,
-): { current: LatLng[]; original: LatLng[] } | null {
-  if (overlay.status === null) return null; // new overlays: position lives only in history
-  if (overlay.history.length <= 1) return null;
-  const current = overlay.history.at(-1)?.corners;
-  if (!current || sameCorners(current, overlay.history[0]?.corners ?? null)) return null;
-  return { current, original: overlay.baselineCorners ?? [] };
+export interface OverlayEdit {
+  overlay: OverlayObject;
+  changedFields: OverlayFieldName[];
 }
 
-// Staged (unsubmitted) caption delta, derived: the live caption differs from the edit-mode default.
-function getStagedCaptionDelta(
-  overlay: Pick<OverlayObject, "status" | "caption" | "ownProposal" | "baselineCaption">,
-): { current: string | null; original: string | null } | null {
-  if (overlay.status === null) return null; // new overlays: caption lives on the object, not a delta
-  const current = overlay.caption;
-  if (current === getEditModeDefaultCaption(overlay)) return null;
-  return { current, original: overlay.baselineCaption };
-}
-
-// All staged modifications for a project's overlays: corners and caption deltas both derived from
-// the live overlay (history for corners, edit-mode default for caption), merged per overlay.
-export function getStagedOverlayModifications(projectId: string): PendingOverlayModification[] {
-  const modifications: PendingOverlayModification[] = [];
-  for (const overlay of Object.values(useOverlayStore().liveOverlays)) {
-    if (overlay.projectId !== projectId || overlay.status === null) continue;
-    const corners = getStagedCornersDelta(overlay);
-    const caption = getStagedCaptionDelta(overlay);
-    if (corners) {
-      const modification: PendingOverlayModification = { overlayId: overlay.id, corners };
-      if (caption) modification.caption = caption;
-      modifications.push(modification);
-    } else if (caption) {
-      modifications.push({ overlayId: overlay.id, caption });
-    }
+function readOverlayEdit(overlay: OverlayObject): OverlayEdit | null {
+  const changedFields: OverlayFieldName[] = [];
+  if (overlay.status === null) return { overlay, changedFields };
+  if (overlay.caption !== getDraftDefaultCaption(overlay)) changedFields.push("caption");
+  const history = overlay.history;
+  if (history && !sameCorners(history.baseline.corners, history.current.corners)) {
+    changedFields.push("corners");
   }
-  return modifications;
+  return changedFields.length > 0 ? { overlay, changedFields } : null;
 }
 
-// Fully derived: a new overlay (status null) exists only locally, a submitted one has unsaved
-// state exactly when a corners or caption delta is derivable from its live entry. There is no
-// stored overlay dirty flag.
-export function isOverlayUnsaved(overlay: OverlayLike): boolean {
-  if (overlay.status === null) return true;
-  const live = useOverlayStore().liveOverlays[overlay.id];
-  if (!live) return false;
-  return getStagedCornersDelta(live) !== null || getStagedCaptionDelta(live) !== null;
+export function getProjectImageEdits(projectId: string): OverlayEdit[] {
+  const store = useOverlayStore();
+  const added: OverlayEdit[] = [];
+  const modified: OverlayEdit[] = [];
+  for (const id of store.draftIds) {
+    const overlay = store.getOverlayById(id);
+    if (overlay?.projectId !== projectId) continue;
+    const edit = readOverlayEdit(overlay);
+    if (!edit) continue;
+    if (overlay.status === null) added.push(edit);
+    else modified.push(edit);
+  }
+  return [...added, ...modified];
 }
 
-export function isProjectUnsaved(project: ProjectLike): boolean {
-  if (project.status === null) return true;
-  if (useProjectStore().hasProjectDraft(project.id)) return true;
-  if (useSubmissionStore().hasStagedRender(project.id)) return true;
-  const overlayStore = useOverlayStore();
-  return Object.values(overlayStore.liveOverlays).some(
-    (o) => o.projectId === project.id && isOverlayUnsaved(o),
+export function isOverlayUnsaved(image: Pick<OverlayObject, "id" | "status">): boolean {
+  if (image.status === null) return true;
+  const overlay = useOverlayStore().getOverlayById(image.id);
+  return overlay !== null && readOverlayEdit(overlay) !== null;
+}
+
+export function isProjectUnsaved(project: Pick<Project, "id">): boolean {
+  return (
+    useSubmissionStore().stagedRenders.has(project.id) ||
+    getProjectImageEdits(project.id).length > 0
   );
 }
 
 export function hasUnsavedChanges(): boolean {
-  const projectStore = useProjectStore();
-  const overlayStore = useOverlayStore();
+  if (useSubmissionStore().stagedRenders.size > 0) return true;
+  const store = useOverlayStore();
+  return store.draftIds.some((id) => {
+    const overlay = store.getOverlayById(id);
+    return overlay !== null && readOverlayEdit(overlay) !== null;
+  });
+}
 
-  if (useSubmissionStore().hasStagedRenders()) return true;
-  if (Object.values(overlayStore.liveOverlays).some(isOverlayUnsaved)) return true;
-  return Object.values(projectStore.projects).some(
-    (project) => project.status === null || projectStore.hasProjectDraft(project.id),
-  );
+export function imageStatusKey(
+  image: Pick<OverlayObject, "id" | "status" | "ownProposal">,
+): string {
+  if (isOverlayUnsaved(image)) return "approvalStatus.draft";
+  if (image.ownProposal) return "contribute.pendingEdit";
+  return image.status === "approved" ? "contribute.published" : `approvalStatus.${image.status}`;
 }

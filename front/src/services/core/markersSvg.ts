@@ -1,9 +1,6 @@
 import type { Marker as MaplibreMarker } from "maplibre-gl";
 import type { MarkerColor } from "@/types/index";
 
-const markerSize = 25;
-const markerHeight = Math.round(markerSize * 1.6); // Must match SVG height calculation
-
 // Single base color per marker - everything else is generated
 export const markerColors = {
   blue: "#1E90FF",
@@ -15,11 +12,9 @@ export const markerColors = {
   grey: "#A0A0A0",
 } satisfies Record<MarkerColor, string>;
 
-// Shared pin silhouette for both marker variants.
 const PIN_BODY_PATH =
   "M25 1 C38.807 1 50 12.193 50 26 C50 45 25 81 25 81 S0 45 0 26 C0 12.193 11.193 1 25 1Z";
 
-// Picture-frame glyph that distinguishes overlay markers from plain project markers.
 const OVERLAY_FRAME_ICON = `
       <g transform="translate(24,52) scale(1.6)">
         <svg class="w-6 h-6 text-gray-800 dark:text-white" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="white" viewBox="0 0 24 24">
@@ -58,20 +53,12 @@ function createOverlayMarkerSVG(color: MarkerColor): string {
   });
 }
 
-// Project pin marker - standard look for projects without overlays
-function createProjectPinSVG(color: MarkerColor): string {
-  return buildMarkerSVG(color, {
-    width: markerSize,
-    height: markerHeight,
-    ariaLabel: "Project marker",
-  });
-}
-
 // Overlay status pin as a DOM element for maplibregl.Marker (anchor 'bottom' = pin tip).
 // The SVG is rendered at 32x40 to match createOverlayMarkerSVG.
 export function createOverlayMarkerElement(color: MarkerColor): HTMLElement {
   const el = document.createElement("div");
   el.className = "custom-svg-marker";
+  el.style.zIndex = "1";
   el.style.width = "32px";
   el.style.height = "40px";
   el.style.cursor = "pointer";
@@ -86,20 +73,4 @@ export function updateOverlayMarkerColor(marker: MaplibreMarker, color: MarkerCo
   if (el.dataset.cmorgColor === color) return;
   el.innerHTML = createOverlayMarkerSVG(color);
   el.dataset.cmorgColor = color;
-}
-
-// Project pin marker as a DOM element for maplibregl.Marker (anchor 'bottom' = pin tip).
-export function createProjectPinElement(color: MarkerColor): HTMLElement {
-  const el = document.createElement("div");
-  el.className = "custom-svg-marker";
-  el.style.width = `${markerSize}px`;
-  el.style.height = `${markerHeight}px`;
-  el.style.cursor = "pointer";
-  el.innerHTML = createProjectPinSVG(color);
-  return el;
-}
-
-// Get raw marker SVG string for cursor display
-export function getMarkerSvg(color: MarkerColor): string {
-  return createProjectPinSVG(color);
 }

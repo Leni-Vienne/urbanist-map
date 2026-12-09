@@ -1,294 +1,156 @@
-import { useSubmissionStore } from "@/stores/submissionStore";
 import { defineStore, acceptHMRUpdate } from "pinia";
-import { computed, onScopeDispose, ref } from "vue";
-import { useAuthStore } from "@/stores/authStore";
-import type { Project, ProjectSummary, HydratedProject, LocalProject } from "@/types/index";
-import type { AppMode } from "@shared/types";
+import { onScopeDispose, shallowReactive } from "vue";
 import { trpc } from "@/client";
-import { hasProjectDetailFields, projectFromWire } from "@/utils/typeFactories";
-import { projectValuesEqual } from "@shared/projectValues";
+import type { Project, ProjectDetailWire, ProjectWire } from "@/types/index";
+import { createSharedRequests } from "@/utils/sharedRequests";
+import { projectFromWire } from "@/utils/typeFactories";
+import { useAuthStore } from "./authStore";
+import { useImageStore } from "./imageStore";
 
-type ProjectDraft = Partial<Project> & Pick<Project, "id">;
-type ProjectIndex = Record<string, Project>;
-type DetailStatus = "loading" | "ready" | "error" | "unavailable";
+type Gallery = { renderId: string | null; overlayIds: string[] };
+type Detail = { read: number } & (
+  | { status: "ready"; gallery: Gallery }
+  | { status: "loading" | "error"; gallery: Gallery | undefined }
+  | { status: "unavailable"; gallery?: never }
+);
+type Revision = { updatedAt: Date; read: number };
+type MetadataKey = "boundaryPath" | "slug" | "importSource";
+type Row = {
+  project: Project;
+  revision: Revision;
+  metadata: Partial<Record<MetadataKey, Revision>>;
+};
 
-function mergeProject(project: Project, draft: ProjectDraft | undefined): Project {
-  return draft ? { ...project, ...draft } : project;
-}
-
-// Summary freshness and detail completeness are independent: a newer project row does not
-// carry a fresh gallery. Preserve the whole summary, taking detail fields only from the response.
-function withProjectDetail(summary: ProjectSummary, detail: HydratedProject): HydratedProject {
-  return {
-    ...summary,
-    slug: detail.slug,
-    render: detail.render,
-    mapOverlays: detail.mapOverlays,
-    ownerUsername: detail.ownerUsername,
-    boundaryPath: detail.boundaryPath,
-  };
-}
-
-function hasDraftFields(draft: ProjectDraft): boolean {
-  return Object.keys(draft).some((field) => field !== "id");
-}
-
-function isLocalProjectDraft(draft: ProjectDraft): draft is LocalProject {
-  return draft.status === null;
+function isNewer(next: Revision, previous: Revision | undefined): boolean {
+  return (
+    !previous ||
+    next.updatedAt > previous.updatedAt ||
+    (next.updatedAt.getTime() === previous.updatedAt.getTime() && next.read >= previous.read)
+  );
 }
 
 export const useProjectStore = defineStore("project", () => {
-  const submissionStore = useSubmissionStore();
-  const authStore = useAuthStore();
-  const persistedProjects = ref<ProjectIndex>({});
-  const projectDrafts = ref<Record<string, ProjectDraft>>({});
-  const detailStatusById = ref<Record<string, DetailStatus>>({});
-  const pendingDetails = new Map<
-    string,
-    { controller: AbortController; promise: Promise<HydratedProject | null> }
-  >();
+  const auth = useAuthStore();
+  const rows = shallowReactive(new Map<string, Row>());
+  const details = shallowReactive(new Map<string, Detail>());
+  const requests = createSharedRequests<Project>();
+  let sequence = 0;
 
-  async function fetchProjectDetail(
-    projectId: string,
-    signal: AbortSignal,
-  ): Promise<HydratedProject | null> {
-    const epoch = authStore.getSessionEpoch();
-    const userId = authStore.user?.id;
-    const original = persistedProjects.value[projectId];
-    function isCurrentRequest(): boolean {
-      return (
-        !signal.aborted && epoch === authStore.getSessionEpoch() && userId === authStore.user?.id
-      );
-    }
-    detailStatusById.value[projectId] = "loading";
-    try {
-      const fresh = await trpc.project.getById.query({ id: projectId }, { signal });
-      if (!isCurrentRequest()) return null;
-      const current = persistedProjects.value[projectId];
-      if (!fresh) {
-        if (current && current !== original) {
-          const hydrated = getHydratedProject(projectId);
-          detailStatusById.value[projectId] = hydrated ? "ready" : "error";
-          return hydrated;
-        }
-        removeProject(projectId);
-        detailStatusById.value[projectId] = "unavailable";
-        return null;
+  function beginRead(): number {
+    return ++sequence;
+  }
+
+  function getProjectById(id: string): Project | null {
+    return rows.get(id)?.project ?? null;
+  }
+
+  function upsertProjectSummary(
+    wire: ProjectWire & { render?: never; mapOverlays?: never },
+    read = beginRead(),
+  ): Project {
+    const current = rows.get(wire.id);
+    const incoming: Project = projectFromWire(wire);
+    const revision = { updatedAt: wire.updatedAt, read };
+    const newerRow = current && !isNewer(revision, current.revision) ? current : undefined;
+    let metadata: Row["metadata"] | undefined;
+    // Compare each field against the last response that supplied it. An older detail
+    // can still fill a field omitted by a newer receipt.
+    function field<K extends MetadataKey>(key: K): Project[K] {
+      if (incoming[key] !== undefined && isNewer(revision, current?.metadata[key])) {
+        metadata ??= { ...current?.metadata };
+        metadata[key] = revision;
+        return incoming[key];
       }
-      let project: HydratedProject = projectFromWire(fresh);
-      // A summary accepted while loading wins ties. Compare snapshots, not individual values:
-      // a newer edit may deliberately restore a field to its original value.
-      if (
-        current &&
-        current !== original &&
-        current.status !== null &&
-        current.version >= project.version
-      ) {
-        project = withProjectDetail(current, project);
-      }
-      detailStatusById.value[projectId] = "ready";
-      return upsertHydratedProject(project);
-    } catch (error) {
-      if (!isCurrentRequest()) return null;
-      console.error("Failed to load project detail:", error);
-      detailStatusById.value[projectId] = "error";
-      return null;
+      return current?.project[key];
     }
-  }
-
-  async function loadProjectDetail(
-    projectId: string,
-    force = false,
-  ): Promise<HydratedProject | null> {
-    if (force) {
-      pendingDetails.get(projectId)?.controller.abort();
-      pendingDetails.delete(projectId);
-    }
-    const cached = getHydratedProject(projectId);
-    const status = detailStatusById.value[projectId];
-    if (
-      (!force && cached && status !== "error" && status !== "loading") ||
-      getProjectById(projectId)?.status === null
-    )
-      return cached;
-
-    let request = pendingDetails.get(projectId);
-    if (!request) {
-      const controller = new AbortController();
-      request = { controller, promise: fetchProjectDetail(projectId, controller.signal) };
-      pendingDetails.set(projectId, request);
-    }
-    try {
-      return await request.promise;
-    } finally {
-      if (pendingDetails.get(projectId) === request) {
-        pendingDetails.delete(projectId);
-        if (detailStatusById.value[projectId] === "loading") {
-          detailStatusById.value[projectId] = "error";
-        }
-      }
-    }
-  }
-
-  function getEffectiveProjects() {
-    const effective = { ...persistedProjects.value };
-    for (const [id, draft] of Object.entries(projectDrafts.value)) {
-      const persisted = persistedProjects.value[id];
-      if (persisted) effective[id] = mergeProject(persisted, draft);
-      else if (isLocalProjectDraft(draft)) effective[id] = draft;
-    }
-    return effective;
-  }
-
-  const projects = computed<ProjectIndex>(getEffectiveProjects);
-
-  function getPersistedProject(projectId: string): Project | null {
-    return persistedProjects.value[projectId] ?? null;
-  }
-
-  function getProjectById(projectId: string): Project | null {
-    const persisted = persistedProjects.value[projectId];
-    const draft = projectDrafts.value[projectId];
-    if (persisted) return mergeProject(persisted, draft);
-    return draft && isLocalProjectDraft(draft) ? draft : null;
-  }
-
-  function hasProjectDraft(projectId: string): boolean {
-    const draft = projectDrafts.value[projectId];
-    if (!draft) return false;
-    const persisted = persistedProjects.value[projectId];
-    if (!persisted) return isLocalProjectDraft(draft);
-    return Object.entries(draft).some(
-      ([field, value]) =>
-        field !== "id" && !projectValuesEqual(persisted[field as keyof Project], value),
-    );
-  }
-
-  function getMapProjectById(projectId: string, mode: AppMode): Project | null {
-    if (mode === "edit") return getProjectById(projectId);
-    return getPersistedProject(projectId);
-  }
-
-  function getHydratedProject(projectId: string): HydratedProject | null {
-    const project = getProjectById(projectId);
-    return project && hasProjectDetailFields(project) ? project : null;
-  }
-
-  function upsertProjectSummary(project: Project): Project {
-    const current = persistedProjects.value[project.id];
-    if (current && current.version > project.version)
-      return mergeProject(current, projectDrafts.value[project.id]);
-    // Selection may supply a complete cached project. A summary write must not restore its
-    // old gallery; list metadata such as ownerUsername and boundaryPath can still be refreshed.
-    const { slug: _slug, render: _render, mapOverlays: _mapOverlays, ...summary } = project;
-    const stored = current ? { ...current, ...summary } : summary;
-    persistedProjects.value[project.id] = stored;
-    return mergeProject(stored, projectDrafts.value[project.id]);
-  }
-
-  function upsertHydratedProject(project: HydratedProject): HydratedProject {
-    const current = persistedProjects.value[project.id];
-    const stored =
-      current && current.status !== null && current.version > project.version
-        ? withProjectDetail(current, project)
-        : project;
-    persistedProjects.value[project.id] = stored;
-    const merged = mergeProject(stored, projectDrafts.value[project.id]);
-    return hasProjectDetailFields(merged) ? merged : stored;
-  }
-
-  function removeProject(projectId: string): void {
-    pendingDetails.get(projectId)?.controller.abort();
-    pendingDetails.delete(projectId);
-    // oxlint-disable-next-line no-dynamic-delete
-    delete detailStatusById.value[projectId];
-    // oxlint-disable-next-line no-dynamic-delete
-    delete persistedProjects.value[projectId];
-    // oxlint-disable-next-line no-dynamic-delete
-    delete projectDrafts.value[projectId];
-  }
-
-  function addLocalProject(project: LocalProject) {
-    if (submissionStore.isSubmitting) return;
-    if (getProjectById(project.id)) return;
-    projectDrafts.value[project.id] = { ...project };
-  }
-
-  function updateProjectDraft(projectId: string, updates: Partial<Project>) {
-    if (submissionStore.isSubmitting) return;
-    const current = getProjectById(projectId);
-    if (!current) return;
-    const draft: ProjectDraft = {
-      ...(projectDrafts.value[projectId] ?? { id: projectId }),
-      ...updates,
-      id: projectId,
+    const fields = {
+      boundaryPath: field("boundaryPath"),
+      slug: field("slug"),
+      importSource: field("importSource"),
     };
-    const persisted = persistedProjects.value[projectId];
-    if (persisted) {
-      for (const field of Object.keys(draft) as (keyof Project)[]) {
-        if (field !== "id" && projectValuesEqual(persisted[field], draft[field])) {
-          // oxlint-disable-next-line no-dynamic-delete
-          delete draft[field];
+    if (newerRow && !metadata) return newerRow.project;
+    const project = { ...(newerRow?.project ?? incoming), ...fields };
+    rows.set(wire.id, {
+      project,
+      metadata: metadata ?? current?.metadata ?? {},
+      revision: newerRow?.revision ?? revision,
+    });
+    return project;
+  }
+
+  function ingestProjectDetail(
+    { render, mapOverlays, ...wire }: ProjectDetailWire,
+    read = beginRead(),
+  ): Project | null {
+    const previous = details.get(wire.id);
+    const superseded = previous && previous.read > read;
+    if (superseded && previous.status === "unavailable") return null;
+    const project = upsertProjectSummary(wire, read);
+    if (superseded) return project;
+    const images = useImageStore();
+    if (render) images.ingest({ ...render, kind: "render", projectId: wire.id });
+    for (const { corners, ...image } of mapOverlays) {
+      images.ingest({
+        ...image,
+        kind: "map",
+        placement: { kind: "gallery", corners },
+        projectId: wire.id,
+        status: "approved",
+      });
+    }
+    details.set(wire.id, {
+      status: "ready",
+      read,
+      gallery: { renderId: render?.id ?? null, overlayIds: mapOverlays.map((image) => image.id) },
+    });
+    return project;
+  }
+
+  async function loadProjectDetail(id: string, force = false): Promise<Project | null> {
+    const previous = details.get(id);
+    if (!force && previous?.status === "ready") return getProjectById(id);
+    if (force) requests.cancel(id);
+    return requests.share(id, async (signal) => {
+      const session = auth.currentSession();
+      const read = beginRead();
+      const gallery = previous?.gallery;
+      details.set(id, { status: "loading", read, gallery });
+      try {
+        const fresh = await trpc.project.getById.query({ id }, { signal });
+        if (signal.aborted || !session.isCurrent() || details.get(id)?.read !== read) return null;
+        if (fresh) return ingestProjectDetail(fresh, read);
+        // A concurrent summary keeps the row, but only a successful detail read refreshes the gallery.
+        if ((rows.get(id)?.revision.read ?? 0) > read) return null;
+        rows.delete(id);
+        details.set(id, { status: "unavailable", read });
+      } catch (error) {
+        if (!signal.aborted && session.isCurrent()) {
+          console.error("Failed to load project detail:", error);
+        }
+      } finally {
+        const state = details.get(id);
+        if (state?.read === read && state.status === "loading") {
+          details.set(id, { status: "error", read, gallery });
         }
       }
-    }
-    if (hasDraftFields(draft)) projectDrafts.value[projectId] = draft;
-    else discardProjectDraft(projectId);
-  }
-
-  function updatePersistedProject(projectId: string, updates: Partial<Project>) {
-    const current = persistedProjects.value[projectId];
-    if (!current) return;
-    persistedProjects.value[projectId] = { ...current, ...updates };
-  }
-
-  function resetProjectField(projectId: string, fieldName: keyof Project): boolean {
-    if (submissionStore.isSubmitting) return false;
-    const draft = projectDrafts.value[projectId];
-    if (!draft || !(fieldName in draft)) return false;
-    // oxlint-disable-next-line no-dynamic-delete
-    delete draft[fieldName];
-    if (!hasDraftFields(draft)) {
-      // oxlint-disable-next-line no-dynamic-delete
-      delete projectDrafts.value[projectId];
-    }
-    return true;
-  }
-
-  function discardProjectDraft(projectId: string): void {
-    // oxlint-disable-next-line no-dynamic-delete
-    delete projectDrafts.value[projectId];
+      return null;
+    });
   }
 
   function clearAllState(): void {
-    for (const request of pendingDetails.values()) request.controller.abort();
-    pendingDetails.clear();
-    detailStatusById.value = {};
-    persistedProjects.value = {};
-    projectDrafts.value = {};
+    requests.cancelAll();
+    details.clear();
+    rows.clear();
   }
 
   onScopeDispose(clearAllState);
-
   return {
-    persistedProjects,
-    projectDrafts,
-    detailStatusById,
-    loadProjectDetail,
-    projects,
-    addLocalProject,
-    upsertProjectSummary,
-    upsertHydratedProject,
-    removeProject,
-    updateProjectDraft,
-    updatePersistedProject,
-    resetProjectField,
-    discardProjectDraft,
-    getPersistedProject,
+    details,
     getProjectById,
-    hasProjectDraft,
-    getMapProjectById,
-    getHydratedProject,
+    upsertProjectSummary,
+    beginRead,
+    ingestProjectDetail,
+    loadProjectDetail,
     clearAllState,
   };
 });

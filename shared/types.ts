@@ -1,9 +1,3 @@
-// Shared types used by both frontend and backend
-export type { ApprovalStatus } from "./types/project";
-
-// Type for map viewing modes (used by both frontend and backend)
-export type AppMode = "view" | "edit" | "moderation";
-
 // Redirect providers that expose no email (OSM) get a synthetic, non-routable address
 // on this domain. The UI uses isSyntheticEmail to avoid showing it as real contact info.
 export const SYNTHETIC_EMAIL_DOMAIN = "users.urbanistmap.org";

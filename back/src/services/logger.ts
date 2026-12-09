@@ -14,7 +14,7 @@ export const logger =
             ignore: "pid,hostname",
             singleLine: true,
             // Custom message format for compact, readable logs
-            messageFormat: "{method} {path} → {status} ({duration}ms)",
+            messageFormat: "{if method}{method} {path} → {status} ({duration}ms) {end}{msg}",
           },
         },
       })
@@ -25,9 +25,3 @@ export const logger =
         // Production: JSON to stdout
         // Grafana Alloy captures stdout and ships to Loki
       });
-
-// Log server startup
-logger.info(
-  { event: "server_startup", env: process.env.COMPOSE_PROJECT_NAME ?? "source" },
-  "Logger initialized",
-);

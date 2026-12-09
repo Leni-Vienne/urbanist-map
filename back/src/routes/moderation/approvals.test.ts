@@ -31,7 +31,6 @@ const caller = router({ ...approvalProcedures, ...reportProcedures }).createCall
     email: "admin@example.com",
     username: "Admin",
     role: "admin",
-    moderatedCountries: [],
     emailVerified: true,
   },
   hono: new Context(new Request("http://localhost")),
@@ -50,7 +49,7 @@ beforeEach(() => {
   spyOn(console, "error").mockImplementation(() => undefined);
   spyOn(effects, "reconcileProjectChanges").mockResolvedValue(undefined);
   // Supply the preflight row. Transaction internals are not executed by these ordering tests.
-  const proxy = drizzle(async () => ({ rows: [[filename, null, null, projectId, "approved"]] }));
+  const proxy = drizzle(async () => ({ rows: [[filename, null, null, projectId, "FRA"]] }));
   spyOn(database.db, "select").mockImplementation(proxy.select.bind(proxy));
 });
 
@@ -100,8 +99,8 @@ test("transaction failure prevents local cleanup", async () => {
   expect(calls.cleanup).not.toHaveBeenCalled();
 });
 
-test("an image under a rejected parent never begins publication", async () => {
-  const proxy = drizzle(async () => ({ rows: [[filename, null, null, projectId, "rejected"]] }));
+test("an archived image never begins publication", async () => {
+  const proxy = drizzle(async () => ({ rows: [] }));
   spyOn(database.db, "select").mockImplementation(proxy.select.bind(proxy));
   const calls = stubPublication();
   expect(await approve()).toEqual({ success: false });

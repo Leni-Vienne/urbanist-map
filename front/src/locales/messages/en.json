@@ -1,28 +1,15 @@
 {
   "common": {
     "retry": "Retry",
-    "name": "Name",
     "back": "Back",
     "cancel": "Cancel",
-    "edit": "Edit",
-    "add": "New",
     "loading": "Loading...",
-    "error": "Error",
-    "warn": "Warning",
-    "success": "Success",
     "confirm": "Confirm",
     "close": "Close",
-    "continue": "Continue",
-    "reset": "Reset",
-    "reasonForChanges": "Reason for Changes",
-    "explainChanges": "Briefly explain why you're making these changes",
-    "osmSyncNotice": "Contributions made here are sadly not sent to OpenStreetMap",
     "current": "Current",
     "new": "New",
     "unknown": "Unknown",
     "noValue": "(no value)",
-    "info": "Info",
-    "description": "Description",
     "contact": "Contact",
     "email": "Email",
     "actions": "Actions",
@@ -45,80 +32,62 @@
     "yearsAgo": "{count} years ago"
   },
   "fields": {
-    "name": "Name",
-    "description": "Description",
-    "projectId": "Project",
-    "corners": "Corner Positions",
-    "centroid": "Center Position",
-    "coordinates": "Coordinates",
-    "proposalDate": "Proposal Date",
-    "proposalDatePrecision": "Proposal Date Precision",
-    "startDate": "Start Date",
-    "startDatePrecision": "Start Date Precision",
-    "endDate": "End Date",
-    "endDatePrecision": "End Date Precision",
+    "corners": "Image position",
     "timelineStatus": "Timeline Status",
-    "sourceUrl": "Source URL",
-    "caption": "Name",
-    "lat": "Latitude",
-    "lng": "Longitude",
-    "geometry": "Shapes",
+    "caption": "Caption",
     "tags": "Tags"
   },
   "navigation": {
     "drawerHeight": "Panel height",
-    "urbanistmap": "Urbanistmap",
+    "urbanistmap": "UrbanistMap",
     "filter": "Filter",
     "contribute": "Contribute",
     "unsavedOverlaysWarning": "You have unsaved images. Navigating will discard them. Continue?"
   },
   "project": {
+    "editOsmData": "Edit OSM data",
+    "osmEditUnavailable": "OSM editing unavailable",
+    "editUnavailable": {
+      "group": "This project combines multiple OSM ways.",
+      "relation": "OSM relations can’t be edited here.",
+      "line": "Line features can’t be edited here.",
+      "type": "Only buildings and construction areas can be edited here.",
+      "source": "This project is from another OpenStreetMap server.",
+      "way": "This project isn’t linked to an editable OSM way."
+    },
     "detailsTitle": "Project details",
-    "resizeDetails": "Resize project details (drag or use Up/Down arrows; double-click to reset)",
     "loadError": "Could not load project details. Please try again.",
     "unavailable": "This project is unavailable. It may have been removed or you may not have access.",
-    "create": "Create Project",
     "unnamed": "Unnamed project",
     "osmName": "OpenStreetMap project",
-    "name": "Project Name",
     "noLocation": "No Location",
-    "timelineStatus": "Timeline Status",
     "centerOnMap": "Center on map",
-    "proposalDate": "Proposal Date",
-    "proposalDateHelp": "When was this project first proposed or announced?",
     "location": "Location",
-    "startDate": "Construction Start Date",
-    "endDate": "Construction End Date",
     "sourceUrl": "Source URL",
-    "optionalField": "Optional",
-    "yearOnly": "Year only",
-    "monthYear": "Month & Year",
-    "fullDate": "Full date",
-    "clearDate": "Remove date",
-    "clickMapToPlace": "Click on the map to place your project",
     "submitChangeRequest": "Submit",
-    "period": "Dates",
-    "estimatedCompletion": "Estimated Completion",
+    "dates": {
+      "built": "Built",
+      "featureSince": "In existence since",
+      "constructionStarted": "Work started",
+      "expectedConstructionStart": "Expected start of work",
+      "expectedOpening": "Expected opening",
+      "endOfUse": "End of use"
+    },
     "source": "Source",
-    "lastModified": "Last Modified",
     "modifiedOn": "Modified {date}",
-    "previousMapImages": "Previous map images",
-    "nextMapImages": "Next map images",
-    "createdBy": "Created by",
-    "importedFrom": "Imported from {name}",
+    "importedFrom": "See on {name}",
     "altName": "Also known as",
     "from": "From",
     "to": "To",
     "website": "Website",
     "architect": "Architect",
-    "addImages": "Add Images",
-    "mapImages": "Images on the map",
-    "tags": "Tags",
-    "setPrimaryTag": "Set as main category",
-    "removeTag": "Remove tag",
-    "additionalDetails": "Additional Details",
+    "height": "Height",
+    "floors": "Floors",
+    "capacity": "Capacity",
+    "developer": "Developer",
+    "addImages": "Add image",
+    "images": "Images",
     "osmSource": "OpenStreetMap",
-    "importedTooltip": "Imported from OpenStreetMap",
     "deepLink": {
       "goneTitle": "Project unavailable",
       "goneDetail": "This project has been completed or removed."
@@ -146,13 +115,11 @@
     "pedestrian": "Pedestrian"
   },
   "approvalStatus": {
-    "approved": "Approved",
     "draft": "Draft",
     "pending": "Pending",
     "rejected": "Rejected",
     "replaced": "Replaced",
-    "conflicted": "Conflicted",
-    "tooltipLabel": "Moderation status"
+    "conflicted": "Out of date"
   },
   "timelineStatus": {
     "proposed": "Proposed",
@@ -161,31 +128,28 @@
     "completed": "Completed"
   },
   "contribute": {
-    "noProjectsMatchFilter": "No projects match the current filter.",
-    "tryChangingFilters": "Try changing your filter settings.",
-    "noProjectsFound": "No projects found.",
-    "createFirstProject": "Add your first project!",
-    "selectedProject": "Selected project",
-    "yourContributions": "Your contributions",
-    "filterAll": "All",
-    "filterReviewed": "Reviewed",
+    "editOpenStreetMap": "Edit OpenStreetMap",
+    "drafts": "Drafts",
+    "history": "History",
+    "editImage": "Edit image",
+    "caption": "Caption",
+    "publishedCaption": "Published caption",
+    "published": "Published",
+    "proposed": "Proposed",
+    "editRejected": "Edit declined",
+    "editApproved": "Edit approved",
+    "pendingEdit": "Pending edit",
+    "withdraw": "Withdraw",
+    "withdrawChanges": "Withdraw pending changes",
+    "emptyImages": "Your image contributions will appear here.",
     "deleteOverlay": "Delete image",
-    "deleteProject": "Delete project",
-    "deleteChangeRequest": "Delete change request",
-    "confirmDeleteProjectWithOverlays": "Are you sure you want to delete \"{name}\" and its {count} image(s)? This action cannot be undone.",
     "confirmDeleteChangeRequest": "Are you sure you want to delete your suggestion for \"{field}\"? This action cannot be undone.",
-    "overlayDeleted": "Image deleted successfully",
-    "projectDeleted": "Project deleted successfully",
-    "changeRequestDeleted": "Change request deleted successfully",
+    "overlayDeleted": "Image deleted",
     "deleteOverlayError": "Failed to delete image. Please try again.",
-    "deleteProjectError": "Failed to delete project. Please try again.",
     "changeRequestDeleteError": "Failed to delete change request. Please try again.",
     "loadContributionsError": "Failed to load contributions. Please try again.",
     "guest": {
-      "title": "Contribute to the map",
-      "description": "Help map urban projects worldwide, from early proposals to ongoing construction. You can draw shapes, add top-down imagery, dates...",
-      "signIn": "Sign in",
-      "createAccount": "Create an account"
+      "description": "Add project images here or publish map edits to OpenStreetMap."
     }
   },
   "contribution": {
@@ -197,7 +161,7 @@
     "noContributionsFound": "No contributions found.",
     "beFirstToAdd": "Be the first to add a project",
     "loadingContributions": "Loading contributions...",
-    "matchingProjectCount": "{count} matching projects | {count} matching project | {count} matching projects",
+    "matchingProjectCount": "{count} matching project | {count} matching projects",
     "projectCountUnavailable": "Project count unavailable",
     "noMatchingContributions": "Nothing matches these filters yet.",
     "tryWideningFilters": "Widen a filter, or add the first one from Contribute.",
@@ -205,38 +169,22 @@
     "moreProjectsWithOsm": "See OpenStreetMap projects"
   },
   "overlay": {
-    "overlayName": "Image Name",
     "notSet": "Not set",
-    "changedFrom": "Changed from",
     "untitled": "Untitled image",
-    "imageAlt": "Overlay image",
-    "loadingProjects": "Loading projects...",
-    "navigationFailed": "Navigation Failed",
-    "failedToNavigate": "Failed to navigate to image",
-    "publishFailedDetail": "Failed to save image to the backend",
-    "viewCurrentPosition": "View Current Position",
-    "viewSuggestedPosition": "View Suggested Position",
+    "navigationFailed": "Couldn’t show the image on the map",
+    "viewCurrentPosition": "Current",
+    "viewSuggestedPosition": "Proposed",
     "publishErrorNoFilename": "Could not determine the image filename",
     "publishErrorNoProject": "This image must be assigned to a project before publishing",
-    "publishErrorNoProjectId": "A project is required to publish this image",
-    "publishErrorNoCorners": "This image has no position on the map yet",
-    "invalidCoordinates": "Invalid Coordinates",
-    "couldNotParseCoordinates": "Could not parse geometry coordinates",
-    "previewFailed": "Preview Failed",
-    "couldNotPreviewCoordinates": "Could not preview coordinates on map",
-    "loadFailed": "Load Failed",
-    "couldNotLoadOverlay": "Could not load the image on the map",
-    "coordinatesViewOnMap": "Coordinates (view on map)",
-    "replaces": "Replaces",
+    "previewFailed": "Couldn’t preview the image position",
+    "replaceImage": "Replace image",
+    "replacementRequiresApproval": "Only approved images can be replaced.",
     "viewOriginalOverlay": "View Original Image",
     "viewFullImage": "View full image",
-    "viewPositionRequired": "View position first (required for replacement images)",
-    "overlayCreated": "Image Created",
-    "positionOverlayOnMap": "Now position the image on the map",
-    "uploadFailed": "Upload Failed",
-    "uploadFailedDetail": "Failed to upload the image file",
-    "noChangesToSave": "No changes to save",
-    "replacementCaption": "Replacement for {name}"
+    "viewPositionRequired": "View the replacement on the map before approving or rejecting it.",
+    "replacementCaption": "Replacement for {name}",
+    "invalidPosition": "Couldn’t read the image position",
+    "imageUnavailable": "The image is unavailable."
   },
   "map": {
     "zoomIn": "Zoom in",
@@ -257,23 +205,17 @@
     "clusterProjects": "{count} projects",
     "clusterProjectsPlus": "(+{count} projects)",
     "controls": {
-      "filterProjects": "Filter projects by status",
       "onlyVisibleArea": "Search this area",
       "zoomInToFilterArea": "Zoom in to filter by area",
       "filterByStatus": "Project status",
       "filterByName": "Name",
       "onlyWithImages": "Only projects with images",
       "filterBySize": "Filter by Size",
-      "resetSize": "Reset",
       "filterByStatusAndTags": "Filters",
       "filterByTags": "Type",
       "buildingTags": "Buildings",
       "clearTagFilters": "Clear",
       "untagged": "Untagged",
-      "proposed": "Proposed",
-      "planned": "Planned",
-      "inProgress": "In Progress",
-      "canceled": "Canceled",
       "named": "Named",
       "unnamed": "Unnamed",
       "filterByLastModified": "Filter by Last Modified",
@@ -295,116 +237,52 @@
     "cities": "Find a city"
   },
   "auth": {
-    "logout": "Logout",
-    "signIn": "Sign In",
-    "signUp": "Sign Up",
-    "emailAddress": "Email Address",
-    "password": "Password",
+    "account": "Account",
+    "logout": "Sign out",
+    "signIn": "Sign in",
+    "signInTitle": "Sign in to contribute",
     "username": "Username",
-    "chooseStrongPassword": "Choose a strong password",
-    "displayName": "This will be your display name",
-    "createAccount": "Create Account",
-    "dontHaveAccount": "Don't have an account?",
-    "alreadyHaveAccount": "Already have an account?",
-    "forgotPassword": "Forgot Password?",
-    "continueWithGoogle": "Continue with Google",
-    "continueWithOpenStreetMap": "Continue with OpenStreetMap",
-    "orContinueWithEmail": "or continue with email",
     "openStreetMapAccount": "OpenStreetMap account",
-    "resetPassword": "Reset Password",
-    "forgotPasswordTitle": "Forgot your password?",
-    "forgotPasswordMessage": "Enter your email and a link will be sent to reset your password.",
-    "sendResetLink": "Send Reset Link",
-    "backToSignIn": "Back to Sign In",
-    "resetLinkSent": "If an account exists with this email, a password reset link will be sent.",
-    "resetPasswordTitle": "Create New Password",
-    "newPassword": "New Password",
-    "confirmPassword": "Confirm Password",
-    "passwordResetSuccess": "Password reset successful! You can now sign in with your new password.",
-    "invalidResetToken": "This password reset link is invalid or has expired.",
-    "passwordsDontMatch": "Passwords don't match",
-    "lastUsedEmail": "Last time you signed in with email & password",
-    "lastUsedGoogle": "Last time you signed in with Google",
-    "lastUsedOpenStreetMap": "Last time you signed in with OpenStreetMap",
-    "lastUsed": "Last used",
     "error": {
-      "emailUsesGoogleSignIn": "This email is registered with Google Sign-In. Please sign in with Google.",
-      "usernameTaken": "This username is already taken.",
-      "usernameTooShort": "Username must be at least 3 characters long.",
-      "usernameTooLong": "Username must not exceed 50 characters.",
-      "invalidEmail": "Please enter a valid email address.",
-      "passwordTooShort": "Password must be at least 8 characters long.",
-      "registrationFailed": "Registration failed. Please try again.",
-      "invalidCredentials": "Invalid email or password.",
-      "accountUsesGoogleSignIn": "This account uses Google Sign-In. Please use \"Continue with Google\" to sign in.",
-      "emailNotVerified": "Please verify your email before signing in.",
-      "loginFailed": "Login failed. Please try again.",
-      "invalidGoogleToken": "Invalid Google authentication. Please try again.",
-      "emailLinkedToOtherAccount": "This email is already linked to another sign-in account.",
-      "googleAuthFailed": "Google authentication failed. Please try again.",
+      "accountBlocked": "This Urbanist Map account is blocked.",
       "tooManyRequests": "Too many requests. Please try again later.",
-      "invalidCaptcha": "Invalid CAPTCHA. Please try again.",
       "signOutFailed": "Sign-out failed"
     },
-    "success": {
-      "loggedIn": "Signed in successfully!",
-      "googleAuthSuccess": "Google authentication successful!"
-    },
-    "verifyEmailTitle": "Verify Your Email",
-    "verifyEmailMessage": "A verification email has been sent to your address. Please check your inbox and spam folder."
+    "signInWithOSM": "Continue with OpenStreetMap"
   },
   "app": {
-    "title": "Urbanistmap.org",
-    "subtitle": "A crowdsourced map of urban projects worldwide"
+    "title": "Urbanist Map"
   },
   "footer": {
     "legal": "Legal",
     "github": "GitHub"
   },
   "submission": {
-    "confirmTitle": "Confirm Submission",
-    "requiresModeration": "Requires Moderation",
-    "immediateUpdate": "Immediate Update",
-    "confirmSubmit": "Confirm & Submit",
-    "changeRequestSubmitted": "Change request submitted successfully",
-    "changesSaved": "Changes saved successfully",
-    "submissionSuccessful": "Submission successful",
+    "confirmTitle": "Review submission",
+    "requiresModeration": "Urbanist Map will review this submission.",
+    "immediateUpdate": "Updates Urbanist Map immediately.",
+    "changesSaved": "Changes saved",
     "overlayCaption": "Image Caption",
     "overlayPosition": "Image Position",
-    "previousPosition": "(Current position)",
-    "newPosition": "(New position)",
     "removeChange": "Remove this change",
-    "changesLabel": "Changes",
     "newOverlay": "New image",
     "overlayUnavailable": "An image in this submission is no longer available. Reopen and review your changes.",
-    "projectUnavailable": "The project in this submission is no longer available. Reopen and review your changes."
+    "renderPendingReview": "An artist's impression is already awaiting review for this project.",
+    "sentForReview": "Sent for review",
+    "sessionChanged": "Your sign-in changed during submission.",
+    "alreadySubmitting": "A submission is already in progress."
   },
   "pages": {
     "home": {
-      "authenticationError": "Authentication Error",
       "loadingMapAndData": "Loading map and data...",
       "maintenance": {
         "upcoming": "Scheduled maintenance in ~{minutes} min. The site will be unavailable for about 15 minutes.",
         "ongoing": "Maintenance in progress until ~{endTime}, the site may be unavailable."
       },
       "errors": {
-        "authenticationFailed": "Authentication failed. Please try again.",
-        "signInCancelled": "Sign in was cancelled or failed.",
-        "unexpectedError": "An unexpected error occurred during sign in.",
-        "authenticationError": "Authentication error occurred.",
+        "authenticationFailed": "Couldn’t sign in. Try again.",
+        "signInCancelled": "Sign-in cancelled",
         "initializationError": "Failed to initialize map and images"
-      }
-    },
-    "emailVerification": {
-      "verifying": "Verifying your email...",
-      "verified": "Email Verified!",
-      "verifiedMessage": "Your email has been successfully verified. You can now use all features of Urbanist Map.",
-      "signingIn": "Signing you in...",
-      "verificationFailed": "Verification Failed",
-      "backToApp": "Back to App",
-      "errors": {
-        "noToken": "No verification token provided",
-        "verificationFailed": "Verification failed. The token may be invalid or expired."
       }
     },
     "legal": {
@@ -414,18 +292,17 @@
         "title": "Data Collection",
         "content": "I collect minimal information to provide our service:",
         "username": "Username (public display name)",
-        "email": "Email address (for account recovery and notifications)",
-        "password": "Password (stored encrypted)",
         "ipAddresses": "IP addresses and browser information (user-agent), recorded in server logs and login sessions for security and spam prevention",
-        "oauthData": "OAuth provider IDs (if you use Google Sign-In)",
+        "oauthData": "OpenStreetMap account ID, username, granted permissions and encrypted access token.",
         "analytics": "Anonymous audience statistics (page views, referrers, browser, operating system, device type, and country)",
-        "legalBasis": "Legal bases: Contract performance (providing the service), Legitimate interest (security, fraud prevention, and anonymous audience measurement)."
+        "legalBasis": "Legal bases: Contract performance (providing the service), Legitimate interest (security, fraud prevention, and anonymous audience measurement).",
+        "emailNotifications": "When email notifications become available, you can provide an email address to receive news and alerts."
       },
       "rights": {
         "title": "Your Rights (GDPR)",
         "content": "Under EU law, you have the following rights regarding your data:",
         "access": "Right to access: request a copy of your data (email {email})",
-        "rectification": "Right to rectification: update your username and email in your account settings",
+        "rectification": "Right to rectification: request a correction to inaccurate personal data",
         "deletion": "Right to erasure: delete your account and all personal data (email {email} to request account deletion)",
         "portability": "Right to portability: export your data in JSON format (email {email})",
         "howTo": "To exercise these rights, contact me at {email}. I will respond within 30 days.",
@@ -434,19 +311,19 @@
       "thirdParty": {
         "title": "Third-Party Services",
         "content": "I use the following external services:",
-        "google": "Optional sign-in method. Shares your email and name with us.",
-        "googleLink": "Google Privacy Policy",
         "cloudflare": "Hosting and CDN. May process IP addresses.",
         "cloudflareLink": "Cloudflare Privacy Policy",
         "umami": "Cookieless audience analytics. Analytics data is anonymized and is not used to identify users or track them across websites.",
         "umamiLink": "Umami Privacy Policy",
-        "aws": "Email delivery. Processes email addresses for account emails.",
+        "osm": "Used for sign-in and to publish the map edits you submit under your OpenStreetMap account.",
+        "osmLink": "OpenStreetMap Foundation Privacy Policy",
+        "aws": "Email delivery. Processes recipients’ email addresses.",
         "awsLink": "AWS Privacy Policy"
       },
       "retention": {
         "title": "Data Retention",
         "content": "I retain your data as follows:",
-        "account": "Account data (email, username, password): Until you delete your account",
+        "account": "Account data: Until you delete your account",
         "logs": "Server logs (IP addresses): Automatically deleted after 90 days",
         "sessions": "Login sessions expire after 30 days. Session records, including IP addresses and browser information, are deleted on sign-out or revocation, or during daily cleanup after expiry.",
         "contributions": "Contributions (projects, images): Anonymized when you delete your account, but may remain publicly visible",
@@ -483,22 +360,12 @@
     "mapLanguageLocal": "Local names",
     "settings": "Settings"
   },
-  "tooltips": {
-    "editProject": "Edit Project",
-    "suggestChanges": "Suggest Changes",
-    "editOverlay": "Edit Image",
-    "approveProjectFirst": "Approve the project first to moderate its images"
-  },
   "toolbar": {
     "undo": "Undo (ctrl + z)",
     "redo": "Redo (ctrl + y)",
-    "editInfo": "Edit image",
-    "delete": "Delete this image",
-    "replace": "Replace this image",
     "crop": "Crop the image",
     "cropConfirm": "Apply crop",
     "cropCancel": "Cancel crop",
-    "save": "Submit",
     "bringToFront": "Bring image to front",
     "sendToBack": "Send image to back"
   },
@@ -507,27 +374,20 @@
       "replacementOverlay": "Replacement image",
       "pendingApproval": "Pending approval",
       "rejected": "Rejected image",
-      "localOverlay": "Local image",
       "newOverlay": "New image"
     },
     "modifiers": {
       "modified": "modified",
       "hasPendingChanges": "has pending changes",
-      "viewingSuggested": "viewing suggested"
+      "viewingSuggested": "viewing proposed"
     }
-  },
-  "forms": {
-    "saveChanges": "Save"
-  },
-  "dialog": {
-    "createNewProject": "Create New Project"
   },
   "upload": {
     "overlayTooLarge": "Image is too large",
     "maximumSizeOnMap": "Maximum size is 1km × 1km",
     "fileTooLarge": "File is too large. Maximum size is {maxSize}MB.",
     "error": {
-      "uploadFailed": "Failed to upload image to server.",
+      "uploadFailed": "Couldn’t upload the image.",
       "busy": "Another image upload is in progress. Please try again shortly.",
       "fileTooLarge": "The upload exceeds the 25 MB limit.",
       "invalidImage": "Use a valid JPEG, PNG or WebP image with no more than 64 million pixels.",
@@ -535,131 +395,83 @@
     }
   },
   "imageUpload": {
-    "pdfExtractionDescription": "If your images are sourced from a PDF, it is recommended to use tools like {toolLink} to extract the images in the best possible quality.",
+    "pdfExtractionDescription": "For an image from a PDF, use {toolLink} to extract the image at its original resolution.",
     "dialogTitle": "Add Image to Project",
     "replacementDialogTitle": "Replace Image",
-    "uploadDescription": "Upload images showing street layouts, construction plans or aerial views. The goal is to align the image with the map to give a better understanding of the project. Images with a non-vertical view angle are not accepted since they can't be aligned with the map. Have a look at the latest contributions to see what it should look like.",
-    "pdfExtraction": "Extracting from PDFs",
+    "uploadDescription": "Use a top-down plan or aerial view that lines up with the map.",
     "tokenToolLink": "TokenTool",
-    "dragDrop": "Drag and drop your image here",
-    "orClick": "or click to browse files",
-    "supportedFormats": "Supported formats: PNG, JPEG, JPG, WebP",
+    "dragDrop": "Choose an image or drop it here",
+    "supportedFormats": "PNG, JPEG or WebP, up to {maxSize} MB",
     "changeImage": "Change Image",
-    "chooseDescription": "What kind of image do you want to add?",
     "overlayOption": {
       "title": "Map overlay",
-      "description": "A top-down plan or aerial view that you position and resize on the map."
+      "description": "A plan or top-down render that you align with the map."
     },
     "renderOption": {
       "title": "Artist's impression",
-      "description": "A render or photo shown as a thumbnail pin on the map and in the project info panel."
+      "description": "A render or photo of the project from any angle."
     },
     "renderDialogTitle": "Add artist's impression",
-    "renderUploadDescription": "Upload a render or photo of the project. It appears as a thumbnail pin on the map and in the project info panel.",
-    "renderReplaceNote": "This will replace the project's current artist's impression.",
-    "renderStaged": "Render added",
-    "renderStagedDetail": "Submit your changes to send it for review."
+    "replaceRenderTitle": "Replace artist's impression",
+    "renderReplaceNote": "The current artist's impression stays public until the replacement is approved.",
+    "renderStaged": "Image added to draft",
+    "renderStagedDetail": "Submit your changes to send it for review.",
+    "positionOnMap": "Position on map",
+    "addToDraft": "Add to draft",
+    "readFailed": "Couldn’t read the image file.",
+    "placementFailed": "Couldn’t place the image on the map."
   },
   "render": {
-    "label": "Artist's impression",
-    "imageChange": "New image"
+    "label": "Artist's impression"
   },
   "toast": {
-    "validationError": "Validation Error",
-    "submissionFailed": "Submission Failed"
+    "submissionFailed": "Couldn’t submit changes"
   },
   "validation": {
-    "nameTooShort": "Name must be at least {min} characters",
-    "nameTooLong": "Name must not exceed {max} characters",
-    "descriptionTooLong": "Description must not exceed {max} characters",
-    "invalidUrl": "Please enter a valid URL",
-    "proposalDateFuture": "Proposal date cannot be in the future",
-    "timelineRequired": "Project must have either a proposal date or both start and end dates",
-    "endDateBeforeStartDate": "End date must be after start date",
     "captionTooLong": "Caption must not exceed {max} characters",
     "filenameRequired": "Filename is required",
     "filenameTooLong": "Filename must not exceed {max} characters",
     "filenameInvalid": "Invalid filename",
     "projectRequired": "Project is required",
-    "invalidLatitude": "Latitude must be between {min} and {max}",
-    "invalidLongitude": "Longitude must be between {min} and {max}",
+    "invalidLatitude": "Latitude must be between −90° and 90°",
+    "invalidLongitude": "Longitude must be between −180° and 180°",
     "cornersRequired": "Exactly {expected} corners are required",
-    "invalidEmail": "Please enter a valid email address",
-    "passwordTooShort": "Password must be at least 8 characters",
-    "usernameTooShort": "Username must be at least 3 characters",
-    "usernameTooLong": "Username must not exceed 50 characters",
-    "tokenRequired": "Token is required",
-    "fieldNameRequired": "Field name is required",
     "changesRequired": "At least one change is required",
-    "invalidDate": "Invalid date",
-    "dayPrecisionRequiresFullDate": "Full date precision requires month and day",
-    "monthPrecisionRequiresMonth": "Month precision requires a month",
-    "invalidDayForMonth": "Invalid day for the selected month",
     "overlayTooLarge": "Image too large (max 1km × 1km)",
-    "genericError": "Invalid input"
+    "genericError": "Invalid image details"
   },
   "errors": {
-    "projectRequired": "Project Required: A project must be selected to add an image",
     "checkConflictsFailed": "Failed to check for conflicts",
-    "noChangesDetected": "No changes detected to submit",
-    "submissionFailed": "Failed to submit the changes",
     "mapInitFailed": "Map failed to load"
   },
   "moderation": {
     "title": "Moderation",
     "by": "by",
-    "noAccessToThisCountry": "You do not have permission to moderate this country.",
-    "refreshCountsFailed": "Could not refresh pending counts",
     "unknownUser": "Unknown user",
-    "projectApproved": "Project Approved",
-    "projectApprovedDetail": "The project has been approved successfully",
-    "submissionUpdated": "Submission Updated",
-    "projectRejected": "Project Rejected",
-    "projectRejectedDetail": "The project has been rejected",
-    "overlayApproved": "Image Approved",
-    "overlayApprovedDetail": "The image has been approved successfully",
-    "overlayRejected": "Image Rejected",
-    "overlayRejectedDetail": "The image has been rejected",
-    "changeApproved": "Change Approved",
-    "changeApprovedDetail": "The change has been applied successfully",
-    "changeRejected": "Change Rejected",
-    "changeRejectedDetail": "The change request has been rejected",
-    "approvalFailed": "Approval Failed",
-    "approvalFailedDetail": "Failed to approve the change request",
-    "rejectionFailed": "Rejection Failed",
-    "rejectionFailedDetail": "Failed to reject the change request",
-    "approveChange": "Approve Change",
-    "rejectChange": "Reject Change",
+    "overlayApproved": "Image approved",
+    "overlayRejected": "Image rejected",
+    "changeApproved": "Change approved",
+    "changeRejected": "Change rejected",
+    "approvalFailed": "Couldn’t approve the change",
+    "rejectionFailed": "Couldn’t reject the change",
+    "showOnMap": "Show on map",
+    "viewProposal": "View proposal",
+    "approve": "Approve",
+    "confirmImageRejection": "Reject this image?",
+    "confirmEditRejection": "Reject this proposed edit?",
     "reject": "Reject",
-    "confirmRejection": "Confirm Rejection",
-    "confirmRejectionMessage": "Are you sure you want to reject this submission? This action cannot be undone and the associated images will be deleted.",
-    "pendingChanges": "Pending Changes",
-    "pendingChangesFor": "Pending Changes for \"{name}\"",
-    "yourPendingChanges": "Your Pending Changes",
-    "moderatorReviewRequired": "A moderator needs to review and approve these changes",
-    "reason": "Reason",
-    "fetchSubmissionsFailed": "Failed to load pending submissions. Please refresh the page.",
-    "overlayNotFound": "Image not found",
-    "projectNotFound": "Project not found",
-    "overlayVersionConflict": "This image was modified by another user. Please review the updated version before approving.",
-    "projectVersionConflict": "This project was modified by another user. Please review the updated version before approving.",
+    "fetchSubmissionsFailed": "Couldn’t load the moderation queue.",
+    "overlayApprovalFailed": "Could not approve the image.",
+    "overlayRejectionFailed": "Could not reject the image.",
     "conflictDetected": "Competing Changes",
-    "resolveConflictsTooltip": "Multiple users suggested changes to this field. Approving one will mark others as not selected.",
-    "selectCountry": "Country",
-    "chooseCountry": "Choose a country...",
-    "failedToLoadCountries": "Failed to load countries list",
-    "pleaseSelectCountry": "Please select a country to view pending submissions",
-    "pendingProjects": "Pending Projects",
-    "otherPendingProjects": "Other pending projects",
-    "allReviewed": "All submissions reviewed",
-    "noPendingItems": "No pending submissions to moderate",
+    "noPendingItems": "Nothing to review",
     "replacementConflicts": {
-      "title": "Replacement Conflicts Detected",
-      "pendingChanges": "{count} Pending Change Request(s)",
-      "competingReplacements": "{count} Competing Replacement(s)",
-      "changesWillBeConflicted": "These pending change requests will be marked as conflicted since the original image is being replaced.",
-      "competingWillBeRejected": "These competing replacement submissions will be automatically rejected.",
-      "approveAndResolve": "Approve & Resolve Conflicts"
+      "title": "Review replacement",
+      "pendingChanges": "Pending edits ({count})",
+      "competingReplacements": "Other replacements ({count})",
+      "changesWillBeConflicted": "Approving this replacement makes these edits to the original image out of date.",
+      "competingWillBeRejected": "Approving this replacement rejects the others.",
+      "approveAndResolve": "Approve replacement"
     },
     "userStats": {
       "contributorStats": "Contributor Statistics",
@@ -672,11 +484,9 @@
     "reportUser": {
       "report": "Report User",
       "reportDescription": "Reporting this user will hide their submissions from your moderation queue.",
-      "reportSuccess": "User Reported",
-      "reportSuccessDetail": "User has been reported. Their submissions will be hidden from your moderation queue.",
+      "reportSuccess": "User reported",
       "reportFailed": "Failed to report user",
-      "reason": "Reason (optional)",
-      "reasonPlaceholder": "Describe why you're reporting this user..."
+      "reason": "Reason (optional)"
     },
     "rejectionReason": {
       "label": "Rejection Reason",
@@ -685,30 +495,22 @@
       "incorrect_location": "Incorrect location",
       "duplicate": "Duplicate project",
       "insufficient_info": "Insufficient information",
-      "not_construction": "Not a urban project",
+      "not_construction": "Not an urban project",
       "spam": "Spam or inappropriate content"
     },
-    "rejectAllOverlays": "Also reject all {count} pending image(s)"
-  },
-  "location": {
-    "navigationFailed": "Navigation Failed"
-  },
-  "projectSelector": {
-    "suggestChanges": "Suggest Changes"
+    "pendingImages": "Pending images",
+    "imageChanged": "Image changed",
+    "reviewLatestVersion": "Review the latest version before continuing.",
+    "noLongerPending": "This image is no longer awaiting review."
   },
   "layerControl": {
     "plan": "Plan",
     "satellite": "Satellite"
   },
-  "toasts": {
-    "replacementOverlayCreated": "Replacement Image Created",
-    "replacementOverlayDetail": "Your replacement image has been created and is ready for editing",
-    "projectCreationFailed": "Project Creation Failed",
-    "projectCreationFailedDetail": "Failed to create the project. Please try again."
-  },
   "admin": {
+    "backToMap": "Back to map",
     "reports": {
-      "title": "Reported Users",
+      "title": "Reported users",
       "columns": {
         "reportCount": "Reports",
         "pendingItems": "Pending Items",
@@ -737,16 +539,14 @@
         "confirmMessage": "You are about to ban user \"{username}\".",
         "reason": "Ban Reason",
         "reasonPlaceholder": "Enter the reason for banning this user...",
-        "deleteContent": "Delete all pending and rejected content from this user"
+        "deleteContent": "Delete this user's pending and rejected images"
       },
       "messages": {
         "loadError": "Failed to load reported users",
         "noReports": "No users with 2+ reports",
-        "clearSuccess": "Reports Cleared",
-        "clearSuccessDetail": "All reports for {username} have been cleared",
+        "clearSuccess": "Reports cleared for {username}",
         "clearError": "Failed to clear reports",
-        "banSuccess": "User Banned",
-        "banSuccessDetail": "{username} has been permanently banned",
+        "banSuccess": "{username} has been permanently banned",
         "banError": "Failed to ban user"
       }
     },
@@ -754,14 +554,7 @@
       "title": "User Contributions",
       "manageContributions": "Manage Contributions",
       "banned": "Banned",
-      "projects": "projects",
-      "overlays": "images",
       "noCaption": "(No caption)",
-      "noOverlays": "No images for this project",
-      "deleteProjectDialog": {
-        "title": "Delete Project",
-        "message": "Are you sure you want to delete project \"{name}\"? This will also delete all associated images. This action cannot be undone."
-      },
       "deleteOverlayDialog": {
         "title": "Delete Image",
         "message": "Are you sure you want to delete this image? This action cannot be undone."
@@ -774,70 +567,11 @@
       "messages": {
         "loadError": "Failed to load user contributions",
         "noContributions": "This user has no contributions",
-        "projectDeleted": "Project deleted successfully",
-        "overlayDeleted": "Image deleted successfully",
         "deleteError": "Failed to delete"
       }
-    },
-    "detached": {
-      "title": "Detached Projects",
-      "subtitle": "Projects whose OSM source disappeared but that kept user images. Re-link each to the OSM feature that replaced it, or keep it as a standalone project.",
-      "noProjects": "No detached projects to resolve.",
-      "loadError": "Failed to load detached projects",
-      "unnamed": "(unnamed)",
-      "columns": {
-        "project": "Project",
-        "overlays": "Images",
-        "detachedAt": "Detached",
-        "candidates": "Candidates"
-      },
-      "keepStandalone": "Keep standalone",
-      "viewOnMap": "Map",
-      "manualEdits": {
-        "badge": "Edited",
-        "tooltip": "A user edited this project's own fields. Re-linking discards those edits.",
-        "relinkWarning": "Re-linking moves the images and edit history to the target, but the orphan's own fields are discarded (the target keeps its own values). Keep it standalone to preserve these user edits:"
-      },
-      "candidate": {
-        "noCandidates": "No matching live project found nearby. Keep it as standalone, or resolve manually.",
-        "viewOsm": "OSM",
-        "sharedIdsHeader": "Shared OSM ids",
-        "distanceHeader": "Distance",
-        "relink": "Re-link here"
-      },
-      "relinkDialog": {
-        "title": "Re-link project",
-        "message": "Move {count} image(s) from \"{orphan}\" onto \"{target}\", then remove the detached project. This cannot be undone automatically.",
-        "editsWarning": "These user-edited fields on this project will be discarded (only images and edit history move): {fields}"
-      },
-      "relinkSuccess": "Project re-linked",
-      "relinkSuccessDetail": "Moved {count} image(s) to the selected project",
-      "relinkError": "Failed to re-link project",
-      "dismissSuccess": "Kept as standalone",
-      "dismissError": "Failed to update project"
     }
   },
   "theme": {
     "label": "Dark mode"
-  },
-  "shapes": {
-    "drawShapes": "Draw",
-    "drawLine": "Line",
-    "drawPolygon": "Polygon",
-    "editShapes": "Edit",
-    "editorInstructions": "To modify shapes, use {editButton} and click on the desired shape. Right click to delete a node.",
-    "importGeoJSON": "Import GeoJSON",
-    "importGeoJSONTooltip": "Import shapes from a GeoJSON file",
-    "importError": "Invalid GeoJSON file",
-    "importSkippedGeometryTypes": "Ignored unsupported geometry types: {types}",
-    "deleteShape": "Delete selected shape",
-    "saveShapes": "Save shapes",
-    "cancel": "Cancel",
-    "savedLocally": "Shapes saved, click Publish to submit",
-    "geometrySummary": "{count} shape(s)",
-    "viewCurrentShapes": "View Current Shapes",
-    "viewSuggestedShapes": "View Suggested Shapes",
-    "noShapesToPreview": "No shapes available to preview",
-    "desktopOnly": "This feature is only available on desktop"
   }
 }

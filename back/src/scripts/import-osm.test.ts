@@ -30,7 +30,6 @@ for (const missing of ["linear", "areal"]) {
 
       expect(result.error).toBeUndefined();
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${prefix}_${missing}.geojson`);
       expect(result.stdout).toBe("");
       const records = result.stderr
         .trim()

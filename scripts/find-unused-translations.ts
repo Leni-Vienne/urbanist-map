@@ -10,7 +10,13 @@ import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { join, extname } from "node:path";
 
 const LOCALES_DIR = join(import.meta.dir, "../front/src/locales/messages");
-const SEARCH_DIRS = [join(import.meta.dir, "../front/src")];
+const SEARCH_DIRS = [
+  join(import.meta.dir, "../front/src"),
+  join(import.meta.dir, "../shared"),
+  // The backend returns i18n keys as error messages, which the frontend translates.
+  join(import.meta.dir, "../back/src"),
+  join(import.meta.dir, "../functions"),
+];
 const SEARCH_EXTENSIONS = new Set([".vue", ".ts", ".tsx", ".js", ".jsx"]);
 
 // Keys that are dynamically built and excluded from the unused check.
@@ -115,9 +121,7 @@ function findDynamicKeyPatterns(fileContents: Map<string, string>): RegExp[] {
   return [...patterns.values()];
 }
 
-// Extract keys referenced from real i18n call sites only: t('key'), $t('key')
-// (single/double/backtick, static) and <i18n-t keypath="key">. High precision,
-// used for missing-key detection (unlike isKeyUsed, no bare-string heuristics).
+// Collect static i18n calls, keypath attributes and direct reads from imported locale JSON.
 function extractReferencedKeys(fileContents: Map<string, string>): Set<string> {
   const referenced = new Set<string>();
 
@@ -125,15 +129,25 @@ function extractReferencedKeys(fileContents: Map<string, string>): Set<string> {
   const tCallRegex = /(?<![\w$])\$?t\(\s*["'`]([^"'`$]+)["'`]/g;
   const keypathRegex = /keypath\s*=\s*["']([^"']+)["']/g;
 
+  const localeImport = /import\s+(\w+)\s+from\s+["'][^"']*locales\/messages\/[^"']+\.json["']/g;
+
   for (const content of fileContents.values()) {
     let match;
 
     while ((match = tCallRegex.exec(content)) !== null) {
-      referenced.add(match[1]);
+      const key = match[1] ?? "";
+      // t(`project.dates.${key}`) captures the prefix "project.dates."; the prefix itself is not a key.
+      if (!key.endsWith(".")) referenced.add(key);
     }
 
     while ((match = keypathRegex.exec(content)) !== null) {
       referenced.add(match[1]);
+    }
+    for (const [, alias] of content.matchAll(localeImport)) {
+      const property = new RegExp(`\\b${alias}\\.(\\w+(?:\\.\\w+)+)`, "g");
+      for (const [, key] of content.matchAll(property)) {
+        if (key) referenced.add(key);
+      }
     }
   }
 
@@ -149,6 +163,8 @@ function reportMissingKeys(
 ): void {
   const missing = [...referencedKeys]
     .filter((key) => !referenceKeys.has(key))
+    // english.project.dates[key] references the namespace object, not a key.
+    .filter((key) => ![...referenceKeys].some((other) => other.startsWith(`${key}.`)))
     .filter((key) => !isIgnored(key))
     .sort();
 
@@ -346,7 +362,7 @@ async function main() {
           continue;
         }
 
-        if (!isKeyUsed(key, sourceFiles, fileContents)) {
+        if (!referencedKeys.has(key) && !isKeyUsed(key, sourceFiles, fileContents)) {
           unusedKeys.push(key);
         }
       }

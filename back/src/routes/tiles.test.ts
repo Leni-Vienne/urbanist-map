@@ -57,6 +57,26 @@ describe("tile invalidation", () => {
   });
 });
 
+test("concurrent requests above the cache zoom share only the in-flight query", async () => {
+  const delayed = Promise.withResolvers<{ tile: Buffer }[]>();
+  const query = mockTileQuery(database.tilesSqlClientHighZoom)
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce([{ tile: Buffer.from("next") }]);
+  const path = "/projects/11/1024/1024";
+  const first = tiles.tilesApp.request(path);
+  const second = tiles.tilesApp.request(path);
+  expect(query).toHaveBeenCalledTimes(1);
+  delayed.resolve([{ tile: Buffer.from("shared") }]);
+
+  const responses = await Promise.all([first, second]);
+  expect(await Promise.all(responses.map((response) => response.text()))).toEqual([
+    "shared",
+    "shared",
+  ]);
+  expect(await (await tiles.tilesApp.request(path)).text()).toBe("next");
+  expect(query).toHaveBeenCalledTimes(2);
+});
+
 describe("tile coordinates", () => {
   test.each([
     "7abc/64/64",

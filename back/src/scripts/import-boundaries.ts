@@ -5,29 +5,13 @@
  * (one boundary Feature per line). Boundaries are upserted on osm_id; geometry is simplified
  * in PostGIS on the way in (coastline accuracy is not needed, only containment).
  *
- * After loading, set-based passes resolve the hierarchy and assignment:
- *   1. parent_id: the closest-level boundary that contains each boundary's representative point.
- *   2. country_code: propagated down the parent chain from each level-2 (ISO-tagged) root.
- *   3. projects: each project assigned to the boundary holding the majority of its shape.
- * The heavy spatial passes run in row-number batches that log throughput and ETA.
- *
- * Run extract_boundaries.sh first, then:
- *   bun run back/src/scripts/import-boundaries.ts <path-to.geojsonl>
- *
- * Runs three steps in order: load (parse + upsert + prune), hierarchy (parent_id + country_code),
- * assign (projects -> boundary). Re-run a subset with --steps; the geojsonl is only required when
- * `load` is selected. --only-unassigned scopes the assign step to projects that still have no
- * boundary (an incremental fill, skipping the already-assigned). Examples:
- *   bun run ...import-boundaries.ts --steps=assign                 # reassign all projects
- *   bun run ...import-boundaries.ts --steps=assign --only-unassigned  # fill only the missing ones
- *   bun run ...import-boundaries.ts --steps=hierarchy,assign       # rebuild hierarchy + reassign
- *   bun run ...import-boundaries.ts <path.geojsonl> --steps=load   # reload boundaries only
+ * After loading, set-based passes resolve parent boundaries and inherit country codes
+ * from the level-2 roots. --steps=load or --steps=hierarchy can rerun either step.
  */
 
 import { drizzle } from "drizzle-orm/bun-sql";
 import { SQL as BunSQL } from "bun";
 import { adminBoundaries, importSources } from "../db/schema";
-import { boundaryForGeometrySql, projectEffectiveGeometrySql } from "../db/boundaryAssignment";
 import { sql, eq, type SQL } from "drizzle-orm";
 import { config } from "../config";
 import * as fs from "node:fs";
@@ -179,8 +163,7 @@ async function terminateOrphanImportBackends(): Promise<number> {
         AND pid <> pg_backend_pid()
         AND (query ILIKE '%into "admin_boundaries"%'
              OR query ILIKE '%UPDATE admin_boundaries%'
-             OR query ILIKE '%boundary_points%'
-             OR query ILIKE '%project_assign_queue%')
+             OR query ILIKE '%boundary_points%')
     `);
     return killed.length;
   } catch (error) {
@@ -479,62 +462,9 @@ async function resolveHierarchy(): Promise<void> {
   }
 }
 
-const ASSIGN_BATCH_SIZE = 10000;
-
-// Assign every located project to the boundary holding the majority of its shape (the rule lives
-// in boundaryAssignment.ts). The spatial intersection over all projects is the heaviest pass, so
-// it runs in row-number batches against a queue table (projects.id is a uuid, not range-friendly)
-// that each report throughput and ETA.
-async function assignProjects(onlyUnassigned: boolean): Promise<void> {
-  try {
-    // Scope the queue to projects still missing a boundary (--only-unassigned): an incremental fill
-    // that skips the projects already assigned, instead of recomputing every located project.
-    const scopeFilter = onlyUnassigned ? sql` AND admin_boundary_id IS NULL` : sql``;
-    log(
-      onlyUnassigned
-        ? "Building project assignment queue (only projects without a boundary)..."
-        : "Building project assignment queue...",
-    );
-    await db.execute(sql`DROP TABLE IF EXISTS project_assign_queue`);
-    await db.execute(sql`
-      CREATE TABLE project_assign_queue AS
-      SELECT id, row_number() OVER () AS rn FROM projects
-      WHERE center_coordinate IS NOT NULL${scopeFilter}
-    `);
-    await db.execute(sql`CREATE INDEX ON project_assign_queue (rn)`);
-    const total = await countRows(sql`SELECT count(*)::int AS n FROM project_assign_queue`);
-
-    log("Assigning projects to boundaries (majority-of-shape)...");
-    await runBatched(
-      "assign",
-      total,
-      ASSIGN_BATCH_SIZE,
-      (start, end) => sql`
-      UPDATE projects pr
-      SET admin_boundary_id = chosen.boundary_id
-      FROM (
-        SELECT p.id AS project_id, boundary.boundary_id
-        FROM project_assign_queue q
-        JOIN projects p ON p.id = q.id
-        JOIN LATERAL (SELECT ${sql.raw(projectEffectiveGeometrySql("p"))} AS geom OFFSET 0) eff ON true
-        LEFT JOIN LATERAL (${boundaryForGeometrySql("eff.geom")}) boundary ON true
-        WHERE q.rn > ${start} AND q.rn <= ${end}
-      ) chosen
-      WHERE pr.id = chosen.project_id
-        AND pr.admin_boundary_id IS DISTINCT FROM chosen.boundary_id
-    `,
-    );
-
-    await db.execute(sql`DROP TABLE IF EXISTS project_assign_queue`);
-  } catch (error) {
-    console.error("Failed to assign projects to boundaries:", error);
-    throw error;
-  }
-}
-
 // Parse and upsert the GeoJSON into admin_boundaries, prune rows that vanished from the source, and
 // stamp the import_source sync timestamps. Self-contained: the import-source bookkeeping belongs to
-// this step alone, so re-running only hierarchy/assign never touches it.
+// this step alone, so re-running only hierarchy never touches it.
 async function loadBoundaries(inputPath: string): Promise<void> {
   log(`synchronous_commit=off, batch size ${UPSERT_BATCH_SIZE}`);
 
@@ -646,19 +576,17 @@ async function loadBoundaries(inputPath: string): Promise<void> {
     .where(eq(importSources.id, importSource.id));
 }
 
-type ImportStep = "load" | "hierarchy" | "assign";
+type ImportStep = "load" | "hierarchy";
 // Canonical order; selected steps always run in this order so dependencies hold regardless of how
 // they were listed on the command line.
-const ALL_STEPS: readonly ImportStep[] = ["load", "hierarchy", "assign"];
+const ALL_STEPS: readonly ImportStep[] = ["load", "hierarchy"];
 
 function parseArgs(argv: string[]): {
   inputPath: string | undefined;
   steps: ImportStep[];
-  onlyUnassigned: boolean;
 } {
   let inputPath: string | undefined;
   let steps: ImportStep[] = [...ALL_STEPS];
-  let onlyUnassigned = false;
   const valid = new Set<string>(ALL_STEPS);
   for (const arg of argv) {
     if (arg.startsWith("--steps=")) {
@@ -673,26 +601,23 @@ function parseArgs(argv: string[]): {
         process.exit(1);
       }
       steps = ALL_STEPS.filter((s) => requested.includes(s));
-    } else if (arg === "--only-unassigned") {
-      onlyUnassigned = true;
     } else if (!arg.startsWith("--") && inputPath === undefined) {
       inputPath = arg;
     }
   }
-  return { inputPath, steps, onlyUnassigned };
+  return { inputPath, steps };
 }
 
 async function main(): Promise<void> {
-  const { inputPath, steps, onlyUnassigned } = parseArgs(process.argv.slice(2));
+  const { inputPath, steps } = parseArgs(process.argv.slice(2));
   const runLoad = steps.includes("load");
   const runHierarchy = steps.includes("hierarchy");
-  const runAssign = steps.includes("assign");
 
   if (runLoad) {
     if (!inputPath) {
       console.error(
         "Usage: bun run back/src/scripts/import-boundaries.ts <path-to.geojsonl> " +
-          "[--steps=load,hierarchy,assign]",
+          "[--steps=load,hierarchy]",
       );
       process.exit(1);
     }
@@ -724,7 +649,6 @@ async function main(): Promise<void> {
   if (runLoad && inputPath) await loadBoundaries(inputPath);
 
   if (runHierarchy) await resolveHierarchy();
-  if (runAssign) await assignProjects(onlyUnassigned);
 
   log("Done.");
   await sqlClient.end();

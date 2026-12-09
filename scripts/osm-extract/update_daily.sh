@@ -126,6 +126,7 @@ MISSING=()
 command -v osmium  &>/dev/null || MISSING+=("osmium (https://osmcode.org/osmium-tool/)")
 command -v curl    &>/dev/null || MISSING+=("curl")
 command -v python3 &>/dev/null || MISSING+=("python3")
+command -v bun     &>/dev/null || MISSING+=("bun")
 
 if [[ ${#MISSING[@]} -gt 0 ]]; then
     log_error "missing required dependencies:"
@@ -141,10 +142,6 @@ if [[ ${#MISSING_PY[@]} -gt 0 ]]; then
     log_error "missing required Python packages:"
     for pkg in "${MISSING_PY[@]}"; do log_info "  - $pkg"; done
     exit 1
-fi
-
-if [[ "$DO_IMPORT" -eq 1 ]]; then
-    command -v bun &>/dev/null || { log_error "bun not found (required for --import)"; exit 1; }
 fi
 
 # ---------------------------------------------------------------------------
@@ -197,13 +194,18 @@ function import_features() {
     if [[ "$DO_IMPORT" -eq 1 ]]; then
         osm_step_start import
         local prune_args=()
-        if [[ "$DO_BACKFILL" -eq 0 ]] || ! extraction_complete; then
+        local source_timestamp="${FINAL_SEQ_TS:-${REPL_TIMESTAMP:-}}"
+        if [[ "$DO_BACKFILL" -eq 0 ]] || ! extraction_complete || [[ -z "$source_timestamp" ]]; then
             prune_args=(--no-prune)
-            log_warn "Import pruning disabled: geometry completeness has not been established" \
+            log_warn "Import pruning disabled: extraction completeness or source timestamp unavailable" \
                 "event=prune_disabled"
         fi
+        local source_args=()
+        if [[ -n "$source_timestamp" ]]; then
+            source_args=(--source-timestamp "$source_timestamp")
+        fi
         run bun run "$REPO_ROOT/back/src/scripts/import-osm.ts" \
-            --input-prefix "${BASE_PREFIX}_proposed" "${prune_args[@]}"
+            --input-prefix "${BASE_PREFIX}_proposed" "${prune_args[@]}" "${source_args[@]}"
         osm_step_end
     else
         osm_step_skip import disabled
@@ -499,7 +501,7 @@ if [[ ${#OSC_FILES[@]} -gt 0 ]]; then
     # Write sidecar state file so the next run knows where to resume.
     # osmium apply-changes does not preserve the replication header, so we track
     # the sequence number and its timestamp ourselves.
-    FINAL_SEQ_TS=$(fetch_seq_timestamp "$CURRENT_SEQNUM")
+    FINAL_SEQ_TS=$CURRENT_TS
     if [[ "$DRY_RUN" -eq 0 ]]; then
         printf "sequenceNumber=%s\ntimestamp=%s\n" "$CURRENT_SEQNUM" "$FINAL_SEQ_TS" > "$STATE_FILE"
         log_info "Saved replication state" "event=replication_saved" "state_file=$STATE_FILE" \

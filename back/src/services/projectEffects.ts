@@ -1,20 +1,16 @@
 import { db } from "../database";
-import { assignProjectBoundary } from "../db/boundaryAssignment";
 import { refreshProjectIndexable } from "../db/indexable";
 import { captureProjectMapState, type ProjectMapState } from "../db/projectMapState";
 import { invalidateLatestContributionsCache } from "../routes/feed";
 import { invalidateTileBounds } from "../routes/tiles";
 
-// The write has committed. Each derived-data task is independent, and none may turn a
-// successful mutation into an error that invites the caller to repeat the write.
+// Refresh SEO and invalidate caches independently so a post-commit failure cannot invite a retry.
 export async function reconcileProjectChanges(before: ProjectMapState): Promise<void> {
   for (const projectId of before.projectIds) {
-    for (const refresh of [assignProjectBoundary, refreshProjectIndexable]) {
-      try {
-        await refresh(projectId);
-      } catch (error) {
-        console.error(`Failed to refresh derived data for project ${projectId}:`, error);
-      }
+    try {
+      await refreshProjectIndexable(projectId);
+    } catch (error) {
+      console.error(`Failed to refresh project indexability for ${projectId}:`, error);
     }
   }
 

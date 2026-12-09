@@ -2,14 +2,18 @@
   <div class="absolute inset-0 overflow-hidden">
     <!-- Mode border overlay - separate from map container to avoid map rendering issues -->
     <div
-      v-if="uiStore.mode !== 'view'"
+      v-if="uiStore.editingOverlayId || uiStore.mapMode === 'moderation'"
       :class="[
         'absolute inset-0 border-4 pointer-events-none z-900 animate-[borderFadeIn_0.3s_ease-in-out]',
-        uiStore.mode === 'edit' ? 'border-amber-500' : 'border-blue-500',
+        uiStore.editingOverlayId ? 'border-amber-500' : 'border-blue-500',
       ]"
     ></div>
 
-    <div id="mapDiv" class="absolute inset-0 w-full h-full">
+    <div
+      id="mapDiv"
+      class="absolute inset-0 w-full h-full"
+      :class="{ 'osm-editor-open': uiStore.osmEditorOpen }"
+    >
       <div
         v-if="isLoading"
         class="absolute inset-0 flex justify-center items-center bg-content-background"
@@ -39,7 +43,11 @@
 
       <SatellitePreview />
       <RenderImageMarkers />
-      <OverlayFloatingToolbar v-if="focusStore.selectedOverlayId" />
+      <OverlayFloatingToolbar
+        v-if="focusStore.selectedOverlayId && !uiStore.osmEditorOpen"
+        :key="focusStore.selectedOverlayId"
+        :overlay-id="focusStore.selectedOverlayId"
+      />
     </div>
   </div>
 </template>
@@ -52,6 +60,8 @@ import type { Map as MaplibreMap } from "maplibre-gl";
 
 import { createMap, destroyMap } from "@/services/core/map";
 import { startMapRuntime } from "@/services/map/mapRuntime";
+import { initMapLabelLanguage } from "@/services/map/mapLabelLanguage";
+import { installPropertyPointDevTools } from "@/services/dev/propertyPoints";
 
 import { useI18n } from "vue-i18n";
 import { useUiStore } from "@/stores/uiStore";
@@ -82,6 +92,8 @@ let mountedMap: MaplibreMap | null = null;
 let stopMapRuntime: (() => void) | null = null;
 
 onMounted(() => {
+  initMapLabelLanguage();
+  if (import.meta.env.DEV) installPropertyPointDevTools();
   void initializeMapAndOverlays();
 });
 
@@ -121,8 +133,8 @@ function handleMapViewUnmount(): void {
 </script>
 
 <style scoped>
-:deep(.maplibregl-ctrl-group:has(> .maplibregl-ctrl-geolocate)) {
-  display: none;
+.osm-editor-open :deep(.maplibregl-marker:not(.osm-editor-corner)) {
+  visibility: hidden;
 }
 
 @keyframes borderFadeIn {

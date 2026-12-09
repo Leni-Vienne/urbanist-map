@@ -1,10 +1,10 @@
+import { useImageStore } from "@/stores/imageStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { useModerationStore } from "@/stores/moderationStore";
-import { useChangeRequestStore } from "@/stores/changeRequestStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useMapSessionStore } from "@/stores/mapSessionStore";
@@ -20,9 +20,9 @@ export function signOut() {
   useUiStore().clearAllState();
   useProjectStore().clearAllState();
   useOverlayStore().clearAllState();
+  useImageStore().clearAllState();
   useModerationStore().clearAllState();
   useContributionStore().clearAllState();
-  useChangeRequestStore().clearAllState();
   useFocusStore().clearAllState();
 
   useMapSessionStore().clearAllState();

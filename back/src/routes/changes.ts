@@ -3,27 +3,14 @@ import * as z from "zod"; // Smaller bundle compared to 'import { z } from 'zod'
 import { projects, overlays, changeRequests, changeHistory, users } from "../db/schema";
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import {
-  CHANGE_REQUEST_FIELDS,
-  PROJECT_CHANGE_FIELDS,
-  validateProjectPatch,
-  type ChangeRequestFieldName,
-  type ProjectPatch,
-  type OverlayCorners,
-} from "@shared/validation/schemas";
-import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
+import { overlayChangeFieldSchema, type OverlayFieldName } from "@shared/validation/schemas";
 import { projectValuesEqual } from "@shared/projectValues";
-import { PROJECT_COLUMNS, OVERLAY_COLUMNS } from "../db/helpers";
+import { OVERLAY_COLUMNS } from "../db/helpers";
 import { db, type Transaction } from "../database";
-import {
-  overlayGeometryValues,
-  parseCoordinate,
-  pointSql,
-  projectGeometryValues,
-} from "../db/geometry";
+import { supportedOverlayChange } from "../db/changeRequests";
+import { overlayGeometryValues } from "../db/geometry";
 import { captureProjectMapState } from "../db/projectMapState";
 import { reconcileProjectChanges } from "../services/projectEffects";
-import { assertModeratorCountry, type ModeratorUser } from "./moderation/shared";
 
 const approveChangeRequestSchema = z.object({
   changeRequestIds: z.array(z.uuid()),
@@ -33,58 +20,16 @@ const rejectChangeRequestSchema = z.object({
   changeRequestIds: z.array(z.uuid()),
 });
 
-// Project fields backed by timestamp columns. Stored in jsonb as ISO strings,
-// so they need coercion back to Date before Drizzle serializes them.
-const PROJECT_DATE_FIELDS = new Set(["proposalDate", "startDate", "endDate"]);
-const changeFieldSchema = z.enum(CHANGE_REQUEST_FIELDS);
-type CurrentChangeValues = Partial<
-  Record<
-    ChangeRequestFieldName,
-    ProjectPatch[keyof ProjectPatch] | OverlayCorners | { lat: number; lng: number }
-  >
->;
-
-// Geometry writes keep their dependent columns together; legacy coordinate requests still work.
-function buildOverlayUpdateData(change: { fieldName: string; newValue: unknown }) {
-  if (change.fieldName === "corners") return overlayGeometryValues(change.newValue);
-  if (change.fieldName === "centroid") {
-    return { centroid: pointSql(parseCoordinate(change.newValue)) };
-  }
-  if (change.fieldName !== "caption") {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid overlay field" });
-  }
-  return { caption: change.newValue };
-}
-
-function buildProjectUpdateData(change: { fieldName: string; newValue: unknown }) {
-  if (change.fieldName === "centerCoordinate") {
-    const coordinate = parseCoordinate(change.newValue);
-    return { centerCoordinate: pointSql(coordinate), lat: coordinate.lat, lng: coordinate.lng };
-  }
-  if (change.fieldName === "geometry") return projectGeometryValues(change.newValue);
-  if (PROJECT_DATE_FIELDS.has(change.fieldName)) {
-    const value = change.newValue;
-    // oxlint-disable-next-line no-unsafe-type-assertion
-    const date = value === null || value === undefined ? null : new Date(value as string | number);
-    return { [change.fieldName]: date };
-  }
-  if (!PROJECT_CHANGE_FIELDS.some((field) => field === change.fieldName)) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid project field" });
-  }
-  return { [change.fieldName]: change.newValue };
-}
-
 type PendingChange = Omit<typeof changeRequests.$inferSelect, "fieldName"> & {
-  fieldName: ChangeRequestFieldName;
+  fieldName: OverlayFieldName;
 };
 
 async function lockChangeTargets(
   tx: Transaction,
-  changes: Pick<typeof changeRequests.$inferSelect, "entityType" | "entityId">[],
-  user: ModeratorUser,
+  changes: Pick<typeof changeRequests.$inferSelect, "entityId">[],
 ) {
   // Lock parents before images and requests, as submission and image approval do.
-  const overlayIds = changes.flatMap((c) => (c.entityType === "overlay" ? [c.entityId] : []));
+  const overlayIds = [...new Set(changes.map(({ entityId }) => entityId))];
   const parents =
     overlayIds.length > 0
       ? await tx
@@ -92,22 +37,11 @@ async function lockChangeTargets(
           .from(overlays)
           .where(inArray(overlays.id, overlayIds))
       : [];
-  const projectIds = [
-    ...new Set([
-      ...changes.flatMap((c) => (c.entityType === "project" ? [c.entityId] : [])),
-      ...parents.flatMap((p) => (p.projectId ? [p.projectId] : [])),
-    ]),
-  ];
+  const projectIds = [...new Set(parents.map((parent) => parent.projectId))];
   const projectRows =
     projectIds.length > 0
       ? await tx
-          .select({
-            ...PROJECT_COLUMNS,
-            centerCoordinate: sql<{
-              lat: number;
-              lng: number;
-            } | null>`json_build_object('lat', ${projects.lat}, 'lng', ${projects.lng})`,
-          })
+          .select({ id: projects.id })
           .from(projects)
           .where(inArray(projects.id, projectIds))
           .orderBy(projects.id)
@@ -122,15 +56,6 @@ async function lockChangeTargets(
           .orderBy(overlays.id)
           .for("update")
       : [];
-  if (
-    user.role !== "admin" &&
-    (projectRows.length !== projectIds.length || overlayRows.length !== new Set(overlayIds).size)
-  ) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "Contribution no longer exists" });
-  }
-  for (const project of projectRows) {
-    assertModeratorCountry(user, project);
-  }
   return { projectRows, overlayRows, projectIds, overlayIds };
 }
 
@@ -142,34 +67,30 @@ async function applyChangeGroup(
   const { projectRows, overlayRows } = targets;
   const first = group[0];
   if (!first) return;
-  const target =
-    first.entityType === "project"
-      ? projectRows.find((row) => row.id === first.entityId)
-      : overlayRows.find((row) => row.id === first.entityId);
-  const parentApproved =
-    first.entityType === "project" ||
-    (target &&
-      "projectId" in target &&
-      projectRows.some((p) => p.id === target.projectId && p.status === "approved"));
-  if (!target || !parentApproved || target.status !== "approved") {
+  const target = overlayRows.find(function matches(row) {
+    return row.id === first.entityId;
+  });
+  if (
+    !target ||
+    !projectRows.some((project) => project.id === target.projectId) ||
+    target.status !== "approved"
+  ) {
     throw new TRPCError({
       code: "CONFLICT",
       message: "Contribution is no longer approved",
     });
   }
-  const values: CurrentChangeValues = target;
+  if (target.kind !== "map") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Renders do not have editable fields" });
+  }
   if (
-    group.some((change) => {
-      const current = values[change.fieldName];
-      return !projectValuesEqual(
-        change.fieldName === "tags" ? (current ?? []) : (current ?? null),
-        change.oldValue ?? null,
-      );
+    group.some(function changed(change) {
+      return !projectValuesEqual(target[change.fieldName] ?? null, change.oldValue ?? null);
     })
   ) {
     throw new TRPCError({
       code: "CONFLICT",
-      message: "The contribution changed since this suggestion was submitted",
+      message: "The image changed since this suggestion was submitted",
     });
   }
   if (new Set(group.map((c) => c.fieldName)).size !== group.length) {
@@ -178,50 +99,20 @@ async function applyChangeGroup(
       message: "Choose only one suggestion for each field",
     });
   }
-  const data: PgUpdateSetSource<typeof projects> & PgUpdateSetSource<typeof overlays> = {};
+  const data = {};
   for (const change of group) {
     Object.assign(
       data,
-      first.entityType === "project"
-        ? buildProjectUpdateData(change)
-        : buildOverlayUpdateData(change),
+      change.fieldName === "corners"
+        ? overlayGeometryValues(change.newValue)
+        : { caption: change.newValue },
     );
   }
-  let updated;
-  if (first.entityType === "project") {
-    const project = projectRows.find((p) => p.id === first.entityId);
-    if (!project) throw new TRPCError({ code: "CONFLICT", message: "Project no longer exists" });
-    const patch = Object.fromEntries(
-      group.flatMap((c) =>
-        c.fieldName === "centerCoordinate"
-          ? []
-          : [[c.fieldName, PROJECT_DATE_FIELDS.has(c.fieldName) ? data[c.fieldName] : c.newValue]],
-      ),
-    );
-    if (Object.keys(patch).length > 0) {
-      const validation = validateProjectPatch(patch, project);
-      if (!validation.success)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: validation.error.issues[0]?.message,
-        });
-    }
-    updated = await tx
-      .update(projects)
-      .set({
-        ...data,
-        version: sql`${projects.version} + 1`,
-        importLockedAt: sql`CASE WHEN ${projects.importSourceId} IS NOT NULL THEN COALESCE(${projects.importLockedAt}, NOW()) ELSE ${projects.importLockedAt} END`,
-      })
-      .where(eq(projects.id, first.entityId))
-      .returning({ id: projects.id });
-  } else {
-    updated = await tx
-      .update(overlays)
-      .set({ ...data, version: sql`${overlays.version} + 1` })
-      .where(eq(overlays.id, first.entityId))
-      .returning({ id: overlays.id });
-  }
+  const updated = await tx
+    .update(overlays)
+    .set({ ...data, version: sql`${overlays.version} + 1` })
+    .where(eq(overlays.id, first.entityId))
+    .returning({ id: overlays.id });
   if (updated.length !== 1)
     throw new TRPCError({ code: "CONFLICT", message: "Contribution no longer exists" });
 }
@@ -236,6 +127,7 @@ export const changesRouter = router({
           .where(
             and(
               eq(changeRequests.id, input.id),
+              supportedOverlayChange,
               eq(changeRequests.requestedBy, ctx.user.id),
               inArray(changeRequests.status, ["pending", "conflicted"]),
             ),
@@ -271,12 +163,13 @@ export const changesRouter = router({
               and(
                 inArray(changeRequests.id, input.changeRequestIds),
                 eq(changeRequests.status, "pending"),
+                supportedOverlayChange,
               ),
             )
             .orderBy(changeRequests.id);
           const changes = requestRows.map((change) => ({
             ...change,
-            fieldName: changeFieldSchema.parse(change.fieldName),
+            fieldName: overlayChangeFieldSchema.parse(change.fieldName),
           }));
           if (changes.length !== new Set(input.changeRequestIds).size) {
             throw new TRPCError({
@@ -285,11 +178,11 @@ export const changesRouter = router({
             });
           }
 
-          const targets = await lockChangeTargets(tx, changes, ctx.user);
+          const targets = await lockChangeTargets(tx, changes);
           const { projectIds, overlayIds } = targets;
           const groups = new Map<string, typeof changes>();
           for (const change of changes) {
-            const key = `${change.entityType}:${change.entityId}`;
+            const key = change.entityId;
             const group = groups.get(key) ?? [];
             group.push(change);
             groups.set(key, group);
@@ -375,15 +268,16 @@ export const changesRouter = router({
 
         await db.transaction(async (tx) => {
           const pending = await tx
-            .select({ entityType: changeRequests.entityType, entityId: changeRequests.entityId })
+            .select({ entityId: changeRequests.entityId })
             .from(changeRequests)
             .where(
               and(
                 inArray(changeRequests.id, input.changeRequestIds),
                 eq(changeRequests.status, "pending"),
+                supportedOverlayChange,
               ),
             );
-          await lockChangeTargets(tx, pending, ctx.user);
+          await lockChangeTargets(tx, pending);
           // Mark changes as rejected instead of deleting (for audit trail)
           const rejectedChanges = await tx
             .update(changeRequests)
@@ -396,6 +290,7 @@ export const changesRouter = router({
               and(
                 inArray(changeRequests.id, input.changeRequestIds),
                 eq(changeRequests.status, "pending"),
+                supportedOverlayChange,
               ),
             )
             .returning({ requestedBy: changeRequests.requestedBy });

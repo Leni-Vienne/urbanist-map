@@ -2,8 +2,9 @@ import { ref } from "vue";
 import type { AllLayoutProperties, Map as MaplibreMap, ExpressionSpecification } from "maplibre-gl";
 import { getMapOrNull } from "@/services/core/map";
 import { localizedBoundaryName, type LocalizedBoundaryName } from "@shared/types/boundary";
+import { STORAGE_KEYS } from "@/utils/storageKeys";
 
-const STORAGE_KEY = "urbanist-map-label-lang";
+const STORAGE_KEY = STORAGE_KEYS.mapLabelLanguage;
 
 // "auto" follows the browser language, "default" keeps OpenFreeMap's own labels
 // (Latin transliteration + local script), "local" shows each place's native name.
@@ -26,14 +27,22 @@ export function getBrowserLanguageName(): string {
   }
 }
 function readStoredPreference(): MapLabelLanguage {
-  const stored = localStorage.getItem(STORAGE_KEY);
-  return MAP_LABEL_LANGUAGES.find((lang) => lang === stored) ?? "auto";
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return MAP_LABEL_LANGUAGES.find((lang) => lang === stored) ?? "auto";
+  } catch {
+    return "auto";
+  }
 }
 
 // The chosen map label language, persisted to localStorage and mirrored reactively so views
 // (e.g. the project location breadcrumb) re-localize when it changes, the same way they react to
-// the UI locale.
-export const mapLabelLanguageRef = ref<MapLabelLanguage>(readStoredPreference());
+// the UI locale. The stored value is read by initMapLabelLanguage at boot.
+export const mapLabelLanguageRef = ref<MapLabelLanguage>("auto");
+
+export function initMapLabelLanguage(): void {
+  mapLabelLanguageRef.value = readStoredPreference();
+}
 
 // Pick a boundary's display name honouring the map label language, falling back to the UI locale,
 // then English, then the native name. "local" forces the native name; "default" defers to the UI
@@ -112,7 +121,11 @@ export function applyMapLabelLanguage(
 /** Persist the map label language preference and apply it to the live map if one exists. */
 export function setMapLabelLanguage(preference: MapLabelLanguage): void {
   mapLabelLanguageRef.value = preference;
-  localStorage.setItem(STORAGE_KEY, preference);
+  try {
+    localStorage.setItem(STORAGE_KEY, preference);
+  } catch {
+    // localStorage may be unavailable (private mode); the choice still applies for this session.
+  }
   const mlMap = getMapOrNull();
   if (mlMap) applyMapLabelLanguage(mlMap, preference);
 }

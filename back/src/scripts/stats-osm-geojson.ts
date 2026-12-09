@@ -9,9 +9,6 @@
  * The diff answers "what would importing this extract change?" without running the import.
  * Features sharing an external id are collapsed the way the upsert collapses them, so counts are
  * comparable to table rows.
- *
- * country_code is assigned by a spatial lookup during import and has no GeoJSON counterpart, so the
- * country distribution is left empty here and omitted from the diff rather than reported as lost.
  */
 
 import * as fs from "node:fs";
@@ -19,7 +16,8 @@ import * as path from "node:path";
 import { sql } from "drizzle-orm";
 import { printDiff, printSnapshot, type Distribution, type Snapshot } from "./osmStats";
 import { logOsmEvent } from "./osmLog";
-import { centroid, deriveSourceUrl, extractTags, mapTimelineStatus } from "./osmDerive";
+import { deriveSourceUrl } from "@shared/projectProperties";
+import { centroid, extractTags, mapTimelineStatus } from "./osmDerive";
 
 const GEOJSON_PATHS = [
   path.join(process.cwd(), "scripts/osm-extract/planet-latest_proposed_linear.geojson"),
@@ -190,18 +188,12 @@ function collectGeojsonSnapshot(): Snapshot {
   return {
     timestamp: new Date().toISOString(),
     total,
-    osm: total,
-    userSubmitted: 0,
-    detached: 0,
     projectShape: sortDesc(projectShape),
-    // Imported features are auto-approved; the extract carries no other approval state.
-    approvalStatus: { approved: total },
     timelineStatus: sortDesc(timelineStatus),
     tags: sortDesc(tags),
     tagsPerProject: Object.fromEntries(
       Object.entries(tagsPerProject).sort((a, b) => Number(a[0]) - Number(b[0])),
     ),
-    countries: {},
     importSources: { osm_world: total },
     completeness: {
       name: hasName,
@@ -219,15 +211,10 @@ async function main() {
 
   if (mode === "diff") {
     const { collectSnapshot: collectDbSnapshot } = await import("./stats-osm");
-    // Restrict the baseline to the rows this extract can account for. User submissions live in the
-    // same table but no import touches them, so counting them would report them as losses.
     const before = await collectDbSnapshot(
       sql`import_source_id = (SELECT id FROM import_sources WHERE slug = 'osm_world')`,
     );
     const after = collectGeojsonSnapshot();
-    // Countries have no GeoJSON counterpart; carry the table's through so the section reports no
-    // change instead of a total loss.
-    after.countries = before.countries;
     printDiff(before, after, "projects table (before) vs GeoJSON extract (after)");
     return;
   }

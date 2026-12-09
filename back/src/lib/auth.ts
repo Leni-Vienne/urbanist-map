@@ -1,21 +1,40 @@
-import { betterAuth, APIError } from "better-auth";
+import { betterAuth, APIError, type BetterAuthOptions } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
-import { captcha, genericOAuth } from "better-auth/plugins";
+import { genericOAuth } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { db } from "../database";
 import { users, oauthAccounts, sessions, authVerifications } from "../db/schema";
 import { config } from "../config";
 import { isAllowedCorsOrigin } from "./corsConfig";
-import { renderEmailTemplate } from "../email/templateRenderer";
-import { sendEmail } from "../services/emailService";
-import { registerSchema } from "../../../shared/validation/schemas";
+import { osmProvider, osmSandbox, osmWebsite } from "./osmServer";
 import { SYNTHETIC_EMAIL_DOMAIN } from "@shared/types";
 
-const frontendURL = process.env.FRONTEND_URL ?? "http://localhost:5173";
+const frontendURL = process.env.FRONTEND_URL ?? "http://127.0.0.1:5173";
+
+function getAuthBaseURL(): BetterAuthOptions["baseURL"] {
+  const apiURL = process.env.VITE_API_BASE_URL;
+  if (apiURL) return apiURL;
+  if (process.env.NODE_ENV !== "development") return frontendURL;
+
+  const frontend = new URL(frontendURL);
+  if (
+    frontend.protocol !== "http:" ||
+    (frontend.hostname !== "localhost" && frontend.hostname !== "127.0.0.1")
+  ) {
+    return frontendURL;
+  }
+
+  const port = frontend.port ? `:${frontend.port}` : "";
+  return {
+    allowedHosts: [`localhost${port}`, `127.0.0.1${port}`],
+    protocol: "http",
+    fallback: frontendURL,
+  };
+}
 
 export const auth = betterAuth({
   appName: "Urbanist Map",
-  baseURL: process.env.VITE_API_BASE_URL || frontendURL,
+  baseURL: getAuthBaseURL(),
   secret: config.COOKIE_SECRET,
   database: drizzleAdapter(db, {
     provider: "pg",
@@ -36,12 +55,11 @@ export const auth = betterAuth({
     window: 60,
     max: 100,
     customRules: {
-      "/sign-in/email": { window: 60, max: 10 },
-      "/sign-up/email": { window: 3600, max: 5 },
-      "/request-password-reset": { window: 3600, max: 5 },
+      "/sign-in/social": { window: 60, max: 10 },
     },
   },
   advanced: {
+    cookiePrefix: osmSandbox ? "urbanist-osm-sandbox" : undefined,
     database: { generateId: () => crypto.randomUUID() },
     defaultCookieAttributes: {
       httpOnly: true,
@@ -60,49 +78,23 @@ export const auth = betterAuth({
     fields: { providerId: "provider", accountId: "providerAccountId" },
     encryptOAuthTokens: true,
     storeStateStrategy: "database",
-    accountLinking: { enabled: true, trustedProviders: [] },
-  },
-  emailAndPassword: {
-    enabled: true,
-    requireEmailVerification: true,
-    revokeSessionsOnPasswordReset: true,
-    password: {
-      hash: (password) => Bun.password.hash(password),
-      verify: ({ hash, password }) => Bun.password.verify(password, hash),
-    },
-    async sendResetPassword({ user, url }) {
-      const message = await renderEmailTemplate("passwordReset", { resetUrl: url });
-      await sendEmail(user.email, message.subject, message.html);
-    },
-  },
-  emailVerification: {
-    sendOnSignUp: true,
-    sendOnSignIn: true,
-    autoSignInAfterVerification: true,
-    async sendVerificationEmail({ user, token }) {
-      const verificationUrl = `${frontendURL}/verify?token=${encodeURIComponent(token)}`;
-      const message = await renderEmailTemplate("verification", { verificationUrl });
-      await sendEmail(user.email, message.subject, message.html);
-    },
+    accountLinking: { enabled: false },
   },
   onAPIError: { errorURL: `${frontendURL}/` },
-  socialProviders: {
-    google: {
-      clientId: process.env.GOOGLE_CLIENT_ID ?? process.env.VITE_GOOGLE_CLIENT_ID ?? "",
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
-    },
-  },
   plugins: [
     genericOAuth({
       config: [
         {
-          providerId: "osm",
-          clientId: process.env.OSM_CLIENT_ID ?? "",
-          clientSecret: process.env.OSM_CLIENT_SECRET,
-          authorizationUrl: "https://www.openstreetmap.org/oauth2/authorize",
-          tokenUrl: "https://www.openstreetmap.org/oauth2/token",
-          userInfoUrl: "https://www.openstreetmap.org/oauth2/userinfo",
-          scopes: ["openid"],
+          providerId: osmProvider,
+          clientId:
+            (osmSandbox ? process.env.OSM_SANDBOX_CLIENT_ID : process.env.OSM_CLIENT_ID) ?? "",
+          clientSecret: osmSandbox
+            ? process.env.OSM_SANDBOX_CLIENT_SECRET
+            : process.env.OSM_CLIENT_SECRET,
+          authorizationUrl: `${osmWebsite}/oauth2/authorize`,
+          tokenUrl: `${osmWebsite}/oauth2/token`,
+          userInfoUrl: `${osmWebsite}/oauth2/userinfo`,
+          scopes: ["openid", "write_api"],
           pkce: true,
           accountSubject: ({ profile }) => String(profile.sub),
           mapProfileToUser(profile) {
@@ -114,43 +106,23 @@ export const auth = betterAuth({
                 typeof profile.preferred_username === "string"
                   ? profile.preferred_username
                   : `osm_${profile.sub}`,
-              email: `osm-${profile.sub}@${SYNTHETIC_EMAIL_DOMAIN}`,
+              email: `${osmProvider}-${profile.sub}@${SYNTHETIC_EMAIL_DOMAIN}`,
               emailVerified: true,
             };
           },
         },
       ],
     }),
-    ...(process.env.TURNSTILE_SECRET_KEY
-      ? [
-          captcha({
-            provider: "cloudflare-turnstile",
-            secretKey: process.env.TURNSTILE_SECRET_KEY,
-            endpoints: ["/sign-up/email"],
-          }),
-        ]
-      : []),
   ],
   databaseHooks: {
     user: {
       create: {
-        async before(user, context) {
-          const isEmailSignUp = context?.path === "/sign-up/email";
-          if (isEmailSignUp) {
-            const validation = registerSchema.shape.username.safeParse(user.name);
-            if (!validation.success)
-              throw new APIError("BAD_REQUEST", { message: validation.error.issues[0]?.message });
-          }
+        async before(user) {
           const [existing] = await db
             .select({ id: users.id })
             .from(users)
             .where(eq(users.username, user.name));
           if (!existing) return;
-          if (isEmailSignUp)
-            throw new APIError("CONFLICT", {
-              code: "USERNAME_TAKEN",
-              message: "auth.error.usernameTaken",
-            });
           // Display names remain unique; provider identity is always the stable subject.
           // Better Auth accepts both no return (keep the user) and a patch (change it).
           // oxlint-disable-next-line typescript/consistent-return
@@ -173,7 +145,7 @@ export const auth = betterAuth({
           if (!user || user.banned)
             throw new APIError("FORBIDDEN", {
               code: "USER_BANNED",
-              message: "auth.error.invalidCredentials",
+              message: "This Urbanist Map account is blocked.",
             });
         },
       },

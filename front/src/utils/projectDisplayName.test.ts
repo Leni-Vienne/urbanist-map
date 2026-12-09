@@ -8,7 +8,6 @@ test("uses the current locale for unnamed OSM projects, including during a langu
   const { global: i18n } = createI18n({ legacy: false, locale: "en", messages: { en, fr } });
   const project = {
     name: null,
-    importSource: { type: "osm" },
     externalProperties: { construction: "light_rail" },
   };
 
@@ -36,6 +35,6 @@ test("uses the current locale for unnamed OSM projects, including during a langu
       i18n,
     ),
   ).toBe("Projet OpenStreetMap");
-  expect(getProjectDisplayName({ name: null }, i18n)).toBe("Projet sans nom");
+  expect(getProjectDisplayName(null, i18n)).toBe("Projet sans nom");
   expect(getProjectDisplayName({ ...project, name: "Central Line" }, i18n)).toBe("Central Line");
 });

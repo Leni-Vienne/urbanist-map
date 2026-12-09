@@ -11,8 +11,7 @@ export interface RenderImagePinData {
   color: string;
 }
 
-// Visible shapes carry an explicit project center, so their pins survive center-point
-// clustering. Point-only projects still use individual points, never a cluster representative.
+// Render pins use point coordinates for dots and the stored project center for shapes.
 export function decodeRenderImagePin(
   feature: Pick<GeoJSONFeature, "geometry" | "properties"> & { id?: string | number },
 ): RenderImagePinData | null {
@@ -39,13 +38,12 @@ export function decodeRenderImagePin(
     !Number.isFinite(lat)
   )
     return null;
-  const pending = props.render_status !== undefined && props.render_status !== "approved";
   return {
     projectId: String(projectId),
     name: typeof props.name === "string" ? props.name : null,
     coordinates: [lng, lat],
-    thumbnailUrl: buildThumbnailUrl(filename, pending),
-    imageUrl: buildImageUrl(filename, pending),
+    thumbnailUrl: buildThumbnailUrl(filename),
+    imageUrl: buildImageUrl(filename),
     color: PROJECT_TAGS.find((tag) => tag.slug === props.first_tag)?.color ?? "#7ea2b7",
   };
 }

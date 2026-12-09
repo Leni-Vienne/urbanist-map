@@ -2,12 +2,11 @@ import { db } from "../database";
 import {
   sessions,
   authVerifications,
-  users,
-  projects,
+  archivedProjectImages,
   overlays,
   uploadedFiles,
 } from "../db/schema";
-import { lt, and, eq, isNull, inArray, or } from "drizzle-orm";
+import { lt, and, eq, isNull, inArray, sql } from "drizzle-orm";
 import { deleteImagesEverywhere } from "../lib/imageCleanup";
 import { logger } from "./logger";
 
@@ -34,12 +33,12 @@ export async function deleteUnclaimedImage(
       .from(uploadedFiles)
       .where(eq(uploadedFiles.filename, filename))
       .for("update");
-    const [claimed] = await tx
-      .select({ id: overlays.id })
-      .from(overlays)
-      .where(eq(overlays.filename, filename))
-      .limit(1);
-    if (claimed) return false;
+    const [row] = await tx.execute<{ claimed: boolean }>(sql`
+      SELECT EXISTS (SELECT 1 FROM ${overlays} WHERE ${overlays.filename} = ${filename})
+          OR EXISTS (SELECT 1 FROM ${archivedProjectImages} WHERE ${archivedProjectImages.filename} = ${filename})
+          AS claimed
+    `);
+    if (row?.claimed) return false;
     await removeFiles(filename);
     await tx.delete(uploadedFiles).where(eq(uploadedFiles.filename, filename));
     return true;
@@ -55,7 +54,14 @@ async function reapOrphanedUploads(): Promise<number> {
     .select({ filename: uploadedFiles.filename })
     .from(uploadedFiles)
     .leftJoin(overlays, eq(overlays.filename, uploadedFiles.filename))
-    .where(and(lt(uploadedFiles.createdAt, cutoff), isNull(overlays.id)));
+    .leftJoin(archivedProjectImages, eq(archivedProjectImages.filename, uploadedFiles.filename))
+    .where(
+      and(
+        lt(uploadedFiles.createdAt, cutoff),
+        isNull(overlays.id),
+        isNull(archivedProjectImages.id),
+      ),
+    );
 
   let reaped = 0;
   for (const orphan of orphans) {
@@ -71,27 +77,10 @@ async function reapOrphanedUploads(): Promise<number> {
 }
 
 export async function pruneReviewedSubmissions(cutoff: Date): Promise<void> {
-  const removedImages = await db.transaction(async (tx) => {
-    // Lock the parents so a resubmission cannot race their cascading deletion. Collect the
-    // child filenames before deleting projects, including children removed by that cascade.
-    const expiredProjects = await tx
-      .select({ id: projects.id })
-      .from(projects)
-      .where(and(eq(projects.status, "rejected"), lt(projects.updatedAt, cutoff)))
-      .for("update");
-    const expiredProjectIds = expiredProjects.map((project) => project.id);
-    const expiredImages = and(
-      inArray(overlays.status, ["rejected", "replaced"]),
-      lt(overlays.updatedAt, cutoff),
-    );
-    const removed = await tx
-      .delete(overlays)
-      .where(or(expiredImages, inArray(overlays.projectId, expiredProjectIds)))
-      .returning({ filename: overlays.filename });
-    await tx.delete(projects).where(inArray(projects.id, expiredProjectIds));
-    return removed;
-  });
-
+  const removedImages = await db
+    .delete(overlays)
+    .where(and(inArray(overlays.status, ["rejected", "replaced"]), lt(overlays.updatedAt, cutoff)))
+    .returning({ filename: overlays.filename });
   for (const image of removedImages) {
     try {
       await deleteUnclaimedImage(image.filename);
@@ -124,21 +113,11 @@ async function runCleanup() {
 
     await db.delete(authVerifications).where(lt(authVerifications.expiresAt, new Date()));
 
-    // 2. Clean up unverified users older than 24 hours
-    // Short window to prevent email squatting - users can re-register if they miss it
-    const oneDayAgo = new Date();
-    oneDayAgo.setHours(oneDayAgo.getHours() - 24);
-
-    const deletedUsers = await db
-      .delete(users)
-      .where(and(eq(users.emailVerified, false), lt(users.createdAt, oneDayAgo)));
-
-    // 3. Expire rejected/replaced submissions and their full images and thumbnails together.
     const reviewedCutoff = new Date();
     reviewedCutoff.setDate(reviewedCutoff.getDate() - REVIEWED_RETENTION_DAYS);
     await pruneReviewedSubmissions(reviewedCutoff);
 
-    // 4. Delete abandoned uploads and finish file cleanup for rows removed above.
+    // Delete abandoned uploads and finish file cleanup for rows removed above.
     const reapedUploads = await reapOrphanedUploads();
 
     logger.info(
@@ -146,7 +125,6 @@ async function runCleanup() {
         timestamp: new Date().toISOString(),
         sessions: deletedSessions,
         orphanedUploads: reapedUploads,
-        unverifiedUsers: deletedUsers,
       },
       "Cleanup complete",
     );

@@ -1,42 +1,16 @@
 ﻿<template>
-  <div class="flex items-center justify-center h-full p-8">
-    <div class="text-center max-w-75 flex flex-col items-center gap-4">
-      <i class="pi pi-map text-5xl text-primary-color"></i>
-      <div>
-        <h3 class="text-lg font-semibold mb-2 text-color">
-          {{ $t("contribute.guest.title") }}
-        </h3>
-        <p class="text-muted-color text-sm leading-relaxed">
-          {{ $t("contribute.guest.description") }}
-        </p>
-      </div>
-      <div class="flex flex-col gap-2 w-full mt-2">
-        <Button
-          :label="$t('contribute.guest.createAccount')"
-          severity="primary"
-          @click="openSignUp"
-        />
-        <Button
-          :label="$t('contribute.guest.signIn')"
-          severity="secondary"
-          variant="outlined"
-          @click="openSignIn"
-        />
+  <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-4">
+    <div class="m-auto text-center max-w-75 flex flex-col items-center gap-4">
+      <p class="text-muted-color text-sm leading-relaxed">
+        {{ $t("contribute.guest.description") }}
+      </p>
+      <div class="w-full">
+        <OsmSignInButton return-to="contribute" />
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { useUiStore } from "@/stores/uiStore";
-
-const uiStore = useUiStore();
-
-function openSignUp() {
-  uiStore.openAuthModal("signup");
-}
-
-function openSignIn() {
-  uiStore.openAuthModal("login");
-}
+import OsmSignInButton from "@/components/auth/OsmSignInButton.vue";
 </script>

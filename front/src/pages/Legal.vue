@@ -30,10 +30,7 @@
             {{ t("pages.legal.dataCollection.username") }}
           </li>
           <li class="mb-1 text-muted-color leading-relaxed">
-            {{ t("pages.legal.dataCollection.email") }}
-          </li>
-          <li class="mb-1 text-muted-color leading-relaxed">
-            {{ t("pages.legal.dataCollection.password") }}
+            {{ t("pages.legal.dataCollection.emailNotifications") }}
           </li>
           <li class="mb-1 text-muted-color leading-relaxed">
             {{ t("pages.legal.dataCollection.ipAddresses") }}
@@ -98,14 +95,14 @@
         </p>
         <ul class="my-2 pl-6">
           <li class="mb-1 text-muted-color leading-relaxed">
-            <strong>Google OAuth:</strong>
-            {{ t("pages.legal.thirdParty.google") }}
+            <strong>OpenStreetMap:</strong>
+            {{ t("pages.legal.thirdParty.osm") }}
             <a
-              href="https://policies.google.com/privacy"
+              href="https://osmfoundation.org/wiki/Privacy_Policy"
               target="_blank"
               rel="noopener noreferrer"
               class="text-primary-color"
-              >{{ t("pages.legal.thirdParty.googleLink") }}</a
+              >{{ t("pages.legal.thirdParty.osmLink") }}</a
             >
           </li>
           <li class="mb-1 text-muted-color leading-relaxed">

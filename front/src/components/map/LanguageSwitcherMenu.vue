@@ -37,7 +37,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onScopeDispose, ref } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import SettingsMenuRow from "@/components/map/SettingsMenuRow.vue";
 import {
@@ -55,10 +55,6 @@ const languagePopover = ref<{
 } | null>(null);
 const loadingLocale = ref<Locale | null>(null);
 const isLoading = computed(() => loadingLocale.value !== null);
-
-onScopeDispose(() => {
-  loadingLocale.value = null;
-});
 
 function toggleMenu(event: Event) {
   languagePopover.value?.toggle(event);

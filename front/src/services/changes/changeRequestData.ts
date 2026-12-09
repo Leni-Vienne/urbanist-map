@@ -1,35 +1,23 @@
-import * as z from "zod";
-import { GeoJSONGeometryCollectionSchema } from "zod-geojson";
-import { CHANGE_REQUEST_FIELDS } from "@shared/validation/schemas";
 import type { PendingChangeRequest, PendingChangeRequestWire } from "@/types/index";
-
-// Imported by data loaders on demand, so validation stays out of the initial map bundle.
-const changeFieldSchema = z.enum(CHANGE_REQUEST_FIELDS);
-const changeGeometrySchema = GeoJSONGeometryCollectionSchema.nullable();
+import { overlayChangeFieldSchema } from "@shared/validation/schemas";
 
 export function changeRequestsFromWire(rows: PendingChangeRequestWire[]): PendingChangeRequest[] {
   const requests: PendingChangeRequest[] = [];
   for (const data of rows) {
-    const field = changeFieldSchema.safeParse(data.fieldName);
-    if (!field.success) {
-      console.warn("Ignoring change request with unsupported field", data.id, data.fieldName);
-      continue;
-    }
-
-    const fieldName = field.data;
-    if (fieldName !== "geometry") {
-      requests.push({ ...data, fieldName });
-      continue;
-    }
-
-    const oldValue = changeGeometrySchema.safeParse(data.oldValue);
-    const newValue = changeGeometrySchema.safeParse(data.newValue);
-    requests.push({
-      ...data,
-      fieldName,
-      oldValue: oldValue.success ? oldValue.data : undefined,
-      newValue: newValue.success ? newValue.data : undefined,
-    });
+    const { entityType } = data;
+    if (entityType !== "overlay") continue;
+    const field = overlayChangeFieldSchema.safeParse(data.fieldName);
+    if (field.success) requests.push({ ...data, entityType, fieldName: field.data });
   }
   return requests;
+}
+
+export function groupImageRequests(requests: PendingChangeRequest[]) {
+  const groups = new Map<string, PendingChangeRequest[]>();
+  for (const request of requests) {
+    const group = groups.get(request.entityId);
+    if (group) group.push(request);
+    else groups.set(request.entityId, [request]);
+  }
+  return groups;
 }

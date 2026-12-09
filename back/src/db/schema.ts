@@ -1,5 +1,6 @@
 import {
   pgTable,
+  check,
   uuid,
   text,
   timestamp,
@@ -16,7 +17,6 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { DatePrecision } from "@shared/types/flexibleDate";
 import { APPROVAL_STATUS_VALUES, type TimelineStatus } from "@shared/types/project";
 import { jsonObject } from "./jsonObject";
 
@@ -105,7 +105,6 @@ export const users = pgTable("users", {
   username: text("username").unique(),
   image: text("image"),
   role: text("role").default("user"), // Role can be 'user', 'admin', etc.
-  moderatedCountries: text("moderated_countries").array(), // Array of ISO 3-letter country codes this moderator can moderate.
   emailVerified: boolean("email_verified").default(false).notNull(),
   // Moderation stats for spam prevention - tracks approval/rejection counts across all entity types
   approvedCount: integer("approved_count").default(0).notNull(),
@@ -193,56 +192,22 @@ export const projects = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     name: text("name"), // Nullable: OSM-imported projects may lack a name
     slug: text("slug").unique(), // Nullable: generated from name
-    description: text("description"),
-    status: approvalStatusEnum("status").default("pending").notNull(),
-    ownerId: uuid("owner_id").references(() => users.id, {
-      onDelete: "set null",
-      onUpdate: "cascade",
-    }),
-    countryCode: char("country_code", { length: 3 }).notNull(), // 3 letter country code, resolved server-side from the nearest admin boundary on creation.
     // Timeline status - project lifecycle stage
     timelineStatus: text("timeline_status").$type<TimelineStatus>().default("proposed").notNull(),
-    // Import source tracking - NULL for user-submitted projects
-    importSourceId: uuid("import_source_id").references(() => importSources.id, {
-      onDelete: "set null",
-      onUpdate: "cascade",
-    }),
-    externalId: text("external_id"), // Namespaced ID from source (e.g., "relation/123456", "way/789")
-    // Raw properties from source (OSM tags, etc.): an open key set, values whatever the source emitted.
+    importSourceId: uuid("import_source_id")
+      .notNull()
+      .references(() => importSources.id),
+    externalId: text("external_id").notNull(),
     externalProperties: jsonObject("external_properties"),
     externalLastModified: timestamp("external_last_modified", { withTimezone: true }), // When source data was last modified (e.g., osm_last_modified)
     externalRevision: text("external_revision"),
     lastImportedAt: timestamp("last_imported_at", { withTimezone: true }), // For pruning stale imports
-    sourceUrl: text("source_url"),
-    proposalDate: timestamp("proposal_date", { withTimezone: true }),
-    proposalDatePrecision: text("proposal_date_precision").$type<DatePrecision | null>(),
-    startDate: timestamp("start_date", { withTimezone: true }),
-    startDatePrecision: text("start_date_precision").$type<DatePrecision | null>(),
-    endDate: timestamp("end_date", { withTimezone: true }),
-    endDatePrecision: text("end_date_precision").$type<DatePrecision | null>(),
-    // Center coordinate for all projects - used as marker position when no images exist
-    lat: doublePrecision("lat"),
-    lng: doublePrecision("lng"),
     // srid omitted (see overlays.centroid): values are SRID 4326, column typmod is unconstrained.
-    centerCoordinate: geometry("center_coordinate", { type: "point", mode: "xy" }), // PostGIS point for spatial queries (computed from lat/lng)
-    geometry: geometryCollectionType("geometry"), // PostGIS GeometryCollection for project shapes (lines + polygons)
-    geometrySizeM: doublePrecision("geometry_size_m"), // Shape extent in meters: traced length or perimeter, capped by the bounding box. Null = no geometry.
+    centerCoordinate: geometry("center_coordinate", { type: "point", mode: "xy" }).notNull(),
+    geometry: geometryCollectionType("geometry").notNull(), // PostGIS GeometryCollection for project shapes (lines + polygons)
+    geometrySizeM: doublePrecision("geometry_size_m"), // Shape extent in meters: traced length or perimeter, capped by the bounding box. Computed after import.
     tags: text("tags").array(), // Project category tags (e.g. 'tram', 'rail', 'bike')
-    version: integer("version").default(1).notNull(), // Version for optimistic locking during moderation
-    rejectionReason: text("rejection_reason"), // Moderator-selected reason when rejecting (NULL for approved/pending)
-    adminBoundaryId: text("admin_boundary_id").references(
-      (): AnyPgColumn => adminBoundaries.osmId,
-      {
-        onDelete: "set null",
-        onUpdate: "cascade",
-      },
-    ), // Boundary (osm_id) holding the majority of the project's shape; city/state/country derived via its parent chain
-    detachedAt: timestamp("detached_at", { withTimezone: true }), // Set when OSM source was deleted/redrawn and project had overlays; import link is severed
-    importLockedAt: timestamp("import_locked_at", { withTimezone: true }), // Set when a user edit is approved on an imported project; the OSM import must not overwrite its fields
-    // Materialized curation filter for SEO: true when the project is approved AND named AND has
-    // visual content (an approved overlay, or an external wikidata/image tag). Drives both the
-    // sitemap source and the per-page noindex decision. Refreshed in bulk after the OSM import and
-    // per-project on moderation approval (see db/indexable.ts); never set by the request path.
+    inProjectIndex: boolean("in_project_index").default(true).notNull(),
     indexable: boolean("indexable").default(false).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
@@ -251,51 +216,37 @@ export const projects = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
-    // Partial: only non-approved rows are ever looked up by status; approved is the 99.99% bulk and always seq-scanned
-    index("idx_projects_status")
-      .on(table.status)
-      .where(sql`${table.status} <> 'approved'`),
-    // Partial: owner_id is non-null for a tiny fraction of rows; queries always filter by a specific owner
-    index("idx_projects_owner_id")
-      .on(table.ownerId)
-      .where(sql`${table.ownerId} IS NOT NULL`),
+    check("projects_external_id_present", sql`btrim(${table.externalId}) <> ''`),
+    check(
+      "projects_shape_present",
+      sql`NOT ST_IsEmpty(${table.geometry}) AND ST_Dimension(${table.geometry}) >= 1`,
+    ),
     index("idx_projects_timeline_status").on(table.timelineStatus),
     index("idx_projects_external_id").on(table.externalId),
     index("idx_projects_last_imported").on(table.lastImportedAt),
     index("idx_projects_external_last_modified").on(table.externalLastModified), // For filtering stale imported data
-    index("idx_projects_feed_imported_recency")
-      .on(sql`COALESCE(${table.externalLastModified}, ${table.updatedAt})`, table.id)
-      .where(
-        sql`${table.status} = 'approved' AND ${table.importSourceId} IS NOT NULL AND ${table.importLockedAt} IS NULL`,
-      ),
-    index("idx_projects_feed_direct_recency")
-      .on(
-        sql`(CASE WHEN ${table.importLockedAt} IS NOT NULL THEN ${table.updatedAt} ELSE COALESCE(${table.externalLastModified}, ${table.updatedAt}) END)`,
-        table.id,
-      )
-      .where(
-        sql`${table.status} = 'approved' AND (${table.importSourceId} IS NULL OR ${table.importLockedAt} IS NOT NULL)`,
-      ),
-    index("idx_projects_admin_boundary").on(table.adminBoundaryId),
+    index("idx_projects_feed_recency").on(
+      sql`COALESCE(${table.externalLastModified}, ${table.updatedAt})`,
+      table.id,
+    ),
     // Partial: the sitemap and SEO lookups only ever scan indexable rows (~4.5k of ~500k).
     index("idx_projects_indexable")
       .on(table.slug)
       .where(sql`${table.indexable} = true`),
     index("idx_projects_center_coordinate").using("gist", table.centerCoordinate),
     index("idx_projects_geometry").using("gist", table.geometry),
-    // Low-zoom tiles query only approved geometries above these size thresholds.
+    // Low-zoom tiles query geometries above these size thresholds.
     index("idx_projects_geometry_100k")
       .using("gist", table.geometry)
-      .where(sql`${table.geometrySizeM} >= 100000 AND ${table.status} = 'approved'`),
+      .where(sql`${table.geometrySizeM} >= 100000`),
     index("idx_projects_geometry_50k")
       .using("gist", table.geometry)
-      .where(sql`${table.geometrySizeM} >= 50000 AND ${table.status} = 'approved'`),
+      .where(sql`${table.geometrySizeM} >= 50000`),
     index("idx_projects_geometry_10k")
       .using("gist", table.geometry)
-      .where(sql`${table.geometrySizeM} >= 10000 AND ${table.status} = 'approved'`),
+      .where(sql`${table.geometrySizeM} >= 10000`),
     index("idx_projects_tags").using("gin", table.tags),
     // Unique constraint for external data - prevents duplicate imports from same source
-    // Note: PostgreSQL allows multiple (NULL, NULL) rows since NULL != NULL in unique constraints
     uniqueIndex("idx_projects_source_external").on(table.importSourceId, table.externalId),
   ],
 );
@@ -307,10 +258,9 @@ export const overlays = pgTable(
     filename: text("filename").notNull(),
     caption: text("caption"),
     status: approvalStatusEnum("status").default("pending").notNull(),
-    projectId: uuid("project_id").references(() => projects.id, {
-      onDelete: "cascade",
-      onUpdate: "cascade",
-    }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onUpdate: "cascade" }),
     authorId: uuid("author_id").references(() => users.id, {
       onDelete: "set null",
       onUpdate: "cascade",
@@ -344,7 +294,23 @@ export const overlays = pgTable(
     index("idx_overlays_replaces").on(table.replacesOverlayId),
     index("idx_overlays_kind").on(table.kind),
     index("idx_overlays_corners").using("gist", table.corners),
+    uniqueIndex("idx_overlays_active_render_per_project")
+      .on(table.projectId, table.status)
+      .where(sql`${table.kind} = 'render' AND ${table.status} IN ('approved', 'pending')`),
   ],
+);
+
+export const archivedProjectImages = pgTable(
+  "archived_project_images",
+  {
+    id: uuid("id").primaryKey(),
+    filename: text("filename").notNull(),
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    originalProject: jsonb("original_project").notNull(),
+    image: jsonb("image").notNull(),
+    archivedAt: timestamp("archived_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("idx_archived_project_images_filename").on(table.filename)],
 );
 
 // Administrative boundaries (country/state/city/neighborhood) imported from OSM.
@@ -511,10 +477,7 @@ export const userReports = pgTable(
 
 // Tombstones for hard-deleted projects, written by the OSM prune step immediately before deletion.
 // A minimal record (not a full copy) so the SEO route can answer HTTP 410 for a public URL whose
-// project is gone, and the SPA can still center the map on the last known location. Indexability
-// does not gate preservation: a public URL may have been shared even when noindex. Soft-detached
-// projects keep their row and never get a tombstone. Because slugs are deterministic, a reappearing
-// OSM feature regenerates the same slug; the live row then wins (the resolver checks projects first).
+// project is gone, and the SPA can center the map on the last known location.
 export const deletedProjects = pgTable(
   "deleted_projects",
   {

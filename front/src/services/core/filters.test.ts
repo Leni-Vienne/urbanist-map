@@ -7,7 +7,6 @@ import {
   selectedNameFilter,
   selectedProjectTags,
   selectedStatusFilters,
-  showOnlyWithImages,
   sizeSliderPositions,
   toggleNameFilter,
   UNTAGGED_PROJECT_FILTER,
@@ -20,7 +19,6 @@ const project: FilterableProject = {
   name: "Metro",
   geometrySizeM: 1000,
   lastModifiedMs: 2000,
-  hasImage: true,
 };
 
 afterEach(() => {
@@ -29,12 +27,11 @@ afterEach(() => {
   selectedNameFilter.value = null;
   sizeSliderPositions.value = [0, 100];
   dateSliderPositions.value = [0, DATE_SLIDER_MAX];
-  showOnlyWithImages.value = false;
 });
 
 describe("matchesProjectFilters", () => {
   test("matches every project when no filter is active", () => {
-    expect(matchesProjectFilters({ hasImage: false })).toBeTrue();
+    expect(matchesProjectFilters({})).toBeTrue();
   });
 
   test("uses OR within tag selections", () => {
@@ -72,11 +69,5 @@ describe("matchesProjectFilters", () => {
     dateSliderPositions.value = [50, DATE_SLIDER_MAX];
     expect(matchesProjectFilters({ ...project, lastModifiedMs: Number.NaN })).toBeFalse();
     expect(matchesProjectFilters({ ...project, lastModifiedMs: posToMs(75) })).toBeTrue();
-  });
-
-  test("requires an image only when requested", () => {
-    showOnlyWithImages.value = true;
-    expect(matchesProjectFilters({ ...project, hasImage: false })).toBeFalse();
-    expect(matchesProjectFilters(project)).toBeTrue();
   });
 });

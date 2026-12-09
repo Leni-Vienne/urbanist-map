@@ -1,60 +1,34 @@
 import { adminProcedure, router } from "../trpc";
 import { projects, overlays, users } from "../db/schema";
-import { eq, sql, and, inArray } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "../database";
-import { captureProjectMapState } from "../db/projectMapState";
-import { reconcileProjectChanges } from "../services/projectEffects";
-import { deleteUnclaimedImage } from "../services/cleanupService";
 import { TRPCError } from "@trpc/server";
 import * as z from "zod";
-import { countryNameSql } from "../db/helpers";
+import { mapImageCaption } from "../db/helpers";
 
 // Admin-only router for managing users and their content
 // All endpoints require admin role
 
-async function loadCountryDetails(userId: string, countryCode: string) {
-  const countryProjects = await db
-    .select({
-      id: projects.id,
-      name: projects.name,
-      status: projects.status,
-      createdAt: projects.createdAt,
-    })
-    .from(projects)
-    .where(and(eq(projects.countryCode, countryCode), eq(projects.ownerId, userId)));
-
-  const projectIds = countryProjects.map((p) => p.id);
-  if (projectIds.length === 0) {
-    return { projects: countryProjects, overlays: [] };
-  }
-
-  const countryOverlays = await db
+async function loadUserImages(userId: string) {
+  return db
     .select({
       id: overlays.id,
       filename: overlays.filename,
-      caption: overlays.caption,
+      caption: mapImageCaption,
       status: overlays.status,
       createdAt: overlays.createdAt,
       projectId: overlays.projectId,
       projectName: projects.name,
     })
     .from(overlays)
-    .innerJoin(projects, eq(overlays.projectId, projects.id))
-    .where(inArray(overlays.projectId, projectIds));
-
-  return { projects: countryProjects, overlays: countryOverlays };
+    .leftJoin(projects, eq(overlays.projectId, projects.id))
+    .where(eq(overlays.authorId, userId))
+    .orderBy(desc(overlays.createdAt), desc(overlays.id));
 }
 
 export const adminRouter = router({
-  // Get user info and their contributions grouped by country
-  // Returns list of countries with project/overlay counts for lazy loading
   adminGetUserContributions: adminProcedure
-    .input(
-      z.object({
-        userId: z.uuid(),
-        countryCode: z.string().length(3).optional(), // If provided, load projects/overlays for this country
-      }),
-    )
+    .input(z.object({ userId: z.uuid() }))
     .query(async ({ input }) => {
       try {
         // Get user info
@@ -77,109 +51,13 @@ export const adminRouter = router({
           throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
         }
 
-        // Get countries with project/overlay counts for this user
-        const countrySummary = await db
-          .select({
-            countryCode: projects.countryCode,
-            countryName: countryNameSql,
-            projectCount: sql<number>`count(distinct ${projects.id})::int`,
-            overlayCount: sql<number>`count(distinct ${overlays.id})::int`,
-          })
-          .from(projects)
-          .leftJoin(overlays, eq(overlays.projectId, projects.id))
-          .where(eq(projects.ownerId, input.userId))
-          .groupBy(projects.countryCode)
-          .having(sql`count(distinct ${projects.id}) > 0 OR count(distinct ${overlays.id}) > 0`);
-
-        const countryDetails = input.countryCode
-          ? await loadCountryDetails(input.userId, input.countryCode)
-          : null;
-
-        return {
-          user,
-          countries: countrySummary,
-          countryDetails,
-        };
+        return { user, images: await loadUserImages(input.userId) };
       } catch (error) {
         console.error("Error fetching user contributions:", error);
         if (error instanceof TRPCError) throw error;
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Failed to fetch user contributions",
-        });
-      }
-    }),
-
-  // Admin-only endpoint to permanently delete a project and all its overlays
-  // This removes database records AND cleans up images from R2/local storage
-  deleteProject: adminProcedure
-    .input(
-      z.object({
-        projectId: z.uuid(),
-        reason: z.string().max(500).optional(), // Optional reason for audit
-      }),
-    )
-    .mutation(async ({ input, ctx }) => {
-      try {
-        // Get project with its overlays for cleanup
-        const projectData = await db
-          .select({
-            id: projects.id,
-            name: projects.name,
-            status: projects.status,
-            ownerId: projects.ownerId,
-          })
-          .from(projects)
-          .where(eq(projects.id, input.projectId))
-          .limit(1);
-
-        const project = projectData[0];
-
-        if (!project) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-        }
-
-        // Get all overlays for this project (for image cleanup)
-        const projectOverlays = await db
-          .select({
-            id: overlays.id,
-            filename: overlays.filename,
-            status: overlays.status,
-          })
-          .from(overlays)
-          .where(eq(overlays.projectId, input.projectId));
-
-        // Overlays first to satisfy the FK; both deletes must succeed or roll back together.
-        const before = await db.transaction(async (tx) => {
-          const state = await captureProjectMapState(tx, [input.projectId]);
-          if (projectOverlays.length > 0) {
-            await tx.delete(overlays).where(eq(overlays.projectId, input.projectId));
-          }
-          await tx.delete(projects).where(eq(projects.id, input.projectId));
-          return state;
-        });
-        await reconcileProjectChanges(before);
-
-        // Log deletion for audit trail
-        console.log(
-          `Admin ${ctx.user.id} deleted project ${input.projectId} "${project.name}" (${projectOverlays.length} overlays)${input.reason ? ` - Reason: ${input.reason}` : ""}`,
-        );
-
-        // Clean up overlay images
-        for (const overlay of projectOverlays) {
-          try {
-            await deleteUnclaimedImage(overlay.filename);
-          } catch (error) {
-            console.error(`Failed to delete images for overlay ${overlay.id}:`, error);
-            // Continue - don't fail if image cleanup fails
-          }
-        }
-      } catch (error) {
-        console.error("Error deleting project:", error);
-        if (error instanceof TRPCError) throw error;
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Failed to delete project",
         });
       }
     }),

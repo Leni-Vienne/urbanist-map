@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ADD COLUMN "in_project_index" boolean DEFAULT true NOT NULL;

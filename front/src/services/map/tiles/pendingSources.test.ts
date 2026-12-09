@@ -1,4 +1,4 @@
-import { useMapSessionStore } from "@/stores/mapSessionStore";
+import { useContributionStore } from "@/stores/contributionStore";
 import { afterAll, afterEach, expect, mock, spyOn, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
@@ -8,49 +8,16 @@ import { useProjectStore } from "@/stores/projectStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useFocusStore } from "@/stores/focusStore";
-import { createLocalProject } from "@/utils/typeFactories";
+import { projectFixture } from "@/testUtils/projectFixture";
 
-// Map rendering modules read the viewport media query at import; no DOM or map is mounted here.
-const originalStorage = globalThis.localStorage;
-const stored = new Map<string, string>();
-globalThis.localStorage = {
-  get length() {
-    return stored.size;
-  },
-  getItem: (key) => stored.get(key) ?? null,
-  setItem: (key, value) => {
-    stored.set(key, value);
-  },
-  removeItem: (key) => {
-    stored.delete(key);
-  },
-  clear: () => {
-    stored.clear();
-  },
-  key: (index) => [...stored.keys()][index] ?? null,
-};
-const originalMatchMedia = globalThis.matchMedia;
-globalThis.matchMedia = (media) =>
-  Object.assign(new EventTarget(), {
-    media,
-    matches: false,
-    onchange: null,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-  });
-const map = await import("@/services/core/map");
-const { watchPendingProjectSources } = await import("./pendingSources");
-const { syncSessionDataForMode } = await import("../viewportTriggers");
-globalThis.matchMedia = originalMatchMedia;
-globalThis.localStorage = originalStorage;
+import * as map from "@/services/core/map";
+import { PENDING_FOOTPRINTS_SOURCE, watchPendingFootprints } from "./pendingSources";
 
-const points = mock((_data: GeoJSON.FeatureCollection) => Promise.resolve());
-const shapes = mock((_data: GeoJSON.FeatureCollection) => Promise.resolve());
+const setFootprints = mock((_data: GeoJSON.FeatureCollection) => Promise.resolve());
 // Only source writes are simulated; no MapLibre renderer is constructed.
 const currentMap = spyOn(map, "getMapOrNull").mockReturnValue({
-  getSource: (id: string) => ({
-    setData: id === "pending-project-points-source" ? points : shapes,
-  }),
+  getSource: (id: string) =>
+    id === PENDING_FOOTPRINTS_SOURCE ? { setData: setFootprints } : undefined,
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion
 } as unknown as MaplibreMap);
 afterAll(() => {
@@ -59,77 +26,134 @@ afterAll(() => {
 let stop: (() => void) | null = null;
 afterEach(() => {
   stop?.();
-  useMapSessionStore().clearAllState();
-  points.mockClear();
-  shapes.mockClear();
+  useContributionStore().clearAllState();
+  setFootprints.mockClear();
 });
 
-test("source observer follows persisted session changes and catches up after disposal", async () => {
+test("pending footprints follow contribution placements and project metadata", async () => {
   setActivePinia(createPinia());
   useAuthStore().user = {
     id: "user",
     email: "user@example.com",
     username: "User",
     role: null,
-    moderatedCountries: [],
     emailVerified: true,
   };
-  useUiStore().setMode("edit");
+  useUiStore().selectTab("contribute");
   const projectStore = useProjectStore();
-  const project = {
-    ...createLocalProject({
-      id: "project",
-      lat: 48,
-      lng: 2,
-      externalProperties: { construction: "light_rail" },
-      importSource: { id: "osm", type: "osm", name: "OpenStreetMap", urlTemplate: null },
-    }),
-    status: "pending" as const,
-  };
+  const project = projectFixture({
+    id: "project",
+    lat: 48,
+    lng: 2,
+    externalProperties: { construction: "light_rail" },
+  });
   projectStore.upsertProjectSummary(project);
-  useMapSessionStore().snapshot = {
-    mode: "edit",
-    projectIds: [project.id],
-    overlayIds: [],
-  };
-  stop = watchPendingProjectSources();
-  function latestPoints() {
-    return points.mock.calls.at(-1)?.[0].features;
+  stop = watchPendingFootprints();
+  function latestFootprints() {
+    return setFootprints.mock.calls.at(-1)?.[0].features;
   }
-  expect(latestPoints()?.[0]?.properties).toMatchObject({
+  expect(latestFootprints()).toEqual([]);
+
+  const corners = [
+    { lat: 48, lng: 2 },
+    { lat: 48, lng: 2.001 },
+    { lat: 47.999, lng: 2.001 },
+    { lat: 47.999, lng: 2 },
+  ];
+  useOverlayStore().addLocalOverlay({
+    id: "image",
+    projectId: project.id,
+    status: null,
+    filename: "data:image/png;base64,aW1hZ2U=",
+    imageUrl: "data:image/png;base64,aW1hZ2U=",
+    baselineCorners: corners,
+    caption: null,
+    baselineCaption: null,
+  });
+  await nextTick();
+  expect(latestFootprints()?.[0]?.properties).toMatchObject({
+    id: "image",
+    project_id: project.id,
     name: "",
     construction: "light_rail",
-    import_source_type: "osm",
   });
 
-  // Membership stays fixed: a persisted receipt field still needs to refresh the source.
-  projectStore.updatePersistedProject(project.id, { name: "After", lng: 3 });
+  const image = {
+    id: "image",
+    kind: "map" as const,
+    status: "pending" as const,
+    projectId: project.id,
+    filename: "submitted.webp",
+    caption: "Submitted caption",
+    version: 1,
+    authorId: "user",
+    authorUsername: "User",
+    authorApprovedCount: 0,
+    authorRejectedCount: 0,
+    replacesOverlayId: null,
+    replacedByOverlayId: null,
+    rejectionReason: null,
+    updatedAt: new Date(0),
+    requests: [],
+    placement: { corners, createdAt: new Date(0), centroid: { lat: 48, lng: 2 }, ownPending: true },
+  };
+  const contributions = useContributionStore();
+  useOverlayStore().discardDraft(image.id);
+  contributions.applyImageUpdates({ [image.id]: image });
   await nextTick();
-  expect(latestPoints()?.[0]).toMatchObject({
-    geometry: { type: "Point", coordinates: [3, 48] },
+  expect(latestFootprints()?.[0]?.properties).toMatchObject({ id: image.id, status: "pending" });
+
+  // Membership stays fixed: a persisted receipt field still needs to refresh the source.
+  projectStore.upsertProjectSummary({ ...project, name: "After" });
+  await nextTick();
+  expect(latestFootprints()?.[0]).toMatchObject({
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [2, 48],
+          [2.001, 48],
+          [2.001, 47.999],
+          [2, 47.999],
+          [2, 48],
+        ],
+      ],
+    },
     properties: { name: "After" },
   });
 
   // An unrelated tile arrival must not send unchanged session GeoJSON again.
-  const pointsBeforeTile = points.mock.calls.at(-1)?.[0];
-  useOverlayStore().tileOverlays = {};
+  const beforeTile = setFootprints.mock.calls.at(-1)?.[0];
+  useOverlayStore().replaceTileOverlays(new Map());
   await nextTick();
-  expect(points.mock.calls.at(-1)?.[0]).toBe(pointsBeforeTile);
+  expect(setFootprints.mock.calls.at(-1)?.[0]).toBe(beforeTile);
 
   stop();
-  projectStore.updatePersistedProject(project.id, { name: "While unmounted" });
+  projectStore.upsertProjectSummary({ ...project, name: "While unmounted" });
   await nextTick();
-  expect(latestPoints()?.[0]?.properties?.name).toBe("After");
-  stop = watchPendingProjectSources();
-  expect(latestPoints()?.[0]?.properties?.name).toBe("While unmounted");
+  expect(latestFootprints()?.[0]?.properties?.name).toBe("After");
+  stop = watchPendingFootprints();
+  expect(latestFootprints()?.[0]?.properties?.name).toBe("While unmounted");
 
-  // Returning to view mode drops session sources while keeping the selected project open.
+  contributions.applyImageUpdates({
+    [image.id]: {
+      ...image,
+      version: image.version + 1,
+      status: "approved",
+      placement: { ...image.placement, ownPending: false },
+    },
+  });
+  await nextTick();
+  expect(latestFootprints()).toEqual([]);
+  expect(contributions.entries.find((row) => row.id === image.id)?.status).toBe("approved");
+
+  contributions.applyImageUpdates({ next: { ...image, id: "next" } });
+  await nextTick();
+  expect(latestFootprints()).toHaveLength(1);
   const focus = useFocusStore();
   focus.setSelectionTarget({ kind: "project", projectId: project.id });
-  useUiStore().setMode("view");
-  syncSessionDataForMode("view");
+  useUiStore().selectTab("explore");
   await nextTick();
   expect(focus.selectedProjectId).toBe(project.id);
-  expect(latestPoints()).toEqual([]);
-  expect(shapes.mock.calls.at(-1)?.[0].features).toEqual([]);
+  expect(latestFootprints()).toEqual([]);
 });

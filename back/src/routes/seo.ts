@@ -2,11 +2,18 @@ import { Hono, type TypedResponse } from "hono";
 import { eq, and, sql, desc } from "drizzle-orm";
 import { db } from "../database";
 import { projects, overlays, deletedProjects } from "../db/schema";
-import { resolveBoundaryPath } from "../db/boundaryAssignment";
+import { PROJECT_BOUNDS, PROJECT_COORDINATES, publicProjectCondition } from "../db/helpers";
+import { boundaryPathSql } from "../db/projectLocation";
 import { config } from "../config";
 import type { JsonObject } from "@shared/json";
-import type { SeoLocation, SeoProject, SeoProjectResponse } from "@shared/types/seo";
-import { localizedBoundaryName, selectBoundaryLevels } from "@shared/types/boundary";
+import { readProjectDates } from "@shared/projectDates";
+import { deriveSourceUrl, projectDescription } from "@shared/projectProperties";
+import type { SeoLocation, SeoProjectResponse } from "@shared/types/seo";
+import {
+  localizedBoundaryName,
+  selectBoundaryLevels,
+  type BoundaryPathEntry,
+} from "@shared/types/boundary";
 
 const siteOrigin = new URL(config.PUBLIC_SITE_URL).origin;
 
@@ -15,21 +22,12 @@ const siteOrigin = new URL(config.PUBLIC_SITE_URL).origin;
 // sitemap. Mounted before the session middleware so they never create a session.
 export const seoApp = new Hono();
 
-// Walk the admin-boundary chain to a human location string. Prefers the English name. Falls back to
-// the bare country code when the project has no assigned boundary (still common pending the boundary
-// assign pass).
-async function resolveLocationLabel(
-  adminBoundaryId: string | null,
-  countryCode: string | null,
-): Promise<SeoLocation> {
-  if (!adminBoundaryId) {
-    return { city: null, state: null, country: countryCode, label: countryCode };
-  }
-  const levels = selectBoundaryLevels(await resolveBoundaryPath(adminBoundaryId));
+function locationLabel(path: BoundaryPathEntry[]): SeoLocation {
+  const levels = selectBoundaryLevels(path);
   const city = localizedBoundaryName(levels.city, "en");
   const state = localizedBoundaryName(levels.state, "en");
-  const country = localizedBoundaryName(levels.country, "en") ?? countryCode;
-  const label = [city, state, country].filter(Boolean).join(", ") || countryCode;
+  const country = localizedBoundaryName(levels.country, "en");
+  const label = [city, state, country].filter(Boolean).join(", ") || null;
   return { city, state, country, label };
 }
 
@@ -79,80 +77,39 @@ seoApp.get("/seo/project/:slug", async (c): Promise<TypedResponse<SeoProjectResp
     const rows = await db
       .select({
         name: projects.name,
-        description: projects.description,
-        sourceUrl: projects.sourceUrl,
         slug: projects.slug,
         timelineStatus: projects.timelineStatus,
-        proposalDate: projects.proposalDate,
-        proposalDatePrecision: projects.proposalDatePrecision,
-        startDate: projects.startDate,
-        startDatePrecision: projects.startDatePrecision,
-        endDate: projects.endDate,
-        endDatePrecision: projects.endDatePrecision,
         tags: projects.tags,
         externalLastModified: projects.externalLastModified,
-        lat: projects.lat,
-        lng: projects.lng,
+        ...PROJECT_COORDINATES,
         indexable: projects.indexable,
-        adminBoundaryId: projects.adminBoundaryId,
-        countryCode: projects.countryCode,
+        boundaryPath: boundaryPathSql(),
         externalProperties: projects.externalProperties,
         id: projects.id,
-        geometryBboxMinLat: sql<
-          number | null
-        >`CASE WHEN ${projects.geometry} IS NOT NULL THEN ST_YMin(ST_Envelope(${projects.geometry})) ELSE NULL END`,
-        geometryBboxMaxLat: sql<
-          number | null
-        >`CASE WHEN ${projects.geometry} IS NOT NULL THEN ST_YMax(ST_Envelope(${projects.geometry})) ELSE NULL END`,
-        geometryBboxMinLng: sql<
-          number | null
-        >`CASE WHEN ${projects.geometry} IS NOT NULL THEN ST_XMin(ST_Envelope(${projects.geometry})) ELSE NULL END`,
-        geometryBboxMaxLng: sql<
-          number | null
-        >`CASE WHEN ${projects.geometry} IS NOT NULL THEN ST_XMax(ST_Envelope(${projects.geometry})) ELSE NULL END`,
+        bounds: PROJECT_BOUNDS,
       })
       .from(projects)
-      // Approved only: this endpoint carries no session, so a pending or rejected project is
-      // private to its owner and must resolve as if it did not exist.
-      .where(and(eq(projects.slug, slug), eq(projects.status, "approved")))
+      .where(and(eq(projects.slug, slug), publicProjectCondition()))
       .limit(1);
 
     const project = rows[0];
     if (project) {
-      const [location, image] = await Promise.all([
-        resolveLocationLabel(project.adminBoundaryId, project.countryCode),
-        resolvePrimaryImageUrl(project.id, project.externalProperties),
-      ]);
+      const location = locationLabel(project.boundaryPath);
+      const image = await resolvePrimaryImageUrl(project.id, project.externalProperties);
 
       return c.json({
         status: "ok" as const,
         name: project.name,
-        description: project.description,
-        sourceUrl: project.sourceUrl,
+        description: projectDescription(project.externalProperties),
+        sourceUrl: deriveSourceUrl(project.externalProperties),
         slug: project.slug,
         timelineStatus: project.timelineStatus,
-        proposalDate: project.proposalDate,
-        proposalDatePrecision: project.proposalDatePrecision,
-        startDate: project.startDate,
-        startDatePrecision: project.startDatePrecision,
-        endDate: project.endDate,
-        endDatePrecision: project.endDatePrecision,
+        dates: readProjectDates(project.externalProperties, project.timelineStatus),
         tags: project.tags,
         externalLastModified: project.externalLastModified,
         lat: project.lat,
         lng: project.lng,
-        bounds:
-          project.geometryBboxMinLat !== null &&
-          project.geometryBboxMaxLat !== null &&
-          project.geometryBboxMinLng !== null &&
-          project.geometryBboxMaxLng !== null
-            ? ([
-                project.geometryBboxMinLng,
-                project.geometryBboxMinLat,
-                project.geometryBboxMaxLng,
-                project.geometryBboxMaxLat,
-              ] satisfies NonNullable<SeoProject["bounds"]>)
-            : null,
+        bounds: project.bounds,
         indexable: project.indexable,
         location,
         image,
@@ -192,19 +149,13 @@ seoApp.get("/seo/project/:slug", async (c): Promise<TypedResponse<SeoProjectResp
   }
 });
 
-// GET /seo/sitemap.xml -> the homepage and indexable approved project URLs.
+// GET /seo/sitemap.xml -> the homepage and indexable project URLs.
 seoApp.get("/seo/sitemap.xml", async (c) => {
   try {
     const rows = await db
       .select({ slug: projects.slug, updatedAt: projects.updatedAt })
       .from(projects)
-      .where(
-        and(
-          eq(projects.status, "approved"),
-          eq(projects.indexable, true),
-          sql`${projects.slug} IS NOT NULL`,
-        ),
-      );
+      .where(and(eq(projects.indexable, true), sql`${projects.slug} IS NOT NULL`));
 
     const urls = rows
       .map((r) => {

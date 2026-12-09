@@ -6,10 +6,7 @@ import { createOverlayMarkerElement, updateOverlayMarkerColor } from "@/services
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useAuthStore } from "@/stores/authStore";
-import { isOverlayVisible } from "@/services/overlay/visibility";
-import type { OverlayObject, RuntimeOverlayData, MarkerColor, LatLng } from "@/types/index";
-import type { ApprovalStatus } from "@shared/types";
+import type { OverlayObject, MarkerColor, LatLng } from "@/types/index";
 import { t } from "@/locales";
 import * as registry from "@/services/overlay/mapLayers";
 import { openOverlayDetail } from "@/services/overlay/selection";
@@ -20,19 +17,11 @@ import { hasOpenChangeRequest, showsSuggestedState } from "@/services/overlay/po
 import { isOverlayUnsaved } from "@/services/overlay/unsavedState";
 import { buildLngLatBounds } from "@/utils/cornersBounds";
 
-/**
- * Create the marker for an overlay. Overlay markers exist only in edit and moderation modes.
- */
 export function createOverlayMarker(overlay: OverlayObject): void {
-  const mode = useUiStore().mode;
-  if (mode === "view") return;
   const mlMap = getMap();
   // The replacement sits at the same spot, so a marker for the replaced one would confuse.
   if (overlay.status === "replaced") return;
   if (registry.getMarker(overlay.id)) return;
-
-  const authStore = useAuthStore();
-  if (!isOverlayVisible(overlay, mode, authStore.user?.id)) return;
 
   const corners = resolveOverlayCorners(overlay);
   if (!corners) return;
@@ -40,8 +29,7 @@ export function createOverlayMarker(overlay: OverlayObject): void {
   const centroid = calculateCentroidFromCorners(corners);
   if (!centroid) return;
 
-  const markerColor = getOverlayMarkerColor(overlay, mode);
-  const element = createOverlayMarkerElement(markerColor);
+  const element = createOverlayMarkerElement("grey");
 
   const marker = new maplibregl.Marker({ element, anchor: "bottom" })
     .setLngLat([centroid.lng, centroid.lat])
@@ -61,16 +49,26 @@ export function createOverlayMarker(overlay: OverlayObject): void {
     element.addEventListener("mouseleave", () => focus.setHoverTarget(null));
   }
 
-  registry.setMarker(overlay.id, marker);
-  applyMarkerColorAndTooltip(marker, overlay, markerColor);
+  const overlays = useOverlayStore();
+  const ui = useUiStore();
+  const id = overlay.id;
+  const stop = watchEffect(() => {
+    const current = overlays.getOverlayById(id);
+    if (!current) return;
+    const { color, title } = markerAppearance(current, ui.mapMode === "moderation");
+    updateOverlayMarkerColor(marker, color);
+    element.title = title;
+  });
+  registry.setMarker(id, marker, stop);
 }
 
 // Selection + change-request preview + camera flight for a marker click. Selection runs first
 // because it drives the toolbar and edit handles and must not depend on the camera, which can
 // skip on degenerate bounds.
 function onMarkerClick(overlayId: string): void {
+  if (useUiStore().osmEditorOpen) return;
   const overlayStore = useOverlayStore();
-  const overlayObject = overlayStore.liveOverlays[overlayId];
+  const overlayObject = overlayStore.getOverlayById(overlayId);
   if (!overlayObject) return;
 
   // Second click on the selected marker deselects.
@@ -89,154 +87,64 @@ function onMarkerClick(overlayId: string): void {
  * Bounds for an overlay, for camera navigation. Returns null when the overlay has no valid
  * geometry so callers skip navigation instead of feeding NaN bounds to the camera.
  */
-export function getOverlayBounds(overlay: RuntimeOverlayData): LngLatBounds | null {
+export function getOverlayBounds(overlay: OverlayObject): LngLatBounds | null {
   const corners = resolveOverlayCorners(overlay);
   return corners ? buildLngLatBounds(corners) : null;
 }
 
-function getOverlayMarkerColor(
-  overlayData: RuntimeOverlayData,
-  mode: "edit" | "moderation",
-): MarkerColor {
-  // Extract overlay-specific properties (not present on all overlay types)
-  const hasBeenModified = isOverlayUnsaved(overlayData);
-  const hasChangeRequest = hasOpenChangeRequest(overlayData);
-  const isReplacement = Boolean(overlayData.replacesOverlayId);
-  const status = overlayData.status;
+const statusColors = { approved: "green", pending: "yellow", rejected: "red" } as const;
 
-  // Size validation error.
-  if (mode === "edit") {
-    const corners = resolveOverlayCorners(overlayData);
-    if (corners && !validateOverlaySize(corners).isValid) return "red";
-  }
+function markerAppearance(
+  image: OverlayObject,
+  moderating: boolean,
+): { color: MarkerColor; title: string } {
+  const { status } = image;
+  const modified = isOverlayUnsaved(image);
+  const replacement = Boolean(image.replacesOverlayId);
+  const request = hasOpenChangeRequest(image);
+  const suggested = request && showsSuggestedState(image);
+  const corners = moderating ? null : resolveOverlayCorners(image);
 
-  // Local replacement overlay (before submission)
-  if (isReplacement && hasBeenModified && status !== "approved") return "purple";
+  let color: MarkerColor;
+  if (corners && !validateOverlaySize(corners).isValid) color = "red";
+  else if (replacement && modified && (moderating || status !== "approved")) color = "purple";
+  else if (suggested && !modified) color = "yellow";
+  else if (!moderating && modified) color = "orange";
+  else if (status && status !== "replaced") color = statusColors[status];
+  else color = moderating ? "grey" : "orange";
 
-  // Open change request without a staged local edit on top; a staged edit falls through to the
-  // status colors below (orange in edit mode).
-  if (hasChangeRequest && !hasBeenModified) {
-    if (showsSuggestedState(overlayData)) return "yellow";
-    if (status === "approved") return "green";
-  }
-
-  return getApprovalStatusColor(status, mode, {
-    isModified: hasBeenModified,
-    isReplacement,
-  });
+  return { color, title: markerTitle(image, modified, request, suggested) };
 }
 
-/**
- * Apply the marker's color and its hover tooltip text, both derived from the overlay's
- * storage status.
- */
-function applyMarkerColorAndTooltip(
-  marker: maplibregl.Marker,
-  overlayObject: OverlayObject,
-  markerColor: MarkerColor,
-): void {
-  updateOverlayMarkerColor(marker, markerColor);
-
-  const element = marker.getElement();
-
-  function getTooltipTextForOverlay(): string {
-    const hasBeenModified = isOverlayUnsaved(overlayObject);
-    const hasChangeRequest = hasOpenChangeRequest(overlayObject);
-    const isReplacement = Boolean(overlayObject.replacesOverlayId);
-    const isApproved = overlayObject.status === "approved";
-    const isPending = overlayObject.status === "pending";
-    const isRejected = overlayObject.status === "rejected";
-
-    let statusText: string;
-    let modifierText = "";
-
-    if (isReplacement && !isApproved) {
-      statusText = t("markerTooltip.status.replacementOverlay");
-    } else if (isPending) {
-      statusText = t("markerTooltip.status.pendingApproval");
-      if (hasBeenModified) {
-        modifierText = t("markerTooltip.modifiers.modified");
-      }
-    } else if (isApproved) {
-      statusText = t("common.approved");
-      if (hasBeenModified) {
-        modifierText = t("markerTooltip.modifiers.modified");
-      } else if (hasChangeRequest && showsSuggestedState(overlayObject)) {
-        modifierText = t("markerTooltip.modifiers.viewingSuggested");
-      } else if (hasChangeRequest) {
-        modifierText = t("markerTooltip.modifiers.hasPendingChanges");
-      }
-    } else if (isRejected) {
-      statusText = t("markerTooltip.status.rejected");
-    } else if (hasBeenModified) {
-      statusText = t("markerTooltip.status.localOverlay");
-    } else {
-      statusText = t("markerTooltip.status.newOverlay");
+function markerTitle(
+  { status, replacesOverlayId }: OverlayObject,
+  modified: boolean,
+  request: boolean,
+  suggested: boolean,
+): string {
+  let label: string;
+  let modifier = "";
+  if (replacesOverlayId && status !== "approved")
+    label = t("markerTooltip.status.replacementOverlay");
+  else if (status === "pending" || status === "approved") {
+    label = status === "pending" ? t("markerTooltip.status.pendingApproval") : t("common.approved");
+    if (modified) modifier = t("markerTooltip.modifiers.modified");
+    else if (status === "approved" && request) {
+      modifier = t(
+        suggested
+          ? "markerTooltip.modifiers.viewingSuggested"
+          : "markerTooltip.modifiers.hasPendingChanges",
+      );
     }
-
-    return modifierText ? `${statusText} (${modifierText})` : statusText;
-  }
-
-  element.title = getTooltipTextForOverlay();
+  } else if (status === "rejected") label = t("markerTooltip.status.rejected");
+  else label = t(modified ? "approvalStatus.draft" : "markerTooltip.status.newOverlay");
+  return modifier ? `${label} (${modifier})` : label;
 }
 
-function getApprovalStatusColor(
-  status: ApprovalStatus | null | undefined,
-  mode: "edit" | "moderation",
-  options: {
-    isModified?: boolean;
-    isReplacement?: boolean;
-  } = {},
-): MarkerColor {
-  const { isModified = false, isReplacement = false } = options;
-
-  if (mode === "moderation") {
-    // A replacement the user is editing stands out from the approved/pending overlays.
-    if (isReplacement && isModified) return "purple";
-    if (status === "pending") return "yellow";
-    if (status === "approved") return "green";
-    if (status === "rejected") return "red";
-    return "grey";
-  }
-
-  // edit mode
-  if (isModified) return "orange";
-  if (status === "pending") return "yellow";
-  if (status === "rejected") return "red";
-  if (status === "approved") return "green";
-  return "orange";
-}
-
-/**
- * Update the marker position based on the overlay's current center
- */
-export function updateMarkerPosition(
-  overlayObject: OverlayObject,
-  transientCorners?: LatLng[],
-): void {
-  const marker = registry.getMarker(overlayObject.id);
+export function updateMarkerPosition(overlayId: string, corners: LatLng[]): void {
+  const marker = registry.getMarker(overlayId);
   if (!marker) return;
 
-  // Centroid from the resolved marker position so the pin tracks the overlay during edits.
-  const corners = transientCorners ?? resolveOverlayCorners(overlayObject);
-  if (corners) {
-    const centroid = calculateCentroidFromCorners(corners);
-    if (centroid) marker.setLngLat([centroid.lng, centroid.lat]);
-  }
-}
-
-export function watchMarkerColors(): () => void {
-  const uiStore = useUiStore();
-  const overlayStore = useOverlayStore();
-
-  return watchEffect(() => {
-    const mode = uiStore.mode;
-    // On the switch to view mode every overlay marker is torn down, so there is nothing to recolor.
-    if (mode === "view") return;
-    for (const overlayObject of Object.values(overlayStore.liveOverlays)) {
-      const marker = registry.getMarker(overlayObject.id);
-      if (!marker) continue;
-      applyMarkerColorAndTooltip(marker, overlayObject, getOverlayMarkerColor(overlayObject, mode));
-    }
-  });
+  const centroid = calculateCentroidFromCorners(corners);
+  if (centroid) marker.setLngLat([centroid.lng, centroid.lat]);
 }

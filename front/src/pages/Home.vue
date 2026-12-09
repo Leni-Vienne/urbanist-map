@@ -4,6 +4,14 @@
 
     <MobileDrawer v-if="isMobile" />
 
+    <Teleport
+      v-if="editor?.type === 'osm'"
+      :to="isMobile ? '#osm-editor-mobile' : '#osm-editor-desktop'"
+      defer
+    >
+      <OsmEditorPanel :target="editor" />
+    </Teleport>
+
     <div class="grow flex flex-col relative">
       <Message
         v-if="authStore.infoMessage && !authStore.version && !infoBannerDismissed"
@@ -31,79 +39,56 @@
         <MapView />
       </div>
 
-      <!-- Overlay caption editor, opened from the docked project detail (store-driven). -->
-      <OverlayEditor
-        v-if="editingTarget.type === 'overlay-info'"
-        :key="editingTarget.overlayId"
-        :overlay-id="editingTarget.overlayId"
-      />
-
       <!-- Hover preview card, always mounted so it can show before any detail panel is opened -->
       <HoverPreviewCard />
-
-      <!-- Shape Editor Panel - lives in the map column so it stays centered on the map. -->
-      <ShapeEditorPanel
-        v-if="editingTarget.type === 'shape'"
-        :key="editingTarget.projectId"
-        :project-id="editingTarget.projectId"
-        @done="handleShapesDone"
-        @cancel="uiStore.closeEditor('shape')"
-      />
     </div>
 
-    <ProjectManager
-      v-if="
-        editingTarget.type === 'create-project' ||
-        editingTarget.type === 'place-project' ||
-        editingTarget.type === 'project-info'
-      "
-    />
-
     <ImageUploadDialog
-      v-if="editingTarget.type === 'image'"
-      :key="editingTarget.projectId + ':' + editingTarget.replacesOverlayId"
-      :target="editingTarget"
+      v-if="editor?.type === 'upload'"
+      :key="
+        editor.projectId +
+        ':' +
+        (editor.step === 'overlay' ? editor.replacesOverlayId : editor.step)
+      "
+      :target="editor"
     />
 
-    <SubmissionDialogWrapper v-if="showSubmissionDialog" />
+    <SubmissionConfirmationDialog v-if="showSubmissionDialog" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { useSubmissionStore } from "@/stores/submissionStore";
-import { toastSuccess, toastError } from "@/services/core/toast";
+import { toastError } from "@/services/core/toast";
 
 import { onMounted, ref, onUnmounted, computed, defineAsyncComponent } from "vue";
 
 import { useAuthStore } from "@/stores/authStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useProjectStore } from "@/stores/projectStore";
 
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { handleProjectDeepLink } from "@/services/project/projectDeepLink";
+import { restoreOsmEditor } from "@/services/core/osmEditorNavigation";
 import { isMobile } from "@/services/core/viewport";
 
 import MapView from "@/components/map/MapView.vue";
 import SideMenu from "@/components/layout/SideMenu.vue";
 import MobileDrawer from "@/components/layout/MobileDrawer.vue";
+import OsmEditorFrame from "@/components/layout/OsmEditorFrame.vue";
 import HoverPreviewCard from "@/components/map/popups/HoverPreviewCard.vue";
 
-const OverlayEditor = defineAsyncComponent(() => import("@/components/map/OverlayEditor.vue"));
-const ShapeEditorPanel = defineAsyncComponent(
-  () => import("@/components/map/ShapeEditorPanel.vue"),
-);
-const ProjectManager = defineAsyncComponent(
-  () => import("@/components/project/ProjectManager.vue"),
-);
+const OsmEditorPanel = defineAsyncComponent({
+  loader: loadOsmEditorPanel,
+  loadingComponent: OsmEditorFrame,
+  delay: 0,
+});
 const ImageUploadDialog = defineAsyncComponent(
   () => import("@/components/common/ImageUploadDialog.vue"),
 );
 // Keep the submission-service imports behind this async boundary until a submission is triggered.
-const SubmissionDialogWrapper = defineAsyncComponent(
-  () => import("@/components/submission/SubmissionDialogWrapper.vue"),
-);
+const SubmissionConfirmationDialog = defineAsyncComponent(loadSubmissionConfirmationDialog);
 
 const { showSubmissionDialog } = storeToRefs(useSubmissionStore());
 
@@ -117,11 +102,19 @@ let maintenanceTickInterval: ReturnType<typeof globalThis.setInterval> | undefin
 
 const authStore = useAuthStore();
 const uiStore = useUiStore();
-const { editingTarget } = storeToRefs(uiStore);
-const projectStore = useProjectStore();
+const { editor } = storeToRefs(uiStore);
 
 const route = useRoute();
+const router = useRouter();
 const { t } = useI18n();
+
+function loadOsmEditorPanel() {
+  return import("@/components/layout/OsmEditorPanel.vue");
+}
+
+function loadSubmissionConfirmationDialog() {
+  return import("@/components/submission/SubmissionConfirmationDialog.vue");
+}
 
 // Window: 30 min before 4:00 UTC through the end of the 15 min maintenance
 const MAINTENANCE_START_MIN = 4 * 60;
@@ -150,16 +143,6 @@ const maintenanceBannerText = computed(() => {
   return t("pages.home.maintenance.ongoing", { endTime: formatMaintenanceEndTime(n) });
 });
 
-function handleShapesDone(geometry: GeoJSON.GeometryCollection) {
-  if (editingTarget.value.type !== "shape") return;
-  const projectId = editingTarget.value.projectId;
-  const project = projectStore.projects[projectId];
-  if (!project) return;
-  projectStore.updateProjectDraft(projectId, { geometry });
-  uiStore.closeEditor("shape");
-  toastSuccess(t("shapes.savedLocally"));
-}
-
 const viewController = new AbortController();
 
 onMounted(() => {
@@ -174,47 +157,44 @@ async function restoreSessionAndConsumeAuthParams() {
   await authStore.initialize();
   if (viewController.signal.aborted) return;
 
-  if (route.query.auth === "success") {
-    if (route.query.provider === "osm" || route.query.provider === "google") {
-      authStore.setLastUsedMethod(route.query.provider);
-    }
-  } else if (typeof route.query.error === "string") {
-    const errorMessage = getErrorMessage(route.query.error);
-    toastError(errorMessage, t("pages.home.authenticationError"));
+  restoreOsmEditor(route.query);
+  if (route.query["auth-return"] === "contribute") uiStore.selectTab("contribute");
+  else void handleProjectDeepLink(route.params.slug, t, viewController.signal);
+  if (typeof route.query.error === "string") {
+    if (route.query["auth-return"] === "dialog") uiStore.openAuthModal();
+    toastError(getErrorMessage(route.query.error));
   }
 
-  void handleProjectDeepLink(route.params.slug, t, viewController.signal);
-
-  // Strip the auth params the OAuth callback appended so they don't linger in the URL.
-  // Done via the History API to leave the map-state hash (managed in map.ts) untouched.
-  if (route.query.auth || route.query.error || route.query.provider) {
+  // Keep the live map hash when replacing the OAuth callback route.
+  if (route.query.error || route.query["osm-edit"] !== undefined || route.query["auth-return"]) {
     const url = new URL(globalThis.location.href);
-    url.searchParams.delete("auth");
-    url.searchParams.delete("provider");
     url.searchParams.delete("error");
+    url.searchParams.delete("error_description");
+    url.searchParams.delete("auth-return");
+    url.searchParams.delete("osm-edit");
+    url.searchParams.delete("osm-frame");
+    url.searchParams.delete("osm-return");
     const path = url.pathname.replace(/\/{2,}/g, "/");
-    globalThis.history.replaceState(globalThis.history.state, "", path + url.search + url.hash);
+    void router.replace(path + url.search + url.hash);
   }
 }
 
 function getErrorMessage(error: string): string {
   switch (error) {
-    case "auth_failed":
-      return t("pages.home.errors.authenticationFailed");
-    case "no_session":
+    case "USER_BANNED":
+      return t("auth.error.accountBlocked");
     case "access_denied":
       return t("pages.home.errors.signInCancelled");
-    case "unexpected":
-      return t("pages.home.errors.unexpectedError");
     case "too_many_requests":
       return t("auth.error.tooManyRequests");
     default:
-      return t("pages.home.errors.authenticationError");
+      return t("pages.home.errors.authenticationFailed");
   }
 }
 
 onUnmounted(() => {
   viewController.abort();
+  uiStore.closeEditor();
   document.getElementById("project-summary")?.remove();
   if (maintenanceTickInterval !== undefined) {
     globalThis.clearInterval(maintenanceTickInterval);

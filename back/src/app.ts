@@ -1,0 +1,117 @@
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { serveStatic } from "@hono/bun";
+import { compress } from "hono/compress";
+import { cors } from "hono/cors";
+import { trpcServer } from "@hono/trpc-server";
+import { secureHeaders } from "hono/secure-headers";
+import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
+import { appRouter } from "./routes";
+import { tilesApp } from "./routes/tiles";
+import { devApp } from "./routes/dev";
+import { seoApp } from "./routes/seo";
+import { authApp } from "./routes/auth";
+import { uploadsApp } from "./routes/uploads";
+import { isAllowedCorsOrigin } from "./lib/corsConfig";
+import type { AppEnv } from "./lib/types";
+import { resolveSessionUser } from "./lib/currentUser";
+import { requestLogger } from "./middleware/requestLogger";
+import { logger } from "./services/logger";
+
+const app = new Hono<AppEnv>();
+
+app.use(
+  "*",
+  cors({
+    origin: (origin) => {
+      if (!origin) return null;
+
+      if (process.env.NODE_ENV === "development") {
+        return origin; // Allow all origins in development
+      }
+
+      return isAllowedCorsOrigin(origin) ? origin : null;
+    },
+    credentials: true,
+  }),
+);
+
+const applySecureHeaders: MiddlewareHandler<AppEnv> = secureHeaders();
+app.use("*", (c: Context<AppEnv, string>, next) => {
+  if (c.req.path.startsWith("/uploads/")) {
+    // Skip secureHeaders for uploads to allow custom CORS/CORP headers
+    return next();
+  }
+  return applySecureHeaders(c, next);
+});
+
+// Keep health checks outside request logging; they have their own heartbeat log.
+app.get("/api/health", (c) => {
+  const timestamp = new Date().toISOString();
+
+  // Log health check at info level for Grafana heartbeat monitoring
+  // Caddy polls every 30s - these logs are used to detect service downtime
+  logger.info(
+    {
+      method: "GET",
+      path: "/api/health",
+      status: 200,
+      timestamp,
+    },
+    "Health check",
+  );
+
+  return c.json({ status: "ok", timestamp });
+});
+
+// Request logging for everything past the health check, including the cookie-free tile and SEO
+// routes below. Authenticated routes attach the current user for logging.
+app.use("*", requestLogger);
+
+// Public tile endpoints do not resolve authentication.
+app.route("/api/tiles", tilesApp);
+
+if (process.env.NODE_ENV === "development") app.route("/api/dev", devApp);
+
+// Public SEO endpoints (project metadata + sitemap) do not resolve authentication.
+app.route("/", seoApp);
+
+app.route("/", authApp);
+
+if (process.env.NODE_ENV === "development") app.use("/trpc/osmEditor.snappingTile", compress());
+
+// tRPC routes
+app.use(
+  "/trpc/*",
+  trpcServer({
+    router: appRouter,
+    async createContext(_opts: FetchCreateContextFnOptions, c: Context<AppEnv>) {
+      return {
+        user: await resolveSessionUser(c),
+        hono: c,
+      };
+    },
+  }),
+);
+
+// Image routes resolve authentication only when an operation needs it.
+app.route("/", uploadsApp);
+
+// Only serve frontend files in development mode
+if (process.env.NODE_ENV === "development") {
+  // Static file serving for frontend
+  app.use("*", serveStatic({ root: "./front/dist" }));
+
+  // SPA fallback - serve index.html for client-side routing
+  app.notFound(async (c) => {
+    try {
+      const indexFile = Bun.file("./front/dist/index.html");
+      const content = await indexFile.text();
+      return c.html(content);
+    } catch (error) {
+      console.error("Error loading index.html:", error);
+      return c.html("<h1>404 Not Found</h1>", 404);
+    }
+  });
+}
+
+export default app;

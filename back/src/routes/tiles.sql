@@ -7,9 +7,8 @@
 -- $4 is pre-computed by the caller (tiles.ts) from the zoom level.
 -- Passing it as a literal parameter lets the planner pick the appropriate partial GIST index
 -- (idx_projects_geometry_Nk) instead of scanning the full geometry index.
--- The center marker is suppressed inline (see the points CTE) from the same $4 threshold, so a
--- project's center marker disappears when its shape becomes visible. Render thumbnails are
--- carried by the visible shape itself, independently of center-point clustering.
+-- The same $4 threshold removes a project's center from the dots and clusters once its shape
+-- becomes visible. Render thumbnails are carried by the visible shape itself.
 WITH tile_grid AS (
   -- 128px cells at continental zooms, 64px regionally and 32px from city zooms.
   -- Keep the grid aligned to tile boundaries so neighbouring requests agree on cell membership.
@@ -32,12 +31,8 @@ project_tile_data AS NOT MATERIALIZED (
     CASE WHEN NULLIF(BTRIM(p.name), '') IS NULL
       AND jsonb_typeof(metadata.properties->'construction') = 'string'
       THEN metadata.properties->>'construction'
-    END AS construction,
-    source.type AS import_source_type
+    END AS construction
   FROM projects p
-  LEFT JOIN import_sources source
-    ON source.id = p.import_source_id
-    AND NULLIF(BTRIM(p.name), '') IS NULL
   CROSS JOIN LATERAL (
     SELECT CASE
       WHEN jsonb_typeof(p.external_properties) = 'string'
@@ -56,8 +51,6 @@ shapes AS (
   -- >= 1 km follow normal size-based rules (so notable structures are visible at lower zooms).
   SELECT ST_AsMVT(q, 'project-shapes', 4096, 'mvt_geom') AS tile
   FROM (
-    -- Projects that have an explicitly drawn geometry (polygon or line). Standalone projects with
-    -- no geometry are not emitted here; they carry a center marker via the points layer instead.
     SELECT
       ST_AsMVTGeom(
         ST_Transform(p.geometry, 3857),
@@ -67,13 +60,12 @@ shapes AS (
       p.id,
       p.name,
       p.construction,
-      p.import_source_type,
       array_to_json(COALESCE(p.tags, ARRAY[]::text[]))::text AS tags,
       COALESCE(p.tags[1], '') AS first_tag,
       p.timeline_status,
       render.filename AS render_filename,
-      CASE WHEN render.filename IS NOT NULL THEN p.lng END AS render_lng,
-      CASE WHEN render.filename IS NOT NULL THEN p.lat END AS render_lat,
+      CASE WHEN render.filename IS NOT NULL THEN ST_X(p.center_coordinate) END AS render_lng,
+      CASE WHEN render.filename IS NOT NULL THEN ST_Y(p.center_coordinate) END AS render_lat,
       ROUND(p.geometry_size_m)::int AS geometry_size_m,
       CASE WHEN NULLIF(BTRIM(p.name), '') IS NOT NULL THEN 1 ELSE 0 END AS is_named,
       EXTRACT(EPOCH FROM COALESCE(p.external_last_modified, p.updated_at))::bigint AS last_modified_s,
@@ -89,8 +81,7 @@ shapes AS (
     ) render ON true
     CROSS JOIN tile_env te
     WHERE $1 >= 4
-      AND p.status = 'approved'
-      AND p.geometry IS NOT NULL
+      AND p.in_project_index
       AND p.geometry && te.bounds_4326
       AND ($4::float8 IS NULL OR p.geometry_size_m >= $4::float8)
       -- Suppress unnamed building shapes below z13, matching the point-layer suppression
@@ -103,8 +94,7 @@ shapes AS (
 ),
 footprints AS (
   -- Generate the 'overlay-footprints' vector tile layer showing the bounding box of georeferenced images.
-  -- Emitted from z12 so mobile clients (which reveal overlays one zoom level earlier via
-  -- getEffectiveThreshold) have footprint geometry to render and hit-test. Desktop clients keep a
+  -- Emitted from z12 so mobile clients have footprint geometry to render and hit-test. Desktop clients keep a
   -- z13 layer minzoom, so they ignore the extra z12 data.
   SELECT ST_AsMVT(q, 'overlay-footprints', 4096, 'mvt_geom') AS tile
   FROM (
@@ -117,10 +107,10 @@ footprints AS (
       o.id,
       o.filename,
       o.caption,
+      o.version AS overlay_version,
       o.project_id,
       NULLIF(BTRIM(p.name), '') AS name,
       p.construction,
-      p.import_source_type,
       array_to_json(COALESCE(p.tags, ARRAY[]::text[]))::text AS tags,
       COALESCE(p.tags[1], '') AS first_tag,
       p.timeline_status,
@@ -142,16 +132,37 @@ footprints AS (
     WHERE $1 >= 12
       AND o.status = 'approved'
       AND o.kind = 'map'
-      AND p.status = 'approved'
       AND o.corners && te.bounds_4326
   ) q
 ),
+retired_renders AS (
+  SELECT ST_AsMVT(q, 'retired-render-pins', 4096, 'mvt_geom') AS tile
+  FROM (
+    SELECT
+      ST_AsMVTGeom(ST_Transform(p.center_coordinate, 3857), te.bounds, 4096, 64, true) AS mvt_geom,
+      p.id,
+      NULLIF(BTRIM(p.name), '') AS name,
+      array_to_json(COALESCE(p.tags, ARRAY[]::text[]))::text AS tags,
+      COALESCE(p.tags[1], '') AS first_tag,
+      p.timeline_status,
+      ROUND(p.geometry_size_m)::int AS geometry_size_m,
+      CASE WHEN NULLIF(BTRIM(p.name), '') IS NOT NULL THEN 1 ELSE 0 END AS is_named,
+      EXTRACT(EPOCH FROM COALESCE(p.external_last_modified, p.updated_at))::bigint AS last_modified_s,
+      true AS has_image,
+      o.filename AS render_filename
+    FROM overlays o
+    JOIN projects p ON p.id = o.project_id
+    CROSS JOIN tile_env te
+    WHERE $1 >= 12 AND o.status = 'approved' AND o.kind = 'render'
+      AND NOT p.in_project_index AND p.center_coordinate && te.bounds_4326
+  ) q
+),
 points AS (
-  -- Generate the 'project-points' vector tile layer containing center markers for projects.
+  -- Generate the 'project-points' vector tile layer for project dots and clusters.
   SELECT ST_AsMVT(q, 'project-points', 4096, 'mvt_geom') AS tile
   FROM (
     WITH candidates AS NOT MATERIALIZED (
-      -- Assign markers to a world-aligned grid without building an MVT geometry for every project.
+      -- Assign project centers to a world-aligned grid before building MVT geometries.
       SELECT
         p.center_coordinate,
         p.id,
@@ -177,13 +188,11 @@ points AS (
       FROM projects p
       CROSS JOIN tile_env te
       WHERE $1 >= 4
-        AND p.status = 'approved'
-        AND p.center_coordinate IS NOT NULL
-        AND p.center_coordinate && te.bounds_4326
+          AND p.in_project_index
+          AND p.center_coordinate && te.bounds_4326
         -- Visible shapes carry their own render metadata; their centers must not enter clusters.
         AND NOT (
-          p.geometry IS NOT NULL
-          AND ($4::float8 IS NULL OR COALESCE(p.geometry_size_m, 0) >= $4::float8)
+          ($4::float8 IS NULL OR COALESCE(p.geometry_size_m, 0) >= $4::float8)
           AND NOT ($1 <= 12 AND 'building' = ANY(p.tags)
                    AND (p.geometry_size_m IS NULL OR p.geometry_size_m < 1000)
                    AND NULLIF(BTRIM(p.name), '') IS NULL)
@@ -219,7 +228,7 @@ points AS (
           AND c.center_coordinate && ST_Expand(
             ST_MakeEnvelope(x.west, y.south, x.east, y.north, 4326), 0.0001
           )
-        -- A fourth eligible marker hides the whole cell below z9.
+        -- A fourth eligible project hides the whole cell below z9.
         LIMIT 4
       ) c
       WHERE $1 < 9
@@ -233,7 +242,7 @@ points AS (
     ),
     visible_points AS MATERIALIZED (
       -- Dense cells are invisible below z9. Reject them before image lookups and clustering.
-      -- Reuse the remaining points for individual markers, cluster ranking and tag counts.
+      -- Reuse the remaining points for individual dots, cluster ranking and tag counts.
       SELECT c.*,
         EXISTS (SELECT 1 FROM overlays image WHERE image.project_id = c.id AND image.status = 'approved') AS has_image
       FROM cell_members c
@@ -287,7 +296,7 @@ points AS (
       WHERE $1 >= 9 AND $1 < 14 AND f.cell_population > 3
     ),
     ranked_q AS (
-      -- Individual markers need filter ranges, but no aggregation or representative ranking.
+      -- Individual dots need filter ranges. Aggregation and ranking apply to clusters.
       SELECT
         f.*,
         NULL::int AS quality_score,
@@ -337,7 +346,6 @@ points AS (
       f.id,
       f.name,
       title.construction,
-      title.import_source_type,
       array_to_json(f.tags)::text AS tags,
       f.first_tag,
       f.timeline_status,
@@ -385,7 +393,7 @@ points AS (
       AND ca.grid_y = f.grid_y
       AND f.cell_count > 1
     LEFT JOIN LATERAL (
-      SELECT p.construction, p.import_source_type
+      SELECT p.construction
       FROM project_tile_data p
       WHERE p.id = f.id AND f.cell_count = 1 AND f.is_named = 0
       LIMIT 1
@@ -401,9 +409,9 @@ points AS (
     WHERE f.representative_rank = 1
   ) q
 )
--- Aggregate all three computed tile layers into a single MVT binary payload returned to the client
 SELECT (
   (SELECT tile FROM shapes) ||
   (SELECT tile FROM footprints) ||
+  (SELECT tile FROM retired_renders) ||
   (SELECT tile FROM points)
 ) AS tile;

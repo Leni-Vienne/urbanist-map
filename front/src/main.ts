@@ -1,9 +1,6 @@
 import App from "./App.vue";
 import { createApp } from "vue";
-import { hasUnsavedChanges } from "./services/overlay/unsavedState";
 import PrimeVue from "primevue/config";
-import Aura from "@primeuix/themes/aura";
-import { definePreset } from "@primeuix/themes";
 import ToastService from "primevue/toastservice";
 import { createPinia } from "pinia";
 import { router } from "./router";
@@ -14,68 +11,14 @@ import {
   loadLocaleMessages,
   setI18nInstance,
 } from "./locales";
-import { initializeKeyboardShortcuts } from "./services/overlay/history";
+import { initializeKeyboardCommands } from "./services/core/keyboardCommands";
 import { startDetailWatcher } from "./services/map/projectDetailWatcher";
-
-// importing Aura Theme has a 5 kB gzipped impact over manual imports, worth the DX improvement
-const UrbanistmapPreset = definePreset(Aura, {
-  components: {
-    accordion: {
-      header: {
-        // Aura defaults to {text.muted.color} which is low-contrast; use full text color
-        color: "{text.color}",
-        toggleIcon: {
-          color: "{text.color}",
-        },
-      },
-    },
-  },
-  semantic: {
-    primary: {
-      50: "{blue.50}",
-      100: "{blue.100}",
-      200: "{blue.200}",
-      300: "{blue.300}",
-      400: "{blue.400}",
-      500: "{blue.500}",
-      600: "{blue.600}",
-      700: "{blue.700}",
-      800: "{blue.800}",
-      900: "{blue.900}",
-      950: "{blue.950}",
-    },
-    colorScheme: {
-      light: {
-        primary: {
-          color: "{blue.600}",
-          inverseColor: "#ffffff",
-          hoverColor: "{blue.700}",
-          activeColor: "{blue.800}",
-        },
-        highlight: {
-          background: "{blue.600}",
-          focusBackground: "{blue.700}",
-          color: "#ffffff",
-          focusColor: "#ffffff",
-        },
-      },
-      dark: {
-        primary: {
-          color: "{blue.400}",
-          inverseColor: "{surface.900}",
-          hoverColor: "{blue.300}",
-          activeColor: "{blue.200}",
-        },
-        highlight: {
-          background: "{blue.500}",
-          focusBackground: "{blue.400}",
-          color: "#ffffff",
-          focusColor: "#ffffff",
-        },
-      },
-    },
-  },
-});
+import { installBundleReport } from "./services/dev/bundleReport";
+import { installAppLifecycle } from "./services/core/appLifecycle";
+import { initTheme } from "./composables/core/useTheme";
+import { initViewport } from "./services/core/viewport";
+import { initSettings } from "./services/core/settings";
+import { UrbanistmapPreset } from "./theme";
 
 // Setup i18n with empty messages - locales are loaded asynchronously
 const currentLocale = getStoredLocale();
@@ -90,6 +33,11 @@ const i18n = createI18n({
 // Store i18n instance reference for async loading in other modules
 setI18nInstance(i18n);
 
+// Settle browser-derived preferences before anything renders or builds a map.
+initTheme();
+initViewport();
+initSettings();
+
 // Set HTML lang attribute and translation settings based on language support
 updateTranslationSettings(currentLocale);
 
@@ -101,31 +49,10 @@ app.use(createPinia());
 // after Pinia is installed so click handlers only need to toggle detail state.
 startDetailWatcher();
 
-// Keyboard shortcuts (undo/redo) are document-level and only act when an overlay is selected,
-// so register them once at boot rather than re-installing on every mode switch.
-initializeKeyboardShortcuts();
+// One document-level keydown owner; map-owned commands register with the map runtime.
+initializeKeyboardCommands();
 
-window.addEventListener("beforeunload", (event) => {
-  if (hasUnsavedChanges()) event.preventDefault();
-});
-
-// The bfcache preserves this document's memory; another document's timestamp is irrelevant.
-let lastHiddenAt: number | null = null;
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") {
-    lastHiddenAt = Date.now();
-  }
-});
-
-// On bfcache restore, reload if the page was hidden for more than 6 hours.
-// Normal back navigation happens in seconds; "came back next day" is hours.
-window.addEventListener("pageshow", (event) => {
-  if (!event.persisted) return;
-  const sixHours = 6 * 60 * 60 * 1000;
-  if (lastHiddenAt !== null && Date.now() - lastHiddenAt > sixHours && !hasUnsavedChanges()) {
-    globalThis.location.reload();
-  }
-});
+installAppLifecycle();
 
 app.use(router);
 app.use(i18n);
@@ -153,5 +80,11 @@ app.use(ToastService);
   if (currentLocale !== "en") {
     i18n.global.setLocaleMessage(currentLocale, await loadLocaleMessages(currentLocale));
   }
+  if (import.meta.env.VITE_DEBUG) installBundleReport();
+  // The Home route is lazy; resolve it before mounting so RouterView has something to render.
+  // A failed chunk request must not brick startup, so mount anyway and leave the error logged.
+  await router.isReady().catch((error: unknown) => {
+    console.error("Initial navigation failed:", error);
+  });
   app.mount("#app");
 })();

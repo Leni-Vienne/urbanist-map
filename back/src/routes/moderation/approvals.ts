@@ -1,7 +1,7 @@
 import { moderatorProcedure } from "../../trpc";
-import { assertModeratorCountry } from "./shared";
+import { supportedOverlayChange } from "../../db/changeRequests";
 import { projects, overlays, changeRequests, users } from "../../db/schema";
-import { and, eq, or, sql, ne } from "drizzle-orm";
+import { and, eq, sql, ne } from "drizzle-orm";
 import { db, type DatabaseExecutor, type Transaction } from "../../database";
 import { TRPCError } from "@trpc/server";
 import { copyImageToR2, removePublishedLocalCopies } from "../../services/imagePublication";
@@ -37,110 +37,24 @@ const setApprovalStatusWithVersionSchema = z.object({
   expectedVersion: z.number().int(),
   status: z.enum(["approved", "rejected"]),
   rejectionReason: z.string().max(500).optional(),
-  rejectAllOverlays: z.boolean().optional(),
 });
 
 export const approvalProcedures = {
-  setProjectApprovalStatusWithVersion: moderatorProcedure
-    .input(setApprovalStatusWithVersionSchema)
-    .mutation(async ({ input, ctx }): Promise<{ success: boolean }> => {
-      try {
-        const statusCondition =
-          input.status === "rejected"
-            ? or(eq(projects.status, "pending"), eq(projects.status, "approved"))
-            : eq(projects.status, "pending");
-
-        const committed = await db.transaction(async (tx) => {
-          const before = await captureProjectMapState(tx, [input.id]);
-          const updateResult = await tx
-            .update(projects)
-            .set({
-              status: input.status,
-              rejectionReason: input.status === "rejected" ? (input.rejectionReason ?? null) : null,
-              version: sql`${projects.version} + 1`,
-            })
-            .where(
-              and(
-                eq(projects.id, input.id),
-                eq(projects.version, input.expectedVersion),
-                statusCondition,
-              ),
-            )
-            .returning({ ownerId: projects.ownerId, countryCode: projects.countryCode });
-
-          const updatedProject = updateResult[0];
-          if (!updatedProject) {
-            throw new ModerationConflictError("Project gone, version moved, or already processed");
-          }
-          assertModeratorCountry(ctx.user, updatedProject);
-
-          const ownerId = updatedProject.ownerId;
-          if (input.status === "approved") {
-            await incrementApprovedCount(tx, ownerId);
-            return before;
-          }
-
-          await incrementRejectedCount(tx, ownerId);
-          if (!input.rejectAllOverlays) return before;
-
-          const rejectedOverlays = await tx
-            .update(overlays)
-            .set({
-              status: "rejected",
-              version: sql`${overlays.version} + 1`,
-              rejectionReason: input.rejectionReason ?? null,
-            })
-            .where(and(eq(overlays.projectId, input.id), eq(overlays.status, "pending")))
-            .returning({ authorId: overlays.authorId });
-
-          for (const overlay of rejectedOverlays) {
-            await incrementRejectedCount(tx, overlay.authorId);
-          }
-
-          return before;
-        });
-
-        await reconcileProjectChanges(committed);
-
-        return { success: true };
-      } catch (error) {
-        if (error instanceof ModerationConflictError) {
-          return { success: false };
-        }
-        if (error instanceof TRPCError) throw error;
-
-        console.error("Error updating project status with version:", error);
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Failed to update project status",
-        });
-      }
-    }),
-
   setOverlayApprovalStatusWithVersion: moderatorProcedure
     .input(setApprovalStatusWithVersionSchema)
     .mutation(async ({ input, ctx }): Promise<{ success: boolean }> => {
       try {
         const pendingOverlay = await getOverlayForModeration(db, input.id, input.expectedVersion);
-        assertModeratorCountry(ctx.user, pendingOverlay);
-        if (input.status === "approved" && pendingOverlay.projectStatus !== "approved") {
-          throw new ModerationConflictError("Approve the project before approving its images");
-        }
         const publishToR2 = input.status === "approved" && process.env.NODE_ENV === "production";
         if (publishToR2) await copyImageToR2(pendingOverlay.filename);
 
         const approval = await db.transaction(async (tx) => {
-          // Parent first for either decision, as in submission/deletion. This also keeps
-          // individual rejections and cascading project rejections in the same lock order.
           const [parent] = await tx
-            .select({ id: projects.id, status: projects.status, countryCode: projects.countryCode })
+            .select({ id: projects.id })
             .from(projects)
             .where(eq(projects.id, pendingOverlay.projectId))
             .for("update");
-          if (!parent || (input.status === "approved" && parent.status !== "approved")) {
-            throw new ModerationConflictError("Project is missing or no longer approved");
-          }
-          assertModeratorCountry(ctx.user, parent);
+          if (!parent) throw new ModerationConflictError("Project no longer exists");
           const overlay = await getOverlayForModeration(tx, input.id, input.expectedVersion);
           if (overlay.filename !== pendingOverlay.filename || overlay.projectId !== parent.id) {
             throw new ModerationConflictError("Image changed while it was being reviewed");
@@ -156,7 +70,22 @@ export const approvalProcedures = {
             return { overlay, before: null };
           }
           const before = await captureProjectMapState(tx, [overlay.projectId]);
-          if (overlay.replacesOverlayId) {
+          if (overlay.kind === "render") {
+            await tx
+              .update(overlays)
+              .set({
+                status: "replaced",
+                replacedByOverlayId: input.id,
+                version: sql`${overlays.version} + 1`,
+              })
+              .where(
+                and(
+                  eq(overlays.projectId, overlay.projectId),
+                  eq(overlays.kind, "render"),
+                  eq(overlays.status, "approved"),
+                ),
+              );
+          } else if (overlay.replacesOverlayId) {
             await resolveReplacementConflicts(
               tx,
               overlay.replacesOverlayId,
@@ -199,11 +128,10 @@ async function getOverlayForModeration(
   const rows = await executor
     .select({
       filename: overlays.filename,
+      kind: overlays.kind,
       replacesOverlayId: overlays.replacesOverlayId,
       authorId: overlays.authorId,
       projectId: overlays.projectId,
-      projectStatus: projects.status,
-      countryCode: projects.countryCode,
     })
     .from(overlays)
     .innerJoin(projects, eq(projects.id, overlays.projectId))
@@ -217,13 +145,11 @@ async function getOverlayForModeration(
     .limit(1);
 
   const overlay = rows[0];
-  if (!overlay?.projectId) {
-    throw new ModerationConflictError(
-      "Overlay gone, detached, version moved, or already processed",
-    );
+  if (!overlay) {
+    throw new ModerationConflictError("Overlay gone, version moved, or already processed");
   }
 
-  return { ...overlay, projectId: overlay.projectId };
+  return overlay;
 }
 
 async function rejectOverlay(
@@ -297,7 +223,7 @@ async function resolveReplacementConflicts(
     })
     .where(
       and(
-        eq(changeRequests.entityType, "overlay"),
+        supportedOverlayChange,
         eq(changeRequests.entityId, replacesOverlayId),
         eq(changeRequests.status, "pending"),
       ),
@@ -349,13 +275,10 @@ async function approveOverlay(
     throw new ModerationConflictError("Version mismatch or already processed");
   }
 
-  const approvedProjectId = approvedOverlay.projectId;
-  if (approvedProjectId) {
-    await tx
-      .update(projects)
-      .set({ updatedAt: new Date() })
-      .where(eq(projects.id, approvedProjectId));
-  }
+  await tx
+    .update(projects)
+    .set({ updatedAt: new Date() })
+    .where(eq(projects.id, approvedOverlay.projectId));
 
   await incrementApprovedCount(tx, authorId);
 }

@@ -1,4 +1,5 @@
 import type { I18n, I18nOptions } from "vue-i18n";
+import { STORAGE_KEYS } from "@/utils/storageKeys";
 
 export const availableLocales = [
   { code: "en", name: "English", flag: "🇬🇧" },
@@ -72,7 +73,7 @@ function getBrowserLocale(): Locale {
 
 export function saveLocale(locale: Locale): void {
   try {
-    localStorage.setItem("urbanist-map-locale", locale);
+    localStorage.setItem(STORAGE_KEYS.locale, locale);
   } catch (error) {
     console.warn("Could not save language preference:", error);
   }
@@ -80,7 +81,7 @@ export function saveLocale(locale: Locale): void {
 
 export function getStoredLocale(): Locale {
   try {
-    const stored = localStorage.getItem("urbanist-map-locale");
+    const stored = localStorage.getItem(STORAGE_KEYS.locale);
     return isLocale(stored) ? stored : getBrowserLocale();
   } catch (error) {
     console.warn("Could not read language preference:", error);

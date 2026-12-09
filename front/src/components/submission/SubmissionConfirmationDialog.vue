@@ -1,167 +1,99 @@
 <template>
   <Dialog
-    :visible="visible"
-    @update:visible="!$event && requestClose()"
+    :visible="true"
+    @update:visible="closeWhenHidden"
     modal
+    :draggable="false"
     :closable="!isSubmitting"
     :close-on-escape="!isSubmitting"
     :header="$t('submission.confirmTitle')"
-    :style="{ width: '540px' }"
+    class="w-full max-w-lg mx-3"
   >
-    <div v-if="summary" class="flex flex-col gap-5 py-1">
-      <!-- Entity name + moderation status pill -->
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-base font-semibold text-color truncate">{{ summary.entityName }}</span>
-        <Tag
-          class="shrink-0"
-          :severity="summary.requiresModeration ? 'warn' : 'success'"
-          :icon="summary.requiresModeration ? 'pi pi-shield' : 'pi pi-check'"
-          :value="
-            summary.requiresModeration
-              ? $t('submission.requiresModeration')
-              : $t('submission.immediateUpdate')
-          "
-        />
+    <div v-if="summary" class="flex flex-col gap-3">
+      <div>
+        <p v-if="summary.entityName" class="font-semibold wrap-break-word">
+          {{ summary.entityName }}
+        </p>
+        <p class="text-sm text-muted-color">
+          {{
+            $t(
+              summary.requiresModeration
+                ? "submission.requiresModeration"
+                : "submission.immediateUpdate",
+            )
+          }}
+        </p>
       </div>
 
-      <!-- Changes -->
-      <section v-if="summary.changes.length > 0" class="flex flex-col gap-2">
-        <div
-          class="flex items-center text-[11px] font-semibold uppercase tracking-wide text-muted-color"
+      <ul class="divide-y divide-surface border border-surface rounded-border px-3">
+        <li
+          v-for="change in summary.changes"
+          :key="change.field + (change.overlayId ?? '')"
+          class="flex items-center gap-2 py-2"
         >
-          <span>{{ $t("submission.changesLabel") }}</span>
-        </div>
-
-        <div class="overflow-hidden rounded-lg border border-surface">
-          <div
-            v-for="(change, index) in summary.changes"
-            :key="index"
-            class="flex items-center gap-3 pl-2"
-            :class="index > 0 ? 'border-t border-surface' : ''"
-          >
-            <img
-              v-if="change.thumbnailUrl"
-              :src="change.thumbnailUrl"
-              :alt="change.displayLabel"
-              class="w-9 h-9 object-cover rounded border border-surface shrink-0"
-              @error="handleImageError"
-            />
-
-            <span class="w-24 shrink-0 text-xs font-semibold text-(--p-text-color-secondary)">
-              {{ change.displayLabel }}
-            </span>
-            <div class="flex min-w-0 flex-1 items-center gap-2">
-              <span
-                class="min-w-0 truncate rounded-md border px-2 py-0.5 text-[13px]"
-                :class="
-                  change.oldValue
-                    ? 'border-rose-200 bg-rose-50 text-rose-700 line-through dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300'
-                    : 'border-surface bg-(--p-content-hover-background) text-muted-color italic'
-                "
-                >{{ change.oldValue || $t("common.noValue") }}</span
-              >
-              <i class="pi pi-arrow-right text-muted-color text-xs shrink-0"></i>
-              <span
-                class="min-w-0 flex-1 truncate rounded-md border px-2 py-0.5 text-[13px] font-medium text-color border-[color-mix(in_srgb,var(--p-primary-color)_35%,transparent)] bg-[color-mix(in_srgb,var(--p-primary-color)_12%,transparent)]"
-                >{{ change.newValue || $t("common.noValue") }}</span
-              >
-            </div>
-
-            <Button
-              icon="pi pi-trash"
-              severity="secondary"
-              text
-              rounded
-              class="shrink-0"
-              :disabled="isSubmitting"
-              @click="emit('remove-change', change.field, change.overlayId)"
-              v-tooltip.top="$t('submission.removeChange')"
-            />
+          <img
+            v-if="change.thumbnailUrl"
+            :src="change.thumbnailUrl"
+            alt=""
+            class="size-10 shrink-0 rounded object-cover"
+            @error="handleImageError"
+          />
+          <div class="flex-1 min-w-0 text-sm wrap-break-word">
+            <p class="font-medium">{{ change.displayLabel }}</p>
+            <p v-if="change.field === 'caption'" class="text-muted-color" dir="auto">
+              <del>{{ change.oldValue || $t("common.noValue") }}</del>
+              <i class="pi pi-arrow-right mx-1 text-xs" aria-hidden="true"></i>
+              {{ change.newValue || $t("common.noValue") }}
+            </p>
+            <p v-else-if="change.newValue" class="text-muted-color" dir="auto">
+              {{ change.newValue }}
+            </p>
           </div>
-        </div>
-      </section>
-
-      <!-- Reason for changes input (optional) -->
-      <section v-if="summary.requiresModeration" class="flex flex-col gap-2">
-        <label
-          for="changeReason"
-          class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-muted-color"
-        >
-          <span>{{ $t("common.reasonForChanges") }}</span>
-          <span class="font-medium normal-case tracking-normal">{{
-            $t("project.optionalField")
-          }}</span>
-        </label>
-        <Textarea
-          id="changeReason"
-          v-model="changeReason"
-          :disabled="isSubmitting"
-          rows="2"
-          :placeholder="$t('common.explainChanges')"
-          dir="auto"
-        />
-      </section>
-
-      <div
-        class="flex items-start gap-2 p-2.5 rounded-md text-xs leading-relaxed bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200"
-      >
-        <i class="pi pi-info-circle mt-0.5 shrink-0"></i>
-        <span>{{ $t("common.osmSyncNotice") }}</span>
-      </div>
+          <Button
+            icon="pi pi-trash"
+            severity="secondary"
+            text
+            rounded
+            :aria-label="$t('submission.removeChange')"
+            :disabled="isSubmitting"
+            @click="handleRemoveChange(change.field, change.overlayId)"
+          />
+        </li>
+      </ul>
     </div>
 
     <template #footer>
-      <div class="flex justify-end gap-3">
-        <Button
-          :label="$t('common.cancel')"
-          severity="secondary"
-          :disabled="isSubmitting"
-          @click="requestClose"
-        />
-        <Button
-          :label="$t('submission.confirmSubmit')"
-          icon="pi pi-send"
-          :loading="isSubmitting"
-          :disabled="summary?.changes.length === 0 && !summary?.isCreation"
-          @click="handleConfirm"
-        />
-      </div>
+      <Button
+        :label="$t('common.cancel')"
+        severity="secondary"
+        :disabled="isSubmitting"
+        @click="cancelSubmission"
+      />
+      <Button
+        :label="$t('project.submitChangeRequest')"
+        :loading="isSubmitting"
+        :disabled="!summary?.changes.length"
+        @click="confirmSubmission()"
+      />
     </template>
   </Dialog>
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
-import { useI18n } from "vue-i18n";
-import type { RemovableChange, SubmissionSummary } from "@/services/submission/submissionTypes";
+import {
+  useSubmissionSummary,
+  confirmSubmission,
+  cancelSubmission,
+  handleRemoveChange,
+} from "@/services/submission/submissionWorkflow";
+import { useSubmissionStore } from "@/stores/submissionStore";
+import { storeToRefs } from "pinia";
 import { handleImageError } from "@/utils/imageErrorHandler";
 
-const { t: $t } = useI18n();
+const { isSubmitting } = storeToRefs(useSubmissionStore());
+const summary = useSubmissionSummary();
 
-const changeReason = ref("");
-
-interface Props {
-  visible: boolean;
-  summary: SubmissionSummary | null;
-  isSubmitting?: boolean;
-}
-
-withDefaults(defineProps<Props>(), {
-  isSubmitting: false,
-});
-
-const emit = defineEmits<{
-  confirm: [reason: string];
-  cancel: [];
-  "remove-change": [field: RemovableChange, overlayId?: string];
-}>();
-
-function requestClose() {
-  changeReason.value = "";
-  emit("cancel");
-}
-
-function handleConfirm() {
-  emit("confirm", changeReason.value);
+function closeWhenHidden(visible: boolean): void {
+  if (!visible) cancelSubmission();
 }
 </script>

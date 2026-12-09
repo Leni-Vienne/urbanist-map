@@ -33,6 +33,7 @@
 import { computed, onMounted, onUnmounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { getMap, getMapOrNull, currentZoomLevel } from "@/services/core/map";
+import { registerKeyboardCommand } from "@/services/core/keyboardCommands";
 import { isTypingTarget } from "@/utils/keyboard";
 
 const { t } = useI18n();
@@ -59,26 +60,31 @@ function isModalOpen(): boolean {
   return document.querySelector(".p-dialog-mask, .p-drawer-mask") !== null;
 }
 
-function handleKeyDown(event: KeyboardEvent) {
+function handleKeyDown(event: KeyboardEvent): boolean {
   // Leave Ctrl/Cmd/Alt combos to the browser (e.g. native page zoom on Ctrl +/-).
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return false;
   // Don't steal +/- while the user is typing, or while a modal dialog/drawer is open.
-  if (isTypingTarget(event.target) || isModalOpen()) return;
+  if (isTypingTarget(event.target) || isModalOpen()) return false;
 
   if (event.key === "+" || event.key === "=") {
-    event.preventDefault();
     zoomIn();
-  } else if (event.key === "-" || event.key === "_") {
-    event.preventDefault();
-    zoomOut();
+    return true;
   }
+  if (event.key === "-" || event.key === "_") {
+    zoomOut();
+    return true;
+  }
+  return false;
 }
 
+let unregisterKeyboard: (() => void) | null = null;
+
 onMounted(() => {
-  globalThis.addEventListener("keydown", handleKeyDown);
+  unregisterKeyboard = registerKeyboardCommand(handleKeyDown);
 });
 
 onUnmounted(() => {
-  globalThis.removeEventListener("keydown", handleKeyDown);
+  unregisterKeyboard?.();
+  unregisterKeyboard = null;
 });
 </script>

@@ -1,9 +1,11 @@
 import { publicProcedure, router, TRPCError } from "../trpc";
 import { z } from "zod";
 import { db } from "../database";
+import { overlayCornersJsonSql } from "../db/geometry";
 import { overlays, projects } from "../db/schema";
 import { sql, eq, and, or, desc, type SQL } from "drizzle-orm";
-import { boundaryPathSql, textArray } from "../db/helpers";
+import { mapImageCaption, PROJECT_BOUNDS, PROJECT_COORDINATES, textArray } from "../db/helpers";
+import { boundaryPathSql } from "../db/projectLocation";
 import { selectBoundaryLevels, type BoundaryPathEntry } from "@shared/types/boundary";
 
 // One row per project makes its UUID a unique tie-breaker across all contribution sources.
@@ -114,15 +116,11 @@ function intersectsMapArea(geometry: SQL, area: MapArea): SQL {
   )`;
 }
 
-function standaloneMapAreaConditions(input: FeedFilters): SQL[] {
-  if (!input.mapArea) return [];
-  const area = input.mapArea;
-  return [
-    sql`(
-      ${intersectsMapArea(sql`${projects.geometry}`, area)}
-      OR ${intersectsMapArea(sql`${projects.centerCoordinate}`, area)}
-    )`,
-  ];
+function projectIntersectsMapArea(area: MapArea): SQL {
+  return sql`(
+    ${intersectsMapArea(sql`${projects.geometry}`, area)}
+    OR ${intersectsMapArea(sql`${projects.centerCoordinate}`, area)}
+  )`;
 }
 
 function imageMapAreaConditions(input: FeedFilters): SQL[] {
@@ -131,10 +129,7 @@ function imageMapAreaConditions(input: FeedFilters): SQL[] {
   return [
     sql`(
       (${overlays.kind} = 'map' AND ${intersectsMapArea(sql`${overlays.corners}`, area)})
-      OR (${overlays.kind} = 'render' AND (
-        ${intersectsMapArea(sql`${projects.geometry}`, area)}
-        OR ${intersectsMapArea(sql`${projects.centerCoordinate}`, area)}
-      ))
+      OR (${overlays.kind} = 'render' AND ${projectIntersectsMapArea(area)})
     )`,
   ];
 }
@@ -150,97 +145,49 @@ function keysetCondition(
   return [sql`(${dateExpr}, ${idExpr}) < (${cursor.date}::timestamptz, ${cursor.projectId}::uuid)`];
 }
 
-type StandaloneStream = "direct" | "imported";
+const projectModifiedAt = sql<Date>`COALESCE(${projects.externalLastModified}, ${projects.updatedAt})`;
 
-function standaloneContributionDate(stream: StandaloneStream): SQL<Date> {
-  return stream === "imported"
-    ? sql<Date>`COALESCE(${projects.externalLastModified}, ${projects.updatedAt})`
-    : sql<Date>`CASE
-        WHEN ${projects.importLockedAt} IS NOT NULL THEN ${projects.updatedAt}
-        ELSE COALESCE(${projects.externalLastModified}, ${projects.updatedAt})
-      END`;
-}
-
-function standaloneImportFilter(stream: StandaloneStream): SQL {
-  return stream === "imported"
-    ? sql`(${projects.importSourceId} IS NOT NULL AND ${projects.importLockedAt} IS NULL)`
-    : sql`(${projects.importSourceId} IS NULL OR ${projects.importLockedAt} IS NOT NULL)`;
-}
-
-function standaloneConditions(
-  stream: StandaloneStream,
-  input: FeedFilters,
-  cursor?: FeedPageInput["cursor"],
-): SQL[] {
-  const contributionDate = standaloneContributionDate(stream);
-  const conditions: SQL[] = [
-    sql`${projects.status} = 'approved'`,
+function osmProjectConditions(input: FeedFilters): SQL[] {
+  return [
+    sql`${projects.inProjectIndex}`,
     sql`NOT EXISTS (
       SELECT 1 FROM ${overlays}
       WHERE ${overlays.projectId} = ${projects.id}
       AND ${overlays.status} = 'approved'
       AND ${overlays.kind} IN ('map', 'render')
     )`,
-    standaloneImportFilter(stream),
     ...projectFilterConditions(input),
-    ...dateRangeConditions(
-      input,
-      sql`COALESCE(${projects.externalLastModified}, ${projects.updatedAt})`,
-    ),
-    ...standaloneMapAreaConditions(input),
-    ...keysetCondition(contributionDate, projects.id, cursor),
+    ...dateRangeConditions(input, projectModifiedAt),
+    ...(input.mapArea ? [projectIntersectsMapArea(input.mapArea)] : []),
   ];
-
-  if (input.onlyWithImages) {
-    conditions.push(sql`FALSE`);
-  }
-
-  return conditions;
 }
 
-// Both standalone and image rows navigate to the project's full geometry when available.
-function projectGeometryBbox() {
-  return sql<{
-    minLat: number;
-    maxLat: number;
-    minLng: number;
-    maxLng: number;
-  } | null>`CASE WHEN ${projects.geometry} IS NOT NULL AND NOT ST_IsEmpty(${projects.geometry}) THEN json_build_object(
-    'minLat', ST_YMin(ST_Envelope(${projects.geometry})),
-    'maxLat', ST_YMax(ST_Envelope(${projects.geometry})),
-    'minLng', ST_XMin(ST_Envelope(${projects.geometry})),
-    'maxLng', ST_XMax(ST_Envelope(${projects.geometry}))
-  ) ELSE NULL END`.as("geometryBbox");
-}
-
-// Limit each indexed branch before merging; hydrate location and geometry only for the final page.
-function standaloneCandidates(stream: StandaloneStream, input: FeedPageInput) {
-  const contributionDate = standaloneContributionDate(stream);
-  const enabled = stream === "direct" ? input.source !== "osm" : input.source !== "community";
+// Limit each indexed branch before merging, then load location and bounds for the final page.
+function osmCandidates(input: FeedPageInput) {
   return db
     .select({
       projectId: projects.id,
       overlayId: sql<string | null>`NULL::uuid`.as("overlayId"),
-      updatedAt: contributionDate.as("updatedAt"),
+      updatedAt: projectModifiedAt.as("updatedAt"),
     })
     .from(projects)
     .where(
-      and(...standaloneConditions(stream, input, input.cursor), enabled ? undefined : sql`FALSE`),
+      and(
+        ...osmProjectConditions(input),
+        ...keysetCondition(projectModifiedAt, projects.id, input.cursor),
+        input.source === "community" || input.onlyWithImages ? sql`FALSE` : undefined,
+      ),
     )
-    .orderBy(sql`${contributionDate} DESC, ${projects.id} DESC`)
+    .orderBy(sql`${projectModifiedAt} DESC, ${projects.id} DESC`)
     .limit(input.limit + 1);
 }
 
 function imageConditions(input: FeedFilters): SQL[] {
   return [
     eq(overlays.status, "approved"),
-    eq(projects.status, "approved"),
     sql`${overlays.kind} IN ('map', 'render')`,
     ...projectFilterConditions(input),
-    ...dateRangeConditions(
-      input,
-      sql`COALESCE(${projects.externalLastModified}, ${projects.updatedAt})`,
-    ),
+    ...dateRangeConditions(input, projectModifiedAt),
     ...imageMapAreaConditions(input),
   ];
 }
@@ -277,10 +224,7 @@ function imageCandidates(input: FeedPageInput) {
 }
 
 export function buildFeedQuery(input: FeedPageInput) {
-  const candidates = standaloneCandidates("direct", input)
-    .unionAll(standaloneCandidates("imported", input))
-    .unionAll(imageCandidates(input))
-    .as("feed_candidates");
+  const candidates = osmCandidates(input).unionAll(imageCandidates(input)).as("feed_candidates");
   const page = db
     .select()
     .from(candidates)
@@ -291,28 +235,27 @@ export function buildFeedQuery(input: FeedPageInput) {
   return db
     .select({
       projectId: sql<string>`${projects.id}`.as("projectId"),
-      name: sql<string | null>`COALESCE(${projects.name}, ${overlays.caption})`.as("name"),
+      name: sql<string | null>`COALESCE(${projects.name}, ${mapImageCaption})`.as("name"),
       updatedAt: page.updatedAt,
       // Keep PostgreSQL microseconds: converting through Date would skip rows within the same ms.
       cursorDate:
         sql<string>`to_char(${page.updatedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
           "cursorDate",
         ),
-      countryCode: projects.countryCode,
       boundaryPath: boundaryPathSql().as("boundary_path"),
       tags: projects.tags,
-      shape: sql<GeoJSON.GeometryCollection | null>`CASE
-        WHEN ${page.overlayId} IS NULL AND ${projects.geometry} IS NOT NULL AND (
-          COALESCE(cardinality(${projects.tags}), 0) = 0
-          OR ${projects.tags} = ARRAY['construction']::text[]
-        )
-        THEN ST_AsGeoJSON(ST_Simplify(${projects.geometry}, 0.00003), 5)::json
-        ELSE NULL
-      END`,
-      lat: projects.lat,
-      lng: projects.lng,
-      geometryBbox: projectGeometryBbox(),
-      image: { id: overlays.id, filename: overlays.filename, kind: overlays.kind },
+      ...PROJECT_COORDINATES,
+      bounds: PROJECT_BOUNDS,
+      image: {
+        id: overlays.id,
+        filename: overlays.filename,
+        kind: overlays.kind,
+        caption: overlays.caption,
+        version: overlays.version,
+        corners: sql<{ lat: number; lng: number }[] | null>`
+          CASE WHEN ${overlays.kind} = 'map' THEN ${overlayCornersJsonSql(overlays.corners)} END
+        `.as("image_corners"),
+      },
     })
     .from(page)
     .innerJoin(projects, eq(projects.id, page.projectId))
@@ -327,18 +270,22 @@ function boundaryDisplayName(entry: BoundaryPathEntry | null) {
 }
 
 function mapContribution(row: Awaited<ReturnType<typeof buildFeedQuery>>[number]) {
-  const { image, projectId, cursorDate: _cursorDate, shape, boundaryPath, ...project } = row;
+  const { image, projectId, cursorDate: _cursorDate, boundaryPath, ...project } = row;
   const { city, state, country } = selectBoundaryLevels(boundaryPath);
   const common = {
     ...project,
+    projectId,
     tags: project.tags ?? [],
     city: boundaryDisplayName(city),
     state: boundaryDisplayName(state),
     country: boundaryDisplayName(country),
   };
-  return image
-    ? { ...common, type: "overlay" as const, ...image, projectId }
-    : { ...common, type: "standalone" as const, id: projectId, filename: null, shape };
+  if (!image) return { ...common, type: "project" as const, id: projectId, filename: null };
+  const { id, filename, kind } = image;
+  const item = { ...common, type: "overlay" as const, id, filename };
+  return kind === "map"
+    ? { ...item, kind, corners: image.corners, caption: image.caption, version: image.version }
+    : { ...item, kind };
 }
 
 type FeedPage = {
@@ -396,11 +343,12 @@ function cacheContributionCount(key: string, counts: ContributionCounts, timesta
   }
 }
 
-function standaloneProjectCount(stream: StandaloneStream, input: FeedFilters): SQL<number> {
+function osmProjectCount(input: FeedFilters): SQL<number> {
+  if (input.onlyWithImages) return sql<number>`0`;
   return sql<number>`(
     SELECT COUNT(*)::int
     FROM ${projects}
-    WHERE ${and(...standaloneConditions(stream, input))}
+    WHERE ${and(...osmProjectConditions(input))}
   )`;
 }
 
@@ -416,11 +364,11 @@ function imageProjectCount(input: FeedFilters): SQL<number> {
 async function countLatestContributions(input: FeedFilters): Promise<ContributionCounts> {
   const [row] = await db
     .select({
-      community: sql<number>`${imageProjectCount(input)} + ${standaloneProjectCount("direct", input)}`,
-      osm: standaloneProjectCount("imported", input),
+      community: imageProjectCount(input),
+      osm: osmProjectCount(input),
     })
     .from(sql`(SELECT 1) AS count_source`);
-  return row ?? { community: 0, osm: 0 };
+  return row!;
 }
 
 async function getCachedContributionCounts(input: FeedFilters): Promise<ContributionCounts> {

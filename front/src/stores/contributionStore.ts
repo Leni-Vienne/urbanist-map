@@ -1,116 +1,146 @@
-import { useMapSessionStore } from "@/stores/mapSessionStore";
 import { trpc } from "@/client";
 import { t } from "@/locales";
 import { loadOrNull } from "@/services/core/errorHandling";
 import { toastError } from "@/services/core/toast";
 import { useAuthStore } from "@/stores/authStore";
-import { useChangeRequestStore } from "@/stores/changeRequestStore";
+import { useImageStore } from "@/stores/imageStore";
 import { useProjectStore } from "@/stores/projectStore";
-import { useUiStore } from "@/stores/uiStore";
-import { overlayWireToData, projectFromWire } from "@/utils/typeFactories";
+import { changeRequestsFromWire } from "@/services/changes/changeRequestData";
 
 import { defineStore, acceptHMRUpdate } from "pinia";
-import { computed, onScopeDispose, ref, shallowRef } from "vue";
-import type { Overlay } from "@/types/index";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import type { ContributionImageEntry } from "@/types/index";
+
+type Membership = { lastReview: ContributionImageEntry["lastReview"]; ownPending: boolean };
 
 export const useContributionStore = defineStore("contribution", () => {
   const authStore = useAuthStore();
-  const projectIds = ref<string[]>([]);
-  const overlaysById = ref<Record<string, Overlay>>({});
+  const images = useImageStore();
+  const membership = shallowRef(new Map<string, Membership>());
+  const entries = computed(() =>
+    [...membership.value].flatMap(([id, { lastReview }]) => {
+      const image = images.getImage(id);
+      return image?.projectId ? [{ ...image, projectId: image.projectId, lastReview }] : [];
+    }),
+  );
+  const mapOverlayIds = computed(() =>
+    entries.value
+      .flatMap((image) => {
+        if (image.kind !== "map" || !image.placement.corners || !image.createdAt) return [];
+        const ownPending = membership.value.get(image.id)?.ownPending && image.status === "pending";
+        const hasRequests = (images.getOwnRequestsForImage(image.id)?.length ?? 0) > 0;
+        return ownPending || hasRequests ? [{ id: image.id, createdAt: image.createdAt }] : [];
+      })
+      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((image) => image.id),
+  );
   const activeRequest = shallowRef<AbortController | null>(null);
   const loading = computed(() => activeRequest.value !== null);
   const loaded = ref(false);
 
-  // A submission receipt is newer than any contributions request already in flight.
+  function getPendingRender(projectId: string) {
+    return entries.value.find(
+      (image) =>
+        image.kind === "render" &&
+        image.projectId === projectId &&
+        image.status === "pending" &&
+        image.authorId === authStore.user?.id,
+    );
+  }
+
+  function applyRows(
+    updates: Record<string, ContributionImageEntry | null>,
+    order: number,
+    next: Map<string, Membership>,
+  ): Map<string, Membership> {
+    for (const [id, entry] of Object.entries(updates)) {
+      if (!entry) {
+        images.applyOwnRequests(id, [], order);
+        next.delete(id);
+        continue;
+      }
+      const { lastReview, ...image } = entry;
+      let ownPending = false;
+      if (image.kind === "map") {
+        const { placement, requests, ...metadata } = image;
+        if (placement) {
+          const { corners, centroid, createdAt } = placement;
+          images.ingest({
+            ...metadata,
+            centroid,
+            createdAt,
+            placement: { kind: "detail", corners },
+          });
+          ownPending = placement.ownPending;
+        } else {
+          images.ingest({ ...metadata, placement: { kind: "summary" } });
+        }
+        images.applyOwnRequests(id, changeRequestsFromWire(requests), order);
+      } else {
+        images.ingest(image);
+      }
+      next.set(id, { lastReview, ownPending });
+    }
+    return next;
+  }
+
   function invalidateRequests(): void {
     activeRequest.value?.abort();
     activeRequest.value = null;
   }
 
   async function refresh(): Promise<void> {
-    const changeRequestStore = useChangeRequestStore();
     const projectStore = useProjectStore();
-    const uiStore = useUiStore();
-    const mapSessionStore = useMapSessionStore();
-    const userId = authStore.user?.id;
-    if (!userId) return;
+    const session = authStore.currentSession();
+    if (!session.userId) return;
 
     invalidateRequests();
     const request = new AbortController();
     activeRequest.value = request;
-    const epoch = authStore.getSessionEpoch();
+    const order = images.beginOwnRequestRead();
     try {
       const result = await loadOrNull(
-        async () => {
-          const [data, { changeRequestsFromWire }] = await Promise.all([
-            trpc.project.getUsersContributions.query(undefined, { signal: request.signal }),
-            import("@/services/changes/changeRequestData"),
-          ]);
-          return { ...data, changeRequests: changeRequestsFromWire(data.changeRequests) };
-        },
+        () => trpc.project.getUsersContributions.query(undefined, { signal: request.signal }),
         { signal: request.signal },
       );
-      if (
-        activeRequest.value !== request ||
-        epoch !== authStore.getSessionEpoch() ||
-        authStore.user?.id !== userId
-      )
-        return;
+      if (activeRequest.value !== request || !session.isCurrent()) return;
       if (!result) {
         toastError(t("contribute.loadContributionsError"));
         return;
       }
-      if (uiStore.mode === "edit") {
-        mapSessionStore.applyMapSessionRows(
-          "edit",
-          result.editSession.projects,
-          result.editSession.overlays.map(overlayWireToData),
-        );
-      }
       for (const project of Object.values(result.projectsById)) {
-        projectStore.upsertProjectSummary(projectFromWire(project));
+        projectStore.upsertProjectSummary(project);
       }
-      setData({
-        projectIds: Object.keys(result.projectsById),
-        overlaysById: result.overlaysById,
-      });
-      changeRequestStore.setPendingChangeRequests(result.changeRequests);
+      const next = applyRows(result.imagesById, order, new Map());
+      images.finishContributionSnapshot(new Set(next.keys()), order);
+      membership.value = next;
+      loaded.value = true;
     } finally {
       if (activeRequest.value === request) activeRequest.value = null;
     }
   }
 
-  function setData(data: { projectIds: string[]; overlaysById: Record<string, Overlay> }): void {
-    projectIds.value = data.projectIds;
-    overlaysById.value = data.overlaysById;
-    loaded.value = true;
-  }
-
-  function ingestReceipt(projectId: string, images: Overlay[]): void {
-    if (!projectIds.value.includes(projectId)) {
-      projectIds.value.push(projectId);
-    }
-    for (const image of images) {
-      overlaysById.value[image.id] = image;
-    }
+  function applyImageUpdates(updates: Record<string, ContributionImageEntry | null>): void {
+    invalidateRequests();
+    membership.value = applyRows(updates, images.beginOwnRequestRead(), new Map(membership.value));
   }
 
   function clearAllState(): void {
     invalidateRequests();
-    projectIds.value = [];
-    overlaysById.value = {};
+    membership.value = new Map();
     loaded.value = false;
   }
 
+  watch(() => authStore.user?.id, clearAllState, { flush: "sync" });
   onScopeDispose(clearAllState);
 
   return {
-    projectIds,
-    overlaysById,
+    entries,
+    mapOverlayIds,
     loading,
     loaded,
-    setData,
-    ingestReceipt,
+    getPendingRender,
+    applyImageUpdates,
     refresh,
     invalidateRequests,
     clearAllState,

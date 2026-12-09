@@ -15,6 +15,11 @@ type Row = {
   projectId: string;
   date: string;
   imageId: string | null;
+  imageVersion: number | null;
+  imageCorners: { lat: number; lng: number }[] | null;
+  lat: number;
+  lng: number;
+  bounds: [number, number, number, number] | null;
   boundaryPath: BoundaryPathEntry[];
 };
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -22,33 +27,28 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const fixtures = sql`
   WITH projects AS (
     SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid AS id,
-      CASE source WHEN 'rejected' THEN 'rejected' WHEN 'pending' THEN 'pending' ELSE 'approved' END AS status,
       'project ' || n AS name,
       '2026-01-01'::timestamptz + micros * interval '1 microsecond' AS updated_at,
-      CASE WHEN source = 'locked' THEN '2025-01-01'::timestamptz
-        ELSE '2026-01-01'::timestamptz + micros * interval '1 microsecond' END AS external_last_modified,
-      CASE WHEN source = 'locked' THEN '2026-01-01'::timestamptz END AS import_locked_at,
-      CASE WHEN source IN ('imported', 'locked') THEN 1 END AS import_source_id,
+      '2026-01-01'::timestamptz + micros * interval '1 microsecond' AS external_last_modified,
       CASE WHEN n IN (1, 3, 6) THEN ARRAY['rail'] ELSE ARRAY['road'] END AS tags,
       'planned'::text AS timeline_status, 100::float8 AS geometry_size_m,
-      CASE WHEN n = 3 THEN 8 END::bigint AS admin_boundary_id, 'FRA'::text AS country_code,
-      48::float8 AS lat, 2::float8 AS lng, NULL::geometry AS geometry,
-      ST_SetSRID(ST_MakePoint(2, 48), 4326) AS center_coordinate
-    FROM (VALUES (1, 'direct', 900), (2, 'imported', 900), (3, 'image', 0),
-      (4, 'image', 0), (5, 'imported', 700), (6, 'locked', 600),
-      (7, 'rejected', 999), (8, 'pending', 999), (9, 'direct', 500)) p(n, source, micros)
+      n NOT IN (3, 7) AS in_project_index,
+      ST_Collect(ARRAY[ST_MakeEnvelope(2, 48, 2.01, 48.01, 4326)]) AS geometry,
+      ST_SetSRID(ST_MakePoint(CASE WHEN n = 3 THEN 2 ELSE 2.005 END, 48), 4326) AS center_coordinate
+    FROM (VALUES (2, 900), (3, 0), (4, 0), (5, 700), (7, 950), (9, 500)) p(n, micros)
   ), overlays AS (
     SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid AS id,
       ('00000000-0000-4000-8000-' || lpad(project::text, 12, '0'))::uuid AS project_id,
       '2026-01-01'::timestamptz + micros * interval '1 microsecond' AS updated_at,
       status, CASE WHEN project = 3 THEN 'render' ELSE 'map' END AS kind,
-      n || '.png' AS filename, NULL::text AS caption,
+      n || '.png' AS filename, NULL::text AS caption, n AS version,
       ST_MakeEnvelope(2, 48, 2.01, 48.01, 4326) AS corners
     FROM (VALUES (10, 4, 800, 'approved'), (11, 4, 800, 'approved'),
       (12, 3, 900, 'approved'), (13, 3, 100, 'approved'),
-      (14, 8, 999, 'approved'), (15, 9, 999, 'pending')) o(n, project, micros, status)
+      (15, 9, 999, 'pending')) o(n, project, micros, status)
   ), admin_boundaries AS (
-    SELECT * FROM (VALUES
+    SELECT b.*, ST_MakeEnvelope(1.999, 47.999, 2.001, 48.001, 4326) AS geom
+    FROM (VALUES
       (8::bigint, 4::bigint, 8, 'Local city', 'English city', '{"fr":"French city","de":"German city"}'::jsonb),
       (4, 2, 4, 'Local state', NULL, NULL),
       (2, NULL, 2, 'Local country', 'English country', NULL)
@@ -79,7 +79,10 @@ describe.skipIf(!databaseUrl)("feed pagination in PostgreSQL", () => {
     const feed = buildFeedQuery(input).as("feed");
     return await database.execute<Row>(sql`${fixtures}
       SELECT ${feed.projectId} AS "projectId", ${feed.cursorDate} AS date,
-        ${feed.image.id} AS "imageId", ${feed.boundaryPath} AS "boundaryPath"
+        ${feed.image.id} AS "imageId", ${feed.image.corners} AS "imageCorners",
+        ${feed.image.version} AS "imageVersion",
+        ${feed.boundaryPath} AS "boundaryPath",
+        ${feed.lat}, ${feed.lng}, ${feed.bounds}
       FROM ${feed} ORDER BY ${desc(feed.updatedAt)}, ${desc(feed.projectId)}
     `);
   }
@@ -103,11 +106,30 @@ describe.skipIf(!databaseUrl)("feed pagination in PostgreSQL", () => {
     "keeps mixed-source ties and microseconds across pages of %i",
     async (limit) => {
       const rows = await collect({ limit });
-      expect(rows.map((row) => row.projectId)).toEqual([3, 2, 1, 4, 5, 6, 9].map(id));
-      expect(rows[0]?.date).toBe("2026-01-01T00:00:00.000900Z");
+      expect(rows.map((row) => row.projectId)).toEqual([3, 2, 4, 5, 9].map(id));
+      expect(rows[0]).toMatchObject({
+        date: "2026-01-01T00:00:00.000900Z",
+        lat: 48,
+        lng: 2,
+        bounds: [2, 48, 2.01, 48.01],
+      });
       expect(rows.filter((row) => row.imageId).map((row) => row.imageId)).toEqual([id(12), id(11)]);
     },
   );
+
+  test("only map-image rows carry the four placement corners in order", async () => {
+    const rows = await collect({ limit: 20 });
+    expect(rows.filter((row) => row.imageCorners !== null).map((row) => row.imageId)).toEqual([
+      id(11),
+    ]);
+    expect(rows.find((row) => row.imageId === id(11))?.imageCorners).toEqual([
+      { lng: 2, lat: 48 },
+      { lng: 2, lat: 48.01 },
+      { lng: 2.01, lat: 48.01 },
+      { lng: 2.01, lat: 48 },
+    ]);
+    expect(rows.find((row) => row.imageId === id(11))?.imageVersion).toBe(11);
+  });
 
   test("hydrates the boundary chain with the feed's localized names", async () => {
     const [withPath, withoutPath] = await collect({ limit: 20 });
@@ -120,28 +142,25 @@ describe.skipIf(!databaseUrl)("feed pagination in PostgreSQL", () => {
   });
 
   test.each([
-    ["community", [3, 1, 4, 6, 9]],
-    ["osm", [2, 5]],
-  ] as const)(
-    "limits %s to its projects, including locked imports as community",
-    async (source, expected) => {
-      expect((await collect({ source })).map((row) => row.projectId)).toEqual(expected.map(id));
-    },
-  );
+    ["community", [3, 4]],
+    ["osm", [2, 5, 9]],
+  ] as const)("limits %s to its projects", async (source, expected) => {
+    expect((await collect({ source })).map((row) => row.projectId)).toEqual(expected.map(id));
+  });
 
   test("applies image, tag and area filters before pagination", async () => {
     expect((await collect({ onlyWithImages: true })).map((row) => row.projectId)).toEqual([
       id(3),
       id(4),
     ]);
-    expect((await collect({ tags: ["rail"], limit: 1 })).map((row) => row.projectId)).toEqual(
-      [3, 1, 6].map(id),
-    );
+    expect((await collect({ tags: ["rail"], limit: 1 })).map((row) => row.projectId)).toEqual([
+      id(3),
+    ]);
     expect(await collect({ mapArea: { west: 10, south: 40, east: 11, north: 41 } })).toEqual([]);
     expect(
       (await collect({ mapArea: { west: 1, south: 47, east: 3, north: 49 } })).map(
         (row) => row.projectId,
       ),
-    ).toEqual([3, 2, 1, 4, 5, 6, 9].map(id));
+    ).toEqual([3, 2, 4, 5, 9].map(id));
   });
 });

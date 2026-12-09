@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildOwnOverlayProposal } from "./overlayProposal";
+import { buildOwnOverlayProposal } from "@shared/overlayProposal";
 
 describe("own overlay proposal", () => {
   test("distinguishes no request from a request to clear the caption", () => {
@@ -27,10 +27,10 @@ describe("own overlay proposal", () => {
     ).toEqual({ corners, caption: "Proposed caption" });
   });
 
-  test("retains the existence of legacy requests without treating them as caption removals", () => {
+  test("ignores legacy centroid requests", () => {
     expect(
       buildOwnOverlayProposal([{ fieldName: "centroid", newValue: { lat: 0, lng: 0 } }]),
-    ).toEqual({});
+    ).toBeUndefined();
   });
 
   test("does not expose malformed corners as editable geometry", () => {

@@ -1,4 +1,4 @@
-import type { DatePrecision } from "./flexibleDate";
+import type { ProjectDate } from "../projectDates";
 
 export interface SeoLocation {
   city: string | null;
@@ -14,12 +14,7 @@ export interface SeoProject {
   description: string | null;
   slug: string | null;
   timelineStatus: string;
-  proposalDate: string | null;
-  proposalDatePrecision: DatePrecision | null;
-  startDate: string | null;
-  startDatePrecision: DatePrecision | null;
-  endDate: string | null;
-  endDatePrecision: DatePrecision | null;
+  dates: ProjectDate[];
   tags: string[] | null;
   externalLastModified: string | null;
   lat: number | null;

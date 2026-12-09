@@ -1,148 +1,150 @@
-import { useSubmissionStore } from "@/stores/submissionStore";
-import { computed, ref } from "vue";
-import { useProjectStore } from "@/stores/projectStore";
+import { useImageStore } from "@/stores/imageStore";
+import { computed } from "vue";
+import type { ProjectRender } from "@/types/index";
+import { t } from "@/locales";
 import { useContributionStore } from "@/stores/contributionStore";
 import { useOverlayStore } from "@/stores/overlayStore";
+import { useSubmissionStore } from "@/stores/submissionStore";
 import { useAuthStore } from "@/stores/authStore";
-import { useFocusStore } from "@/stores/focusStore";
-import { useChangeRequestStore } from "@/stores/changeRequestStore";
-import { t } from "@/locales";
-import type { Project, ProjectPanelOverlay } from "@/types/index";
+import { isOverlayUnsaved } from "@/services/overlay/unsavedState";
+import { buildImageUrl, buildThumbnailUrl } from "@/utils/imageUrl";
+import type { ProjectPanelOverlay } from "@/types";
 
-type ContributionFilter = "all" | "pending" | "reviewed";
+export type ImageGroup = "drafts" | "pending" | "history";
+const publishedImageStatuses = new Set<ProjectPanelOverlay["status"]>(["approved", "replaced"]);
+
+export interface ContributionImage {
+  id: string;
+  projectId: string;
+  kind: "map" | "render";
+  group: ImageGroup;
+  label: string;
+  statusKey: string;
+  thumbnail: string;
+  url: string;
+  updated: number;
+  rejectionReason?: string | null;
+}
 
 export function useUserContributions() {
-  const submissionStore = useSubmissionStore();
-  const projectStore = useProjectStore();
-  const contributionStore = useContributionStore();
-  const authStore = useAuthStore();
-  const overlayStore = useOverlayStore();
-  const focusStore = useFocusStore();
-  const changeRequestStore = useChangeRequestStore();
+  const contributions = useContributionStore();
+  const imageStore = useImageStore();
+  const overlays = useOverlayStore();
+  const submission = useSubmissionStore();
+  const auth = useAuthStore();
+  return computed(groupImages);
 
-  const isLoading = computed(() => contributionStore.loading);
-  const activeFilter = ref<ContributionFilter>("all");
-
-  const allContributions = computed<Project[]>(() => {
-    const user = authStore.user;
-    if (!user) return [];
-
-    const projectIds = new Set(contributionStore.projectIds);
-    for (const overlay of Object.values(overlayStore.liveOverlays)) {
-      if (overlay.status === null && overlay.projectId) projectIds.add(overlay.projectId);
-    }
-    for (const project of Object.values(projectStore.projects)) {
-      if (project.status === null && project.ownerId === user.id) projectIds.add(project.id);
-    }
-
-    const contributions: Project[] = [];
-    for (const projectId of projectIds) {
-      const project = projectStore.projects[projectId];
-      if (project) contributions.push(project);
-    }
-    return contributions.toSorted(
-      (first, second) => new Date(second.updatedAt).getTime() - new Date(first.updatedAt).getTime(),
-    );
-  });
-
-  const pinnedExternalProject = computed<Project | null>(() => {
-    const project = focusStore.selectedProject;
-    if (!project || !contributionStore.loaded) return null;
-    return allContributions.value.some((contribution) => contribution.id === project.id)
-      ? null
-      : project;
-  });
-
-  const overlaysByProjectId = computed(groupContributionOverlays);
-
-  function groupContributionOverlays() {
-    const result: Record<string, ProjectPanelOverlay[]> = {};
-    const externalProjectId = pinnedExternalProject.value?.id;
-    for (const project of allContributions.value) result[project.id] = [];
-    if (externalProjectId) result[externalProjectId] = [];
-
-    const savedOverlays = contributionStore.overlaysById;
-    const liveOverlays = overlayStore.liveOverlays;
-    for (const overlay of Object.values(savedOverlays)) {
-      if (!overlay.projectId) continue;
-      const projectOverlays = result[overlay.projectId];
-      if (!projectOverlays) continue;
-
-      const live = liveOverlays[overlay.id];
-      if (!live) {
-        projectOverlays.push(overlay);
+  function groupImages() {
+    const groups: Record<ImageGroup, ContributionImage[]> = {
+      drafts: [],
+      pending: [],
+      history: [],
+    };
+    if (!auth.user) return groups;
+    const mapImages = new Map<string, ProjectPanelOverlay>();
+    for (const image of contributions.entries) {
+      if (image.kind === "map") {
+        const caption = imageStore.getOwnProposal(image.id)?.caption;
+        mapImages.set(image.id, caption === undefined ? image : { ...image, caption });
         continue;
       }
-      projectOverlays.push({
-        ...overlay,
-        caption: live.caption,
-        filename: live.filename,
-        imageUrl: live.imageUrl.startsWith("data:") ? live.imageUrl : overlay.imageUrl,
+      const row = makeRenderRow(image);
+      if (row) groups[row.group].push(row);
+    }
+    for (const id of overlays.draftIds) {
+      const live = overlays.getOverlayById(id);
+      if (live?.projectId && isOverlayUnsaved(live)) {
+        mapImages.set(id, { ...mapImages.get(id), ...live, projectId: live.projectId });
+      }
+    }
+    for (const image of mapImages.values()) {
+      const row = makeRow(image);
+      if (row) groups[row.group].push(row);
+    }
+    for (const [projectId, render] of submission.stagedRenders) {
+      groups.drafts.push({
+        id: projectId,
+        projectId,
+        kind: "render",
+        group: "drafts",
+        label: t("render.label"),
+        statusKey: "approvalStatus.draft",
+        thumbnail: render.previewUrl,
+        url: render.previewUrl,
+        updated: render.file.lastModified,
       });
     }
-
-    for (const overlay of Object.values(liveOverlays)) {
-      if (!overlay.projectId || savedOverlays[overlay.id]) continue;
-      if (overlay.status === null || overlay.projectId === externalProjectId) {
-        result[overlay.projectId]?.push(overlay);
-      }
-    }
-    return result;
+    for (const rows of Object.values(groups)) rows.sort(newest);
+    return groups;
+  }
+  function makeRow(image: ProjectPanelOverlay): ContributionImage | null {
+    const requests = imageStore.getOwnRequestsForImage(image.id);
+    const request = requests?.some((change) => change.status === "conflicted")
+      ? "conflicted"
+      : requests?.[0]?.status;
+    const dirty = isOverlayUnsaved(image);
+    if (!dirty && !request && !image.lastReview && image.authorId !== auth.user?.id) return null;
+    let group: ImageGroup = "history";
+    if (dirty) group = "drafts";
+    else if (request || image.status === "pending") group = "pending";
+    const local = image.imageUrl?.startsWith("data:") ? image.imageUrl : null;
+    const storedLocally = !publishedImageStatuses.has(image.status);
+    return {
+      id: image.id,
+      projectId: image.projectId,
+      kind: "map",
+      group,
+      statusKey: rowStatus(image, request, dirty),
+      label: imageLabel(image),
+      thumbnail: local ?? buildThumbnailUrl(image.filename, storedLocally),
+      url: local ?? buildImageUrl(image.filename, storedLocally),
+      updated: image.updatedAt ? new Date(image.updatedAt).getTime() : 0,
+      rejectionReason: image.rejectionReason,
+    };
   }
 
-  const localRenderPreviewUrlsByProjectId = computed<Record<string, string>>(() => {
-    const urls: Record<string, string> = {};
-    const projectIds = allContributions.value.map((project) => project.id);
-    if (pinnedExternalProject.value) projectIds.push(pinnedExternalProject.value.id);
-    for (const projectId of projectIds) {
-      const render = submissionStore.getStagedRender(projectId);
-      if (render) urls[projectId] = render.previewUrl;
+  function makeRenderRow(
+    render: ProjectRender & { lastReview?: ProjectPanelOverlay["lastReview"] },
+  ): ContributionImage | null {
+    if (!render.lastReview && render.status !== "pending" && render.authorId !== auth.user?.id) {
+      return null;
     }
-    return urls;
-  });
-
-  function isContributionPending(project: Project): boolean {
-    if (project.status === "pending" || project.status === null) return true;
-    if (localRenderPreviewUrlsByProjectId.value[project.id]) return true;
-
-    const overlays = overlaysByProjectId.value[project.id] ?? [];
-    for (const overlay of overlays) {
-      if (overlay.status === "pending" || overlay.status === null) return true;
-    }
-
-    for (const change of changeRequestStore.pendingChangeRequests) {
-      if (change.entityType === "project" && change.entityId === project.id) return true;
-      if (change.entityType !== "overlay") continue;
-      for (const overlay of overlays) {
-        if (overlay.id === change.entityId) return true;
-      }
-    }
-    return false;
+    const group: ImageGroup = render.status === "pending" ? "pending" : "history";
+    const storedLocally = !publishedImageStatuses.has(render.status);
+    return {
+      id: render.id,
+      projectId: render.projectId,
+      kind: "render",
+      group,
+      statusKey: rowStatus(render, undefined, false),
+      label: t("render.label"),
+      thumbnail: buildThumbnailUrl(render.filename, storedLocally),
+      url: buildImageUrl(render.filename, storedLocally),
+      updated: render.updatedAt ? new Date(render.updatedAt).getTime() : 0,
+    };
   }
+}
 
-  const pendingCount = computed(() => allContributions.value.filter(isContributionPending).length);
-  const reviewedCount = computed(() => allContributions.value.length - pendingCount.value);
+function imageLabel(image: ProjectPanelOverlay): string {
+  return image.caption?.trim() || (image.status === null ? image.filename : "");
+}
 
-  const filterTabs = computed<{ key: ContributionFilter; label: string; count: number }[]>(() => [
-    { key: "all", label: t("contribute.filterAll"), count: allContributions.value.length },
-    { key: "pending", label: t("approvalStatus.pending"), count: pendingCount.value },
-    { key: "reviewed", label: t("contribute.filterReviewed"), count: reviewedCount.value },
-  ]);
-
-  const filteredProjects = computed(() => {
-    if (activeFilter.value === "all") return allContributions.value;
-    const pending = activeFilter.value === "pending";
-    return allContributions.value.filter((project) => isContributionPending(project) === pending);
-  });
-
-  return {
-    isLoading,
-    allContributions,
-    overlaysByProjectId,
-    localRenderPreviewUrlsByProjectId,
-    pinnedExternalProject,
-    activeFilter,
-    filterTabs,
-    filteredProjects,
-  };
+function rowStatus(
+  image: Pick<ProjectPanelOverlay, "status" | "lastReview">,
+  request: string | undefined,
+  dirty: boolean,
+) {
+  if (request === "conflicted") return "approvalStatus.conflicted";
+  if (request) return "contribute.pendingEdit";
+  if (image.status === "pending") return "approvalStatus.pending";
+  if (dirty) return "approvalStatus.draft";
+  if (image.status !== "approved") return `approvalStatus.${image.status}`;
+  if (image.lastReview === "rejected") return "contribute.editRejected";
+  if (image.lastReview === "approved") return "contribute.editApproved";
+  return "contribute.published";
+}
+function newest(a: ContributionImage, b: ContributionImage) {
+  const timeOrder = b.updated - a.updated;
+  if (timeOrder !== 0 || a.kind === b.kind) return timeOrder;
+  return a.kind === "map" ? -1 : 1;
 }

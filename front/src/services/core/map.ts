@@ -6,18 +6,23 @@ import { ref, shallowRef } from "vue";
 import { getApiUrl } from "@/utils/apiUrl";
 import { mapRotationEnabled } from "@/services/core/settings";
 
-// Registers the bundled worker URL used by every Map instance. Must run before the first Map
-// is constructed.
-maplibre.setWorkerUrl(workerUrl);
-
 export const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
 // Read the project location the SEO Pages Function injected into the shell for a /project/:slug
 // deep link (`<meta name="deeplink-view" content="lat,lng">`). Present only in production, where the
 // Function runs; absent on the vite dev server. Lets the map be constructed already centered on the
 // project so its first paint shows the right place instead of animating in from the default view.
-function parseDeeplinkView(): { lat: number; lng: number } | null {
-  const content = document.querySelector('meta[name="deeplink-view"]')?.getAttribute("content");
+// The deep-link metas describe the entry URL only. Consume them so a later map remount cannot
+// re-frame a location the user has since navigated away from.
+function takeDeeplinkMeta(name: string): string | null {
+  const meta = document.querySelector(`meta[name="${name}"]`);
+  if (!meta) return null;
+  const content = meta.getAttribute("content");
+  meta.remove();
+  return content;
+}
+
+function parseDeeplinkView(content: string | null): { lat: number; lng: number } | null {
   if (!content) return null;
   const [latStr, lngStr] = content.split(",");
   const lat = Number(latStr);
@@ -27,8 +32,7 @@ function parseDeeplinkView(): { lat: number; lng: number } | null {
   return { lat, lng };
 }
 
-function parseDeeplinkBounds(): [number, number, number, number] | null {
-  const content = document.querySelector('meta[name="deeplink-bounds"]')?.getAttribute("content");
+function parseDeeplinkBounds(content: string | null): [number, number, number, number] | null {
   if (!content) return null;
   const parts = content.split(",").map(Number);
   if (parts.length === 4 && parts.every(Number.isFinite)) {
@@ -183,15 +187,14 @@ function enableCursorTrackingScrollZoom(targetMap: MaplibreMap): void {
 
 function createMapOptions(): maplibre.MapOptions {
   const hasMapHash = globalThis.location.hash.startsWith("#map=");
-  // An explicit map-state hash wins over the deep-link view (e.g. a shared link with both).
-  const deeplinkBounds = hasMapHash ? null : parseDeeplinkBounds();
-  const deeplinkView = hasMapHash || deeplinkBounds ? null : parseDeeplinkView();
+  const boundsContent = takeDeeplinkMeta("deeplink-bounds");
+  const viewContent = takeDeeplinkMeta("deeplink-view");
+  // An explicit map-state hash wins over the deep-link location (e.g. a shared link with both).
+  const deeplinkBounds = hasMapHash ? null : parseDeeplinkBounds(boundsContent);
+  const deeplinkView = hasMapHash || deeplinkBounds ? null : parseDeeplinkView(viewContent);
   bootedFromDeeplinkView.value = deeplinkView !== null || deeplinkBounds !== null;
   const minZoom = calculateMinZoom();
 
-  // Default world view, overridden by the hash (shared link) or the deep-link view (SEO shell). The
-  // deep-link handler refines the zoom to a geometry fit the instant the map is ready; 14 is a
-  // sensible first-paint zoom matching the marker-style default for the common standalone case.
   let initialCenter: [number, number] = [10, 22];
   let initialZoom = minZoom;
   if (deeplinkView) {
@@ -270,6 +273,8 @@ function configureMap(target: MaplibreMap): void {
 export function createMap(): MaplibreMap {
   if (currentMap.value) throw new Error("Map is already mounted");
 
+  // Register the bundled worker before the first Map instance is constructed.
+  maplibre.setWorkerUrl(workerUrl);
   const target = new maplibre.Map(createMapOptions());
   currentMap.value = target;
   configureMap(target);

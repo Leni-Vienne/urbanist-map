@@ -10,19 +10,18 @@ from shapely.geometry import Polygon
 
 import extract_areal_buildings as areal
 from extract_areal_buildings import ArealExtractionHandler
-from osm_io import write_feature_collection
-from osm_policy import classify_areal_feature
 
 
 class LifecycleLanduseTest(unittest.TestCase):
     def extract(self, tags, size=0.001):
-        features = []
-        handler = ArealExtractionHandler(features.append)
-        kind = classify_areal_feature(tags)
-        if kind is not None:
+        def emit(handler):
             geom = Polygon([(2, 48), (2 + size, 48), (2 + size, 48 + size), (2, 48 + size)])
-            handler.emit_feature(tags, kind, geom, 'way/123', '2026-10-19T00:00:00Z')
-        return features
+            handler.emit_feature(tags, geom, 'way/123', '2026-10-19T00:00:00Z')
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'areas.geojson'
+            areal.write_areal_features(output, emit)
+            return json.loads(output.read_text(encoding='utf-8'))['features']
 
     def test_development_landuses_keep_their_stage_and_source_tags(self):
         for state, status in [('proposed', 'proposed'), ('planned', 'planned'),
@@ -110,31 +109,39 @@ class LifecycleLanduseTest(unittest.TestCase):
                 self.assertEqual([], self.extract({'planned:landuse': 'yes', **extra}))
 
     def test_way_and_multipolygon_are_extracted_from_osm(self):
-        for is_relation in (False, True):
-            with self.subTest(is_relation=is_relation):
+        for is_relation, is_open, tags in (
+            (False, False, {'planned:landuse': 'yes'}),
+            (True, False, {'planned:landuse': 'yes'}),
+            (False, True, {'planned:landuse': 'yes'}),
+            (False, False, {'leisure': 'park', 'construction': 'no'}),
+        ):
+            with self.subTest(is_relation=is_relation, is_open=is_open, tags=tags):
                 root = ElementTree.Element('osm', version='0.6')
                 for node_id, (lon, lat) in enumerate([(2, 48), (2.001, 48),
                                                       (2.001, 48.001), (2, 48.001)], start=1):
                     ElementTree.SubElement(root, 'node', id=str(node_id), lon=str(lon), lat=str(lat))
-                way = ElementTree.SubElement(root, 'way', id='123')
-                for node_id in (1, 2, 3, 4, 1):
+                way = ElementTree.SubElement(root, 'way', id='123', version='7')
+                for node_id in ((1, 2, 3, 4) if is_open else (1, 2, 3, 4, 1)):
                     ElementTree.SubElement(way, 'nd', ref=str(node_id))
                 target = way
                 if is_relation:
                     target = ElementTree.SubElement(root, 'relation', id='456')
                     ElementTree.SubElement(target, 'member', type='way', ref='123', role='outer')
                     ElementTree.SubElement(target, 'tag', k='type', v='multipolygon')
-                ElementTree.SubElement(target, 'tag', k='planned:landuse', v='yes')
+                for key, value in tags.items():
+                    ElementTree.SubElement(target, 'tag', k=key, v=value)
                 with tempfile.TemporaryDirectory() as directory:
                     source = Path(directory) / 'project.osm'
                     ElementTree.ElementTree(root).write(source, encoding='utf-8')
-                    features = []
-                    handler = ArealExtractionHandler(features.append)
-                    handler.apply_file(str(source), locations=True)
+                    output = Path(directory) / 'areas.geojson'
+                    areal.write_areal_features(output, lambda h: h.apply_file(str(source), locations=True))
+                    features = json.loads(output.read_text(encoding='utf-8'))['features']
                 self.assertEqual(1, len(features))
                 feature = features[0]
                 self.assertEqual('relation/456' if is_relation else 'way/123', feature['id'])
-                self.assertEqual('planned', feature['properties']['project_status'])
+                self.assertEqual('planned' if 'planned:landuse' in tags else 'under_construction',
+                                 feature['properties']['project_status'])
+                self.assertEqual(None if is_relation else 7, feature['properties'].get('osm_way_version'))
 
 
 class AreaOutputTest(unittest.TestCase):
@@ -149,7 +156,7 @@ class AreaOutputTest(unittest.TestCase):
             for i, geom in enumerate(shapes):
                 handler.emit_feature(
                     {'planned:building': 'apartments'},
-                    'building', geom, f'way/{i + 1}', None,
+                    geom, f'way/{i + 1}', None,
                 )
 
         with tempfile.TemporaryDirectory() as directory:
@@ -174,45 +181,41 @@ class AreaOutputTest(unittest.TestCase):
             for i, geom in enumerate(shapes):
                 handler.emit_feature(
                     {'planned:building': 'apartments', 'name': f'Building {i}'},
-                    'building', geom, 'way/123', '2026-10-19T00:00:00Z',
+                    geom, 'way/123', '2026-10-19T00:00:00Z',
                 )
 
-        reference_features = []
-        reference = ArealExtractionHandler(reference_features.append)
-        read_features(reference)
         with tempfile.TemporaryDirectory() as directory:
-            expected = Path(directory) / 'expected.geojson'
             actual = Path(directory) / 'actual.geojson'
-            write_feature_collection(reference_features, expected)
             args = Namespace(source='unused.osm.pbf', output=str(actual))
             with patch.object(areal, '_parse_args', return_value=args), \
                     patch.object(ArealExtractionHandler, 'apply_file', read_features):
                 areal.main()
 
-            self.assertEqual(expected.read_bytes(), actual.read_bytes())
             features = json.loads(actual.read_text())['features']
             self.assertEqual(['way/123', 'way/123'], [f['id'] for f in features])
+            self.assertEqual(['Building 0', 'Building 1'],
+                             [f['properties']['display_name'] for f in features])
             self.assertNotEqual(features[0]['geometry'], features[1]['geometry'])
 
     def test_features_reach_sink_during_callbacks(self):
         features = []
         handler = ArealExtractionHandler(features.append)
         shape = Polygon([(2, 48), (2.001, 48), (2.001, 48.001), (2, 48.001)])
-        handler.emit_feature({'planned:building': 'apartments'}, 'building',
+        handler.emit_feature({'planned:building': 'apartments'},
                              shape, 'way/1', None)
         self.assertEqual(['way/1'], [feature['id'] for feature in features])
         self.assertEqual(1, handler.feature_count)
-        handler.emit_feature({'planned:landuse': 'yes'}, 'building',
+        handler.emit_feature({'planned:landuse': 'yes'},
                              Polygon([(2, 48), (2.00001, 48), (2, 48.00001)]),
                              'way/2', None)
-        self.assertEqual(1, handler.feature_count)
-        self.assertEqual(1, len(features))
+        self.assertEqual(2, handler.feature_count)
+        self.assertEqual(['way/1', 'way/2'], [feature['id'] for feature in features])
 
     def test_failed_extraction_preserves_output_and_cleans_staging(self):
         shape = Polygon([(2, 48), (2.001, 48), (2.001, 48.001), (2, 48.001)])
 
         def fail_after_feature(handler, *args, **kwargs):
-            handler.emit_feature({'planned:building': 'apartments'}, 'building',
+            handler.emit_feature({'planned:building': 'apartments'},
                                  shape, 'way/1', None)
             raise RuntimeError('Interrupted extraction')
 
@@ -234,7 +237,7 @@ class AreaOutputTest(unittest.TestCase):
         handler = ArealExtractionHandler(fail_write)
         shape = Polygon([(2, 48), (2.001, 48), (2.001, 48.001), (2, 48.001)])
         with self.assertRaisesRegex(OSError, 'Disk full'):
-            handler.emit_feature({'planned:building': 'apartments'}, 'building',
+            handler.emit_feature({'planned:building': 'apartments'},
                                  shape, 'way/1', None)
         self.assertEqual(0, handler.feature_count)
 

@@ -1,3 +1,4 @@
+import { canModerateImages } from "@shared/types/auth";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as z from "zod"; // Smaller bundle compared to 'import { z } from 'zod'
@@ -46,17 +47,6 @@ const filenameParamSchema = z.object({
     .regex(/^[a-zA-Z0-9\-_./]+$/, "Invalid filename format")
     .refine((name) => !name.includes(".."), "Path traversal not allowed"),
 });
-
-// Pending/rejected files are restricted to the author, admins, and moderators of the
-// overlay's country. Approved files are public and never reach this check.
-function isAuthorizedForOverlay(
-  user: SessionUser,
-  overlay: { authorId: string | null; countryCode: string | null },
-): boolean {
-  if (user.role === "admin") return true;
-  if (user.id === overlay.authorId) return true;
-  return Boolean(overlay.countryCode && user.moderatedCountries?.includes(overlay.countryCode));
-}
 
 function buildFileHeaders(
   contentType: string | undefined,
@@ -274,7 +264,7 @@ uploadsApp.post(
 );
 
 // Serve uploaded files with authorization
-// Pending images are only accessible to: author, country moderators, and admins
+// Pending images are only accessible to their author and image moderators
 // Approved images are public (legacy support for approved images still in local storage)
 uploadsApp.get("/uploads/*", async (c) => {
   try {
@@ -298,7 +288,6 @@ uploadsApp.get("/uploads/*", async (c) => {
       .select({
         authorId: overlays.authorId,
         status: overlays.status,
-        countryCode: projects.countryCode,
       })
       .from(overlays)
       .innerJoin(projects, eq(overlays.projectId, projects.id))
@@ -316,14 +305,14 @@ uploadsApp.get("/uploads/*", async (c) => {
       if (!user) {
         return c.json({ error: "Authentication required" }, 401);
       }
-      if (!isAuthorizedForOverlay(user, overlay)) {
+      if (user.id !== overlay.authorId && !canModerateImages(user.role)) {
         return c.json({ error: "Forbidden" }, 403);
       }
     }
 
     const file =
       (await storage.get(validatedFilename)) ??
-      (overlay.status === "approved" && publicReadFallbackUrl
+      ((overlay.status === "approved" || overlay.status === "replaced") && publicReadFallbackUrl
         ? await readPublicR2File(validatedFilename, publicReadFallbackUrl)
         : await readFallbackStorage?.get(validatedFilename));
     if (!file) {

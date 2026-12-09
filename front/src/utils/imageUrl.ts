@@ -20,17 +20,19 @@ export function buildThumbnailUrl(filename: string, forceBackendUrl = false): st
 
 /**
  * Returns true if the image URL requires credentials.
- * R2 CDN URLs are public; only local backend URLs need crossorigin="use-credentials".
+ * Only this app's own /uploads endpoint needs the session cookie. Testing for it positively
+ * means an external image (Wikimedia, a CDN) can never receive credentials by accident.
  */
 export function imageRequiresCredentials(imageUrl: string): boolean {
+  if (imageUrl.startsWith("data:") || imageUrl.startsWith("blob:")) {
+    return false;
+  }
+
   const r2PublicUrl = import.meta.env.VITE_R2_PUBLIC_URL;
   if (r2PublicUrl && imageUrl.startsWith(r2PublicUrl)) {
     return false;
   }
 
-  if (imageUrl.startsWith("data:") || imageUrl.startsWith("blob:")) {
-    return false;
-  }
-
-  return true;
+  const uploadsPrefix = `${getApiUrl().replace(/\/$/u, "")}/uploads/`;
+  return imageUrl.startsWith(uploadsPrefix) || imageUrl.startsWith("/uploads/");
 }

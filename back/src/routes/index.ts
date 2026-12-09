@@ -2,25 +2,25 @@ import { router } from "../trpc";
 import { projectRouter } from "./project";
 import { overlayRouter } from "./overlay";
 import { boundariesRouter } from "./boundaries";
-import { countriesRouter } from "./countries";
 import { moderationRouter } from "./moderation/index";
 import { changesRouter } from "./changes";
 import { accountRouter } from "./account";
 import { adminRouter } from "./admin";
 import { feedRouter } from "./feed";
 import { submissionRouter } from "./submission";
+import { osmEditorRouter } from "./osmEditor";
 
 export const appRouter = router({
   account: accountRouter,
   project: projectRouter,
   moderation: moderationRouter,
   boundaries: boundariesRouter,
-  country: countriesRouter,
   overlay: overlayRouter,
   changes: changesRouter,
   admin: adminRouter,
   feed: feedRouter,
   submission: submissionRouter,
+  osmEditor: osmEditorRouter,
 });
 
 export type AppRouter = typeof appRouter;

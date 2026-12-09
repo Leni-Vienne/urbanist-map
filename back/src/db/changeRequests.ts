@@ -1,6 +1,12 @@
-import { and, eq, or, sql, type SQL } from "drizzle-orm";
+import { overlayChangeFieldSchema } from "@shared/validation/schemas";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { DatabaseExecutor } from "../database";
-import { changeRequests, users, userReports } from "./schema";
+import { changeRequests, overlays, users, userReports } from "./schema";
+
+export const supportedOverlayChange = and(
+  eq(changeRequests.entityType, "overlay"),
+  inArray(changeRequests.fieldName, overlayChangeFieldSchema.options),
+);
 
 // Common select fields for change requests with user info
 const changeRequestSelectFields = {
@@ -25,11 +31,13 @@ export async function getMyChangeRequests(database: DatabaseExecutor, userId: st
   const rows = await database
     .select(changeRequestSelectFields)
     .from(changeRequests)
+    .innerJoin(overlays, eq(changeRequests.entityId, overlays.id))
     .leftJoin(users, eq(changeRequests.requestedBy, users.id))
     .where(
       and(
         eq(changeRequests.requestedBy, userId),
-        or(eq(changeRequests.status, "pending"), eq(changeRequests.status, "conflicted")),
+        supportedOverlayChange,
+        eq(overlays.kind, "map"),
         scope,
       ),
     )

@@ -1,7 +1,7 @@
 import { db } from "../database";
 import { overlays, projects } from "../db/schema";
 import { eq } from "drizzle-orm";
-import { boundaryPathSql } from "../db/helpers";
+import { boundaryPathSql } from "../db/projectLocation";
 import { selectBoundaryLevels } from "@shared/types/boundary";
 
 type DiscordEmbedField = { name: string; value: string; inline?: boolean };
@@ -34,13 +34,6 @@ type SubmissionLocation = {
 type SubmissionNotification = SubmissionLocation &
   (
     | {
-        kind: "project";
-        author: Author;
-        projectId: string;
-        projectName: string | null;
-        countryCode: string | null;
-      }
-    | {
         kind: "overlay";
         author: Author;
         overlayId: string;
@@ -50,7 +43,6 @@ type SubmissionNotification = SubmissionLocation &
     | {
         kind: "change_request";
         author: Author;
-        entityType: "project" | "overlay";
         entityId: string;
         changes: ChangeDetail[];
       }
@@ -66,11 +58,8 @@ type ChangeDetail = {
 // Maps a notification to the project whose boundary describes its location. Change requests on an
 // overlay entity carry the overlay id, so they need an extra lookup to reach the owning project.
 async function resolveProjectId(notification: SubmissionNotification): Promise<string | null> {
-  if (notification.kind === "project" || notification.kind === "overlay") {
+  if (notification.kind === "overlay") {
     return notification.projectId;
-  }
-  if (notification.entityType === "project") {
-    return notification.entityId;
   }
   const rows = await db
     .select({ projectId: overlays.projectId })
@@ -103,7 +92,6 @@ async function resolveLocationLabel(notification: SubmissionNotification): Promi
   }
 }
 
-const COLOR_PROJECT = 0x3b_82_f6;
 const COLOR_OVERLAY = 0x10_b9_81;
 const COLOR_CHANGE = 0xf5_9e_0b;
 
@@ -127,20 +115,6 @@ function buildEmbed(
     { name: "Environment", value: envName, inline: true },
   ];
 
-  if (notification.kind === "project") {
-    return {
-      title: "New project submitted",
-      description: notification.projectName ?? "(unnamed)",
-      color: COLOR_PROJECT,
-      fields: [
-        ...commonFields,
-        { name: "Country", value: notification.countryCode ?? "—", inline: true },
-        { name: "Project ID", value: notification.projectId },
-      ],
-      timestamp: new Date().toISOString(),
-    };
-  }
-
   if (notification.kind === "overlay") {
     return {
       title: "New overlay submitted",
@@ -155,32 +129,18 @@ function buildEmbed(
     };
   }
 
-  const fieldChanges = notification.changes.filter((change) => !isGeometryField(change.fieldName));
-  const geometryChanges = notification.changes.filter((change) =>
-    isGeometryField(change.fieldName),
-  );
-
-  const changeFields: DiscordEmbedField[] = fieldChanges.map((change) => ({
+  const changeFields: DiscordEmbedField[] = notification.changes.map((change) => ({
     name: change.fieldName,
     value: formatChange(change),
   }));
 
-  const descriptionParts = [
-    `${notification.changes.length} field(s) on ${notification.entityType}`,
-  ];
-  for (const change of geometryChanges) {
-    descriptionParts.push(
-      `**${change.fieldName} (new):** ${truncate(formatValue(change.newValue), DESCRIPTION_LIMIT - 200)}`,
-    );
-  }
-
   return {
     title: "New change request submitted",
-    description: truncate(descriptionParts.join("\n\n"), DESCRIPTION_LIMIT),
+    description: `${notification.changes.length} field(s) on overlay`,
     color: COLOR_CHANGE,
     fields: [
       ...commonFields,
-      { name: `${notification.entityType} ID`, value: notification.entityId },
+      { name: "overlay ID", value: notification.entityId },
       ...changeFields,
     ],
     timestamp: new Date().toISOString(),
@@ -188,7 +148,6 @@ function buildEmbed(
 }
 
 const FIELD_VALUE_LIMIT = 1024;
-const DESCRIPTION_LIMIT = 4096;
 
 function formatValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return "(empty)";
@@ -203,10 +162,6 @@ function formatValue(value: unknown): string {
 function truncate(text: string, limit: number): string {
   if (text.length <= limit) return text;
   return `${text.slice(0, limit - 1)}…`;
-}
-
-function isGeometryField(fieldName: string): boolean {
-  return fieldName === "geometry";
 }
 
 function formatChange(change: ChangeDetail): string {

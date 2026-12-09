@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createRenderer, defineComponent, h, nextTick, ref, type App } from "vue";
-import { createI18n } from "vue-i18n";
 import { useWikidataEntity, type WikidataEntity } from "./useWikidataEntity";
 
 // This renderer exercises component setup without a DOM; host mutations are intentionally empty.
@@ -21,6 +20,7 @@ const renderer = createRenderer<object, object>({
 
 const apps: App[] = [];
 const originalFetch = globalThis.fetch;
+const commonsPath = "https://commons.wikimedia.org/wiki/Special:FilePath/";
 
 afterEach(() => {
   for (const app of apps.splice(0)) app.unmount();
@@ -37,16 +37,23 @@ function mountLookup(id: string, properties = ref({ wikidata: id })) {
       },
     }),
   );
-  app.use(createI18n({ legacy: false, locale: "en", messages: { en: {} } }));
   app.mount({});
   apps.push(app);
   return entity;
 }
 
-function entityResponse(id: string, description = "Example project") {
+function entityResponse(id: string, filename = "Example.jpg") {
   return Response.json({
     entities: {
-      [id]: { descriptions: { en: { value: description } }, claims: {} },
+      [id]: {
+        claims: {
+          P18: [
+            {
+              mainsnak: { snaktype: "value", datavalue: { type: "string", value: filename } },
+            },
+          ],
+        },
+      },
     },
   });
 }
@@ -56,6 +63,33 @@ async function flushRequests() {
 }
 
 describe("useWikidataEntity", () => {
+  test("finds a Commons image when an earlier Wikidata image claim has no value", async () => {
+    const id = "Q900000010";
+    spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        entities: {
+          [id]: {
+            claims: {
+              P18: [
+                { mainsnak: { snaktype: "novalue" } },
+                {
+                  mainsnak: {
+                    snaktype: "value",
+                    datavalue: { type: "string", value: "Archive façade.jpg" },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      }),
+    );
+
+    const entity = mountLookup(id);
+    await flushRequests();
+    expect(entity.value?.imageUrl).toBe(`${commonsPath}Archive_fa%C3%A7ade.jpg`);
+  });
+
   test.each([
     {
       name: "HTTP failure",
@@ -84,7 +118,7 @@ describe("useWikidataEntity", () => {
     const reopened = mountLookup(id);
     await flushRequests();
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(reopened.value?.description).toBe("Example project");
+    expect(reopened.value?.imageUrl).toBe(`${commonsPath}Example.jpg`);
   });
 
   test("reuses successful results across cards", async () => {
@@ -97,7 +131,7 @@ describe("useWikidataEntity", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(reopened.value).toEqual(first.value);
-    expect(reopened.value?.description).toBe("Example project");
+    expect(reopened.value?.imageUrl).toBe(`${commonsPath}Example.jpg`);
   });
 
   test("shares an in-flight request between card views", async () => {
@@ -110,7 +144,7 @@ describe("useWikidataEntity", () => {
 
     resolve(entityResponse(id));
     await flushRequests();
-    expect(header.value?.description).toBe("Example project");
+    expect(header.value?.imageUrl).toBe(`${commonsPath}Example.jpg`);
     expect(metadata.value).toEqual(header.value);
   });
 
@@ -120,19 +154,19 @@ describe("useWikidataEntity", () => {
     const properties = ref({ wikidata: firstId });
     const pending = Promise.withResolvers<Response>();
     spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(entityResponse(firstId, "First project"))
+      .mockResolvedValueOnce(entityResponse(firstId, "First.jpg"))
       .mockReturnValueOnce(pending.promise);
     const entity = mountLookup(firstId, properties);
     await flushRequests();
-    expect(entity.value?.description).toBe("First project");
+    expect(entity.value?.imageUrl).toBe(`${commonsPath}First.jpg`);
 
     properties.value = { wikidata: secondId };
     await nextTick();
     expect(entity.value).toBeNull();
 
-    pending.resolve(entityResponse(secondId, "Second project"));
+    pending.resolve(entityResponse(secondId, "Second.jpg"));
     await flushRequests();
-    expect(entity.value?.description).toBe("Second project");
+    expect(entity.value?.imageUrl).toBe(`${commonsPath}Second.jpg`);
   });
 
   test("ignores a previous project's response after switching selection", async () => {
@@ -142,14 +176,14 @@ describe("useWikidataEntity", () => {
     const pending = Promise.withResolvers<Response>();
     spyOn(globalThis, "fetch")
       .mockReturnValueOnce(pending.promise)
-      .mockResolvedValueOnce(entityResponse(secondId, "Current project"));
+      .mockResolvedValueOnce(entityResponse(secondId, "Current.jpg"));
     const entity = mountLookup(firstId, properties);
     properties.value = { wikidata: secondId };
     await flushRequests();
-    expect(entity.value?.description).toBe("Current project");
+    expect(entity.value?.imageUrl).toBe(`${commonsPath}Current.jpg`);
 
-    pending.resolve(entityResponse(firstId, "Old project"));
+    pending.resolve(entityResponse(firstId, "Old.jpg"));
     await flushRequests();
-    expect(entity.value?.description).toBe("Current project");
+    expect(entity.value?.imageUrl).toBe(`${commonsPath}Current.jpg`);
   });
 });

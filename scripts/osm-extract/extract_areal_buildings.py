@@ -11,22 +11,15 @@ import osmium
 import osmium.geom
 import shapely.wkb
 import math
-import re
+import json
+import subprocess
 import argparse
 from pathlib import Path
 import tempfile
 from shapely.geometry import mapping, Polygon
 
 from osm_log import get_logger, timed_step
-from osm_io import feature_collection_writer
 from osm_tags import tags_to_dict
-from osm_policy import (
-    classify_areal_feature,
-    get_areal_building_category,
-    get_areal_project_status,
-    passes_areal_size_gate,
-)
-
 
 LOGGER = get_logger('areal')
 
@@ -40,29 +33,18 @@ def _parse_args():
     return parser.parse_args()
 
 
-URL_RE = re.compile(r'https?://\S+')
+STAGES = ('construction', 'proposed', 'planned')
 
 
-def clean_description(desc):
-    """Strip URLs from a description string. Returns (cleaned_text, first_url_or_None)."""
-    urls = URL_RE.findall(desc)
-    clean = URL_RE.sub('', desc)
-    clean = re.sub(r'\s+', ' ', clean).strip()
-    return clean, (urls[0] if urls else None)
-
-def create_display_name(props):
-    name = props.get('name', '').strip()
-    if name:
-        return name
-
-    desc = props.get('description', '').strip()
-    if desc:
-        cleaned, _ = clean_description(desc)
-        cleaned = re.sub(r'\s*\([^)]*\)\s*$', '', cleaned).strip()
-        if cleaned:
-            return cleaned
-
-    return None
+def might_be_areal_project(tags):
+    # A cheap positive screen before geometry assembly. Bun applies the actual policy.
+    return (
+        tags.get('landuse') == 'construction'
+        or any(tags.get(key) in STAGES for key in ('building', 'leisure', 'amenity'))
+        or any(tags.get(stage) for stage in STAGES)
+        or any(tags.get(f'{stage}:{key}') not in (None, '', 'no')
+               for stage in STAGES for key in ('building', 'landuse', 'leisure'))
+    )
 
 
 class ArealExtractionHandler(osmium.SimpleHandler):
@@ -74,8 +56,7 @@ class ArealExtractionHandler(osmium.SimpleHandler):
 
     def area(self, a):
         tags = tags_to_dict(a.tags)
-        kind = classify_areal_feature(tags)
-        if kind is None:
+        if not might_be_areal_project(tags):
             return
 
         try:
@@ -85,9 +66,10 @@ class ArealExtractionHandler(osmium.SimpleHandler):
             return
 
         # Pyosmium prefixes area ids: 1 for ways, 2 for relations; a.orig_id() gives the true OSM ID.
-        feature_id = f"{'way' if a.from_way() else 'relation'}/{a.orig_id()}"
+        from_way = a.from_way()
+        feature_id = f"{'way' if from_way else 'relation'}/{a.orig_id()}"
         timestamp = a.timestamp.isoformat() if hasattr(a, 'timestamp') and a.timestamp else None
-        self.emit_feature(tags, kind, geom, feature_id, timestamp)
+        self.emit_feature(tags, geom, feature_id, timestamp, a.version if from_way else None)
 
     def way(self, w):
         # Closed ways reach the area callback; this catches area-tagged ways left unclosed
@@ -95,8 +77,7 @@ class ArealExtractionHandler(osmium.SimpleHandler):
         if w.is_closed():
             return
         tags = tags_to_dict(w.tags)
-        kind = classify_areal_feature(tags)
-        if kind is None:
+        if not might_be_areal_project(tags):
             return
         try:
             coords = [(n.location.lon, n.location.lat) for n in w.nodes if n.location.valid()]
@@ -110,43 +91,42 @@ class ArealExtractionHandler(osmium.SimpleHandler):
         if geom.is_empty:
             return
         timestamp = w.timestamp.isoformat() if w.timestamp else None
-        self.emit_feature(tags, kind, geom, f"way/{w.id}", timestamp)
+        self.emit_feature(tags, geom, f'way/{w.id}', timestamp, w.version)
 
-    def emit_feature(self, tags, kind, geom, feature_id, timestamp):
-        lat = geom.centroid.y
-        area_m2 = geom.area * (111320**2) * math.cos(math.radians(lat))
-        category = get_areal_building_category(tags)
-        if not passes_areal_size_gate(tags, kind, category, area_m2):
-            return
-
-        props = dict(tags)
-        props['transport_type'] = kind
-        if kind == 'building' and category:
-            props['building_category'] = category
-        props['project_status'] = get_areal_project_status(tags)
-
-        props['display_name'] = create_display_name(props)
-
-        # Clean URLs from description
-        desc = props.get('description', '')
-        if desc and URL_RE.search(desc):
-            clean, url = clean_description(desc)
-            props['description'] = clean
-            if url and not props.get('source', '').strip():
-                props['source'] = url
-
-        props['osm_ids'] = [feature_id]
-        props['area_sqm'] = round(area_m2)
-        if timestamp:
-            props['osm_last_modified'] = timestamp
-
+    def emit_feature(self, tags, geom, feature_id, timestamp, version=None):
         self.write_feature({
-            'type': 'Feature',
             'id': feature_id,
             'geometry': mapping(geom),
-            'properties': props
+            'tags': tags,
+            'area': geom.area * (111320**2) * math.cos(math.radians(geom.centroid.y)),
+            'modified': timestamp,
+            'version': version,
         })
         self.feature_count += 1
+        if self.feature_count % 100000 == 0 and self.feature_count <= 2000000:
+            LOGGER.info('Streamed areal candidates', extra={'fields': {
+                'event': 'candidate_progress', 'candidates': self.feature_count,
+            }})
+
+
+def write_areal_features(output, extract):
+    entry = Path(__file__).resolve().parents[2] / 'back/src/scripts/filterOsmAreal.ts'
+    with subprocess.Popen(['bun', str(entry), str(output)], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, encoding='utf-8') as policy:
+        def write(candidate):
+            policy.stdin.write(json.dumps(candidate, ensure_ascii=False, separators=(',', ':')) + '\n')
+
+        handler = ArealExtractionHandler(write)
+        try:
+            extract(handler)
+        except BaseException:
+            policy.terminate()
+            raise
+        policy.stdin.close()
+        accepted = policy.stdout.read()
+        if policy.wait():
+            raise RuntimeError('Areal eligibility evaluation failed')
+        return handler.feature_count, int(accepted.strip())
 
 
 def main():
@@ -158,15 +138,14 @@ def main():
         # encoding or write leaves the previous complete output available.
         with tempfile.TemporaryDirectory(prefix=f'.{output.name}.', dir=output.parent) as staging:
             staged_output = Path(staging) / output.name
-            with feature_collection_writer(staged_output) as write_feature:
-                handler = ArealExtractionHandler(write_feature)
-                # locations=True supplies coordinates for unclosed area-tagged ways.
-                handler.apply_file(args.source, locations=True)
+            candidates, features = write_areal_features(
+                staged_output, lambda handler: handler.apply_file(args.source, locations=True),
+            )
             staged_output.replace(output)
 
     LOGGER.info("Wrote GeoJSON", extra={'fields': {
         'event': 'features_written', 'output': str(output),
-        'features_read': handler.feature_count, 'features': handler.feature_count,
+        'features_read': candidates, 'features': features,
     }})
 
 

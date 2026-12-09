@@ -2,17 +2,13 @@
   <Dialog
     v-model:visible="isVisible"
     modal
-    :header="$t('moderation.confirmRejection')"
+    :header="$t(isImage ? 'moderation.confirmImageRejection' : 'moderation.confirmEditRejection')"
     :style="{ width: '450px' }"
-    @update:visible="onDialogToggle"
+    :closable="!isLoading"
+    :close-on-escape="!isLoading"
   >
-    <!-- Confirmation message -->
-    <p class="mb-4 text-color">
-      {{ $t("moderation.confirmRejectionMessage") }}
-    </p>
-
     <!-- Rejection reason dropdown -->
-    <div class="flex flex-col gap-2 mb-4">
+    <div v-if="isImage" class="flex flex-col gap-2 mb-4">
       <label for="rejection-reason-select" class="text-sm font-medium text-color">
         {{ $t("moderation.rejectionReason.label") }}
       </label>
@@ -25,23 +21,6 @@
         :placeholder="$t('moderation.rejectionReason.placeholder')"
         class="w-full"
       />
-    </div>
-
-    <!-- Reject all pending overlays checkbox (only for projects) -->
-    <div
-      v-if="pendingOverlayCount > 0"
-      class="flex flex-col gap-2 mb-4 p-3 bg-(--p-content-hover-background) rounded-md border border-surface"
-    >
-      <div class="flex items-center gap-2">
-        <Checkbox v-model="rejectAllOverlays" input-id="reject-overlays" :binary="true" />
-        <label for="reject-overlays" class="cursor-pointer font-medium text-color">
-          {{
-            $t("moderation.rejectAllOverlays", {
-              count: pendingOverlayCount,
-            })
-          }}
-        </label>
-      </div>
     </div>
 
     <!-- Report user checkbox (only show if userId is provided) -->
@@ -58,13 +37,13 @@
 
       <!-- Report reason field (only visible when checkbox is checked) -->
       <div v-if="reportUser" class="flex flex-col gap-2">
+        <p class="text-sm text-muted-color">{{ $t("moderation.reportUser.reportDescription") }}</p>
         <label for="report-reason" class="text-sm font-medium text-color">
           {{ $t("moderation.reportUser.reason") }}
         </label>
         <Textarea
           id="report-reason"
           v-model="reportReason"
-          :placeholder="$t('moderation.reportUser.reasonPlaceholder')"
           rows="3"
           auto-resize
           class="w-full"
@@ -75,7 +54,12 @@
 
     <template #footer>
       <div class="flex justify-end gap-3">
-        <Button :label="$t('common.cancel')" severity="secondary" @click="handleCancel" />
+        <Button
+          :label="$t('common.cancel')"
+          severity="secondary"
+          :disabled="isLoading"
+          @click="isVisible = false"
+        />
         <Button
           :label="$t('moderation.reject')"
           severity="danger"
@@ -93,15 +77,14 @@ import { ref, watch, computed } from "vue";
 import { useI18n } from "vue-i18n";
 
 interface Props {
+  isImage: boolean;
   userId?: string | null;
   isLoading?: boolean;
-  pendingOverlayCount?: number; // Number of pending overlays for this project (0 for overlays)
 }
 
 withDefaults(defineProps<Props>(), {
   userId: null,
   isLoading: false,
-  pendingOverlayCount: 0,
 });
 
 const { t } = useI18n();
@@ -110,12 +93,10 @@ const emit = defineEmits<{
   confirm: [
     options: {
       rejectionReason: string;
-      rejectAllOverlays: boolean;
       reportUser: boolean;
       reportReason: string;
     },
   ];
-  cancel: [];
 }>();
 
 const rejectionReasons = computed(() => [
@@ -141,34 +122,20 @@ const rejectionReasons = computed(() => [
 
 const isVisible = defineModel<boolean>("visible", { default: false });
 const rejectionReason = ref("");
-const rejectAllOverlays = ref(false);
 const reportUser = ref(false);
 const reportReason = ref("");
 
 watch(isVisible, (visible) => {
   if (visible) {
     rejectionReason.value = "";
-    rejectAllOverlays.value = false;
     reportUser.value = false;
     reportReason.value = "";
   }
 });
 
-function onDialogToggle(value: boolean) {
-  if (!value) {
-    emit("cancel");
-  }
-}
-
-function handleCancel() {
-  isVisible.value = false;
-  emit("cancel");
-}
-
 function handleConfirm() {
   emit("confirm", {
     rejectionReason: rejectionReason.value,
-    rejectAllOverlays: rejectAllOverlays.value,
     reportUser: reportUser.value,
     reportReason: reportReason.value,
   });

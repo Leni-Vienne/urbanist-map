@@ -3,6 +3,8 @@
     "front/src/main.{ts,js}",
     "front/src/index.html",
     "back/src/index.ts",
+    "back/src/services/emailService.ts",
+    "functions/**/*",
     "back/src/scripts/**/*",
     "package.json",
     "**/*.test.ts"

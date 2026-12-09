@@ -1,6 +1,7 @@
 <template>
   <DraggableDrawer
     v-model:height-percent="uiStore.mobileDrawerHeightPercent"
+    :background-class="uiStore.detailVisible ? 'bg-project-card' : undefined"
     :peek-target="peekTarget"
   >
     <template #above>
@@ -9,24 +10,33 @@
 
     <template #header="{ collapsed }">
       <PanelTabs
-        v-if="!detailVisible"
+        v-if="!uiStore.detailVisible"
         class="h-(--drawer-tab-height)"
         :active-tab="collapsed ? null : uiStore.activeTab"
         variant="mobile"
-        @update:active-tab="selectTab($event, collapsed)"
+        @select="expandDrawer(collapsed)"
       />
     </template>
 
-    <!-- Tab content with the selected project/overlay detail layered above it as a slide-over,
-         independent of the active tab. Its own close button hides
-         it again, revealing the tab content below. -->
     <div class="relative flex-1 flex flex-col min-h-0">
-      <PanelContent />
-      <Transition name="detail-slide-over">
-        <div v-if="detailVisible" class="absolute inset-0 z-20 bg-content-background">
-          <ProjectDetailPanel />
-        </div>
-      </Transition>
+      <div
+        v-if="uiStore.contributionTabActive && !uiStore.detailVisible && !uiStore.dockedEditor"
+        class="flex min-h-11 shrink-0 items-center justify-between gap-2 px-4"
+      >
+        <h2 class="text-sm font-semibold">{{ $t("project.images") }}</h2>
+        <Button
+          size="small"
+          severity="secondary"
+          text
+          icon="pi pi-map"
+          :label="$t('contribute.editOpenStreetMap')"
+          @click="uiStore.openOsmEditor(null)"
+        />
+      </div>
+      <PanelContent editor-dock-id="osm-editor-mobile" :inert="uiStore.detailVisible" />
+      <div v-if="uiStore.detailVisible" class="absolute inset-0 z-20 flex flex-col bg-project-card">
+        <ProjectDetailPanel mobile />
+      </div>
     </div>
 
     <template #footer>
@@ -36,11 +46,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent, watch } from "vue";
 import { DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT, useUiStore } from "@/stores/uiStore";
-import type { PanelTab } from "@/types";
 import { useFocusStore } from "@/stores/focusStore";
-import { useDetailPanel } from "@/composables/layout/useDetailPanel";
 
 import DraggableDrawer from "./DraggableDrawer.vue";
 import PanelContent from "./PanelContent.vue";
@@ -53,47 +61,30 @@ const ProjectDetailPanel = defineAsyncComponent(() => import("./ProjectDetailPan
 const uiStore = useUiStore();
 const focusStore = useFocusStore();
 
-const { detailVisible } = useDetailPanel();
 const peekTarget = computed(getPeekTarget);
 
-function selectTab(tab: PanelTab, collapsed: boolean): void {
-  uiStore.activeTab = tab;
+function expandDrawer(collapsed: boolean): void {
   if (collapsed) uiStore.mobileDrawerHeightPercent = DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT;
 }
 
+function expandForPanel(minimum: number): void {
+  uiStore.mobileDrawerHeightPercent = Math.max(uiStore.mobileDrawerHeightPercent, minimum);
+}
+
+function minimumPanelHeight(): number {
+  if (uiStore.osmEditorOpen || uiStore.editingOverlayId) {
+    return DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT;
+  }
+  return 0;
+}
+
+watch(minimumPanelHeight, expandForPanel, { immediate: true, flush: "post" });
+
 function getPeekTarget(): string | null {
   const selection = focusStore.selection;
-  if (!detailVisible.value || !selection) return null;
+  if (!uiStore.detailVisible || !selection) return null;
   return selection.kind === "overlay"
     ? `overlay:${selection.overlayId}`
     : `project:${selection.projectId}`;
 }
 </script>
-
-<style scoped>
-/* Detail slide-over rises and fades over the tab content, sliding back down on close. */
-.detail-slide-over-enter-active,
-.detail-slide-over-leave-active {
-  transition:
-    transform 0.22s ease-out,
-    opacity 0.22s ease-out;
-}
-
-.detail-slide-over-enter-from,
-.detail-slide-over-leave-to {
-  transform: translateY(8px);
-  opacity: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .detail-slide-over-enter-active,
-  .detail-slide-over-leave-active {
-    transition: opacity 0.22s ease-out;
-  }
-
-  .detail-slide-over-enter-from,
-  .detail-slide-over-leave-to {
-    transform: none;
-  }
-}
-</style>

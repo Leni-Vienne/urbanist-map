@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "./authStore";
 import type { AuthUser } from "@shared/types/auth";
@@ -6,76 +6,97 @@ import type { AuthUser } from "@shared/types/auth";
 const originalFetch = globalThis.fetch;
 const user: AuthUser = {
   id: "user-1",
-  email: "user@example.com",
+  email: "osm-1@example.com",
   username: "User",
   role: "user",
-  moderatedCountries: [],
   emailVerified: true,
 };
-beforeEach(() => setActivePinia(createPinia()));
-afterEach(() => mock.restore());
 
-test("logout follows a pending login and protected navigation waits for the final session", async () => {
-  const loginResponse = Promise.withResolvers<Response>();
-  const loginEntered = Promise.withResolvers<void>();
-  const logoutResponse = Promise.withResolvers<Response>();
-  const logoutEntered = Promise.withResolvers<void>();
+afterEach(function restoreMocks() {
+  mock.restore();
+});
+
+test("worldwide image moderation requires an explicit role", () => {
+  setActivePinia(createPinia());
+  const auth = useAuthStore();
+  auth.user = user;
+  expect(auth.isModerator).toBeFalse();
+  auth.user = { ...user, role: "image_moderator" };
+  expect(auth.isModerator).toBeTrue();
+  expect(auth.isAdmin).toBeFalse();
+  auth.user = { ...user, role: "admin" };
+  expect(auth.isModerator).toBeTrue();
+});
+
+test("a failed session check stops OpenStreetMap sign-in before requesting OAuth", async () => {
+  setActivePinia(createPinia());
+  spyOn(console, "error").mockImplementation(() => {});
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(async () => new Response(null, { status: 503 }), originalFetch),
+  );
+  const auth = useAuthStore();
+  expect(await auth.signInWithOpenStreetMap(new URL("http://localhost/"))).toBe("failed");
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(String(fetchSpy.mock.calls[0]?.[0])).toEndWith("/api/check-session");
+});
+
+test("a session response started before sign-out cannot restore the old user", async function staleSession() {
+  setActivePinia(createPinia());
+  const session = Promise.withResolvers<Response>();
+  const logout = Promise.withResolvers<Response>();
   const fetchSpy = spyOn(globalThis, "fetch")
     .mockImplementationOnce(
-      Object.assign(async () => {
-        loginEntered.resolve();
-        return loginResponse.promise;
+      Object.assign(function oldSession() {
+        return session.promise;
       }, originalFetch),
     )
     .mockImplementationOnce(
-      Object.assign(async () => {
-        logoutEntered.resolve();
-        return logoutResponse.promise;
+      Object.assign(function signOut() {
+        return logout.promise;
       }, originalFetch),
     )
     .mockImplementation(
-      Object.assign(async () => Response.json({ user: null, infoMessage: null }), originalFetch),
+      Object.assign(async function signedOutSession() {
+        return Response.json({ user: null, infoMessage: null, osmSandbox: false });
+      }, originalFetch),
     );
   const auth = useAuthStore();
-  const login = auth.signIn(user.email, "password");
-  await loginEntered.promise;
-  const logout = auth.signOut();
-  const initialization = auth.initialize();
-  expect(fetchSpy).toHaveBeenCalledTimes(1);
-  loginResponse.resolve(Response.json({ token: "fixture", user }));
-  await logoutEntered.promise;
-  expect((await login).success).toBe(false);
-  let initialized = false;
-  void initialization.then(() => {
-    initialized = true;
-  });
-  await Promise.resolve();
-  expect(initialized).toBe(false);
-  logoutResponse.resolve(Response.json({ success: true }));
-  await Promise.all([logout, initialization]);
+  const loading = auth.initialize();
+  const signOut = auth.signOut();
+  session.resolve(Response.json({ user, infoMessage: null, osmSandbox: false }));
+  logout.resolve(Response.json({ success: true }));
+  await Promise.all([loading, signOut]);
   expect(auth.user).toBeNull();
   expect(String(fetchSpy.mock.calls[1]?.[0])).toEndWith("/api/auth/sign-out");
 });
 
-test("a verification response superseded by logout cannot restore the user", async () => {
-  const response = Promise.withResolvers<Response>();
-  const entered = Promise.withResolvers<void>();
-  spyOn(globalThis, "fetch")
-    .mockImplementationOnce(
-      Object.assign(async () => {
-        entered.resolve();
-        return response.promise;
-      }, originalFetch),
-    )
-    .mockImplementation(
-      Object.assign(async () => Response.json({ user: null, infoMessage: null }), originalFetch),
-    );
+test("a guest session snapshot expires when the user becomes known", () => {
+  setActivePinia(createPinia());
   const auth = useAuthStore();
-  const verification = auth.verifyEmail("old-token");
-  await entered.promise;
-  const logout = auth.signOut();
-  response.resolve(Response.json({ status: true, user }));
-  expect((await verification).success).toBe(false);
-  await logout;
-  expect(auth.user).toBeNull();
+  const guestSession = auth.currentSession();
+  expect(guestSession.isCurrent()).toBeTrue();
+
+  auth.user = user;
+  expect(guestSession.isCurrent()).toBeFalse();
+  expect(auth.currentSession().isCurrent()).toBeTrue();
+});
+
+test("a failed sign-out restores the account if the session is still active", async function failedSignOut() {
+  setActivePinia(createPinia());
+  const auth = useAuthStore();
+  auth.user = user;
+  const session = auth.currentSession();
+  spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(async function request(url: RequestInfo | URL) {
+      if (String(url).endsWith("/api/auth/sign-out")) {
+        return Response.json({ message: "Sign-out failed" }, { status: 500 });
+      }
+      return Response.json({ user, infoMessage: null, osmSandbox: false });
+    }, originalFetch),
+  );
+
+  const result = await auth.signOut();
+  expect(result.success).toBeFalse();
+  expect(auth.user).toEqual(user);
+  expect(session.isCurrent()).toBeFalse();
 });

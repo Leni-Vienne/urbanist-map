@@ -1,0 +1,123 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "e1c73ace-315c-49f2-a401-1dbb28865218",
+  "prevIds": ["ce1d6d8a-f5e2-44b6-810a-add7aa034294"],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "description"],
+      "writes": [
+        "s|col|public.projects.description",
+        "n|col|public.projects.description",
+        "e|col|public.projects.description"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "source_url"],
+      "writes": [
+        "s|col|public.projects.source_url",
+        "n|col|public.projects.source_url",
+        "e|col|public.projects.source_url"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "start_date"],
+      "writes": [
+        "s|col|public.projects.start_date",
+        "n|col|public.projects.start_date",
+        "e|col|public.projects.start_date"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "end_date"],
+      "writes": [
+        "s|col|public.projects.end_date",
+        "n|col|public.projects.end_date",
+        "e|col|public.projects.end_date"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "proposal_date"],
+      "writes": [
+        "s|col|public.projects.proposal_date",
+        "n|col|public.projects.proposal_date",
+        "e|col|public.projects.proposal_date"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "proposal_date_precision"],
+      "writes": [
+        "s|col|public.projects.proposal_date_precision",
+        "n|col|public.projects.proposal_date_precision",
+        "e|col|public.projects.proposal_date_precision"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "start_date_precision"],
+      "writes": [
+        "s|col|public.projects.start_date_precision",
+        "n|col|public.projects.start_date_precision",
+        "e|col|public.projects.start_date_precision"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "end_date_precision"],
+      "writes": [
+        "s|col|public.projects.end_date_precision",
+        "n|col|public.projects.end_date_precision",
+        "e|col|public.projects.end_date_precision"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"description\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"source_url\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"start_date\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"end_date\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"proposal_date\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"proposal_date_precision\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"start_date_precision\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"end_date_precision\"]"
+    }
+  ]
+}

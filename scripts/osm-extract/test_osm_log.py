@@ -346,7 +346,8 @@ class PipelineLoggingTest(unittest.TestCase):
         self.assertTrue(all(r['dry_run'] == '0' for r in records))
         self.assertEqual('native importer output\n', result.stdout)
         self.assertEqual(['run', str(SCRIPT_DIR.parent.parent / 'back/src/scripts/import-osm.ts'),
-                          '--input-prefix', str(self.work / 'test_proposed')],
+                          '--input-prefix', str(self.work / 'test_proposed'),
+                          '--source-timestamp', '2026-10-23T00:00:00Z'],
                          json.loads(self.import_args.read_text()))
         self.assertEqual('success', records[-1]['status'])
         self.assertEqual('1', records[-1]['source_sequence'])
@@ -380,8 +381,9 @@ class PipelineLoggingTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['import'], [r['step'] for r in records
                                      if r.get('event') == 'step_completed'])
-        self.assertEqual(['--input-prefix', str(self.work / 'test_proposed')],
-                         json.loads(self.import_args.read_text())[-2:])
+        self.assertEqual(['--input-prefix', str(self.work / 'test_proposed'),
+                          '--source-timestamp', '2026-10-23T00:00:00Z'],
+                         json.loads(self.import_args.read_text())[2:])
 
     def test_unverified_cached_artifacts_are_rebuilt(self):
         first, _ = self.run_script('update_daily.sh')

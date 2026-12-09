@@ -4,6 +4,9 @@ export interface AuthUser {
   email: string;
   username: string | null;
   role: string | null;
-  moderatedCountries: string[] | null; // ISO 3-letter country codes; null for unrestricted admins
   emailVerified: boolean;
+}
+
+export function canModerateImages(role: string | null | undefined): boolean {
+  return role === "admin" || role === "image_moderator";
 }

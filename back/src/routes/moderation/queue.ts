@@ -1,11 +1,11 @@
 import { moderatorProcedure } from "../../trpc";
-import { checkModeratorOverlayPermission } from "./shared";
 import { db } from "../../database";
+import { supportedOverlayChange } from "../../db/changeRequests";
 import { projects, overlays, changeRequests, users, userReports } from "../../db/schema";
 import { and, eq, sql, inArray, ne, or, isNull, notInArray, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
-  buildProjectModerationQuery,
+  PROJECT_COLUMNS,
   buildOverlayModerationQuery,
   addConflictFlags,
   fetchMapOverlaysById,
@@ -16,9 +16,8 @@ import * as z from "zod";
 export const queueProcedures = {
   checkReplacementConflicts: moderatorProcedure
     .input(z.object({ overlayId: z.uuid() }))
-    .query(async ({ input, ctx }) => {
+    .query(async ({ input }) => {
       try {
-        await checkModeratorOverlayPermission(input.overlayId, ctx.user);
         const overlay = await db
           .select({
             id: overlays.id,
@@ -28,7 +27,7 @@ export const queueProcedures = {
             projectId: overlays.projectId,
           })
           .from(overlays)
-          .where(eq(overlays.id, input.overlayId))
+          .where(and(eq(overlays.id, input.overlayId), eq(overlays.kind, "map")))
           .limit(1);
 
         const overlayRecord = overlay[0];
@@ -54,6 +53,7 @@ export const queueProcedures = {
           .where(
             and(
               eq(overlays.id, replacesOverlayId),
+              eq(overlays.kind, "map"),
               eq(overlays.projectId, overlayRecord.projectId),
             ),
           )
@@ -78,7 +78,7 @@ export const queueProcedures = {
           .from(changeRequests)
           .where(
             and(
-              eq(changeRequests.entityType, "overlay"),
+              supportedOverlayChange,
               eq(changeRequests.entityId, replacesOverlayId),
               eq(changeRequests.status, "pending"),
             ),
@@ -96,6 +96,7 @@ export const queueProcedures = {
           .where(
             and(
               eq(overlays.replacesOverlayId, replacesOverlayId),
+              eq(overlays.kind, "map"),
               eq(overlays.projectId, overlayRecord.projectId),
               eq(overlays.status, "pending"),
               ne(overlays.id, input.overlayId),
@@ -124,93 +125,37 @@ export const queueProcedures = {
       }
     }),
 
-  getPendingSubmissions: moderatorProcedure
-    .input(z.object({ countryCode: z.string().length(3) }))
-    .query(async ({ input, ctx }) => {
-      try {
-        const userModeratedCountries = ctx.user.moderatedCountries;
-        const isAdmin = ctx.user.role === "admin";
-        const moderatorId = ctx.user.id;
-
-        // Early permission check - validate country access before any DB queries.
-        // moderatorProcedure guarantees a non-admin has a non-empty moderatedCountries,
-        // so the country gate applies to every non-admin (fail closed via ?. below).
-        if (!isAdmin && !userModeratedCountries?.includes(input.countryCode)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "You do not have permission to moderate this country",
-          });
-        }
-
-        const { hiddenUserIds, reportCounts } = await fetchUserReports(moderatorId);
-
-        const pending = buildPendingModerationQuery(
-          eq(projects.countryCode, input.countryCode),
-          hiddenUserIds,
-        ).as("pending");
-        const { projectsResult, overlaysResult, overlayChanges, projectChanges } =
-          await fetchModerationData(
-            inArray(projects.id, db.select({ projectId: pending.projectId }).from(pending)),
-            hiddenUserIds,
-          );
-        const changes = addConflictFlags(
-          [...overlayChanges, ...projectChanges].toSorted(
-            (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
-          ),
-        );
-        const changedOverlayIds = new Set(
-          changes
-            .filter((change) => change.entityType === "overlay")
-            .map((change) => change.entityId),
-        );
-        const mapOverlayIds = overlaysResult
-          .filter(
-            (overlay) =>
-              overlay.kind === "map" &&
-              (overlay.status === "pending" || changedOverlayIds.has(overlay.id)),
-          )
-          .map((overlay) => overlay.id);
-
-        return {
-          ...normalizeModerationCollections(projectsResult, overlaysResult, changes, reportCounts),
-          mapOverlays: await fetchMapOverlaysById(db, mapOverlayIds),
-        };
-      } catch (error) {
-        console.error("Error fetching pending submissions:", error);
-        if (error instanceof TRPCError) throw error;
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Failed to fetch pending submissions",
-        });
-      }
-    }),
-
-  getPendingCountsByCountry: moderatorProcedure.query(async ({ ctx }) => {
+  getPendingSubmissions: moderatorProcedure.query(async ({ ctx }) => {
     try {
-      const userModeratedCountries = ctx.user.moderatedCountries;
-      const isAdmin = ctx.user.role === "admin";
+      const { hiddenUserIds, reportCounts } = await fetchUserReports(ctx.user.id);
+      const pending = buildPendingModerationQuery(hiddenUserIds).as("pending");
+      const { projectsResult, overlaysResult, overlayChanges } = await fetchModerationData(
+        inArray(projects.id, db.select({ projectId: pending.projectId }).from(pending)),
+        hiddenUserIds,
+      );
+      const changes = addConflictFlags(overlayChanges);
+      const changedOverlayIds = new Set(
+        changes
+          .filter((change) => change.entityType === "overlay")
+          .map((change) => change.entityId),
+      );
+      const reviewImages = overlaysResult.filter(
+        (image) => image.status === "pending" || changedOverlayIds.has(image.id),
+      );
+      const mapOverlayIds = reviewImages
+        .filter((image) => image.kind === "map")
+        .map((overlay) => overlay.id);
 
-      // moderatorProcedure guarantees a non-admin has a non-empty moderatedCountries.
-      let countryFilter: SQL = sql`${projects.countryCode} IS NOT NULL`;
-      if (!isAdmin) {
-        const allowed = userModeratedCountries ?? [];
-        countryFilter = sql`${projects.countryCode} = ANY(ARRAY[${sql.join(
-          allowed.map((c) => sql`${c}`),
-          sql`, `,
-        )}]::text[])`;
-      }
-
-      const { hiddenUserIds } = await fetchUserReports(ctx.user.id);
-      const pending = buildPendingModerationQuery(countryFilter, hiddenUserIds).as("pending");
-      return await db
-        .select({ countryCode: pending.countryCode, total: sql<number>`COUNT(*)::int` })
-        .from(pending)
-        .groupBy(pending.countryCode);
+      return {
+        ...normalizeModerationCollections(projectsResult, reviewImages, changes, reportCounts),
+        mapOverlays: await fetchMapOverlaysById(db, mapOverlayIds),
+      };
     } catch (error) {
-      console.error("Error fetching pending counts by country:", error);
+      console.error("Error fetching pending submissions:", error);
+      if (error instanceof TRPCError) throw error;
       throw new TRPCError({
         code: "INTERNAL_SERVER_ERROR",
-        message: "Failed to fetch pending counts",
+        message: "Failed to fetch pending submissions",
       });
     }
   }),
@@ -246,7 +191,6 @@ function moderationVisibility(hiddenUserIds: ReadonlySet<string>) {
     return hidden.length > 0 ? or(isNull(column), notInArray(column, hidden)) : undefined;
   }
   return {
-    project: visibleUser(projects.ownerId),
     overlay: and(
       notInArray(overlays.status, ["rejected", "replaced"]),
       visibleUser(overlays.authorId),
@@ -255,39 +199,14 @@ function moderationVisibility(hiddenUserIds: ReadonlySet<string>) {
   };
 }
 
-// One row per actionable entity. Both project membership and country badges read this relation.
-export function buildPendingModerationQuery(
-  countryFilter: SQL,
-  hiddenUserIds: ReadonlySet<string>,
-) {
+export function buildPendingModerationQuery(hiddenUserIds: ReadonlySet<string>) {
   const visible = moderationVisibility(hiddenUserIds);
-  const columns = { projectId: projects.id, countryCode: projects.countryCode };
-  const scope = and(countryFilter, visible.project);
+  const columns = { projectId: projects.id };
   return db
     .select(columns)
-    .from(projects)
-    .where(and(eq(projects.status, "pending"), scope))
-    .unionAll(
-      db
-        .select(columns)
-        .from(overlays)
-        .innerJoin(projects, eq(overlays.projectId, projects.id))
-        .where(and(eq(overlays.status, "pending"), scope, visible.overlay)),
-    )
-    .unionAll(
-      db
-        .select(columns)
-        .from(changeRequests)
-        .innerJoin(projects, eq(changeRequests.entityId, projects.id))
-        .where(
-          and(
-            eq(changeRequests.entityType, "project"),
-            eq(changeRequests.status, "pending"),
-            scope,
-            visible.change,
-          ),
-        ),
-    )
+    .from(overlays)
+    .innerJoin(projects, eq(overlays.projectId, projects.id))
+    .where(and(eq(overlays.status, "pending"), visible.overlay))
     .unionAll(
       db
         .select(columns)
@@ -296,9 +215,9 @@ export function buildPendingModerationQuery(
         .innerJoin(projects, eq(overlays.projectId, projects.id))
         .where(
           and(
-            eq(changeRequests.entityType, "overlay"),
+            supportedOverlayChange,
             eq(changeRequests.status, "pending"),
-            scope,
+            eq(overlays.kind, "map"),
             visible.overlay,
             visible.change,
           ),
@@ -308,16 +227,16 @@ export function buildPendingModerationQuery(
 
 async function fetchModerationData(projectCondition: SQL, hiddenUserIds: ReadonlySet<string>) {
   const visible = moderationVisibility(hiddenUserIds);
-  // Fetch projects first to scope change request queries to exact project IDs,
-  // avoiding slow full-table scans via COALESCE country conditions on the join
-  const projectsResult = await buildProjectModerationQuery(db)
+  const projectsResult = await db
+    .select(PROJECT_COLUMNS)
+    .from(projects)
     .where(projectCondition)
     .orderBy(sql`${projects.createdAt} DESC`, sql`${projects.id} DESC`);
 
   const projectIds = projectsResult.map((p) => p.id);
 
   if (projectIds.length === 0) {
-    return { projectsResult, overlaysResult: [], overlayChanges: [], projectChanges: [] };
+    return { projectsResult, overlaysResult: [], overlayChanges: [] };
   }
 
   const changeColumns = {
@@ -333,7 +252,7 @@ async function fetchModerationData(projectCondition: SQL, hiddenUserIds: Readonl
     requestedByUsername: users.username,
     createdAt: changeRequests.createdAt,
   };
-  const [overlaysResult, overlayChanges, projectChanges] = await Promise.all([
+  const [overlaysResult, overlayChanges] = await Promise.all([
     buildOverlayModerationQuery(db).where(
       and(inArray(overlays.projectId, projectIds), visible.overlay),
     ),
@@ -345,29 +264,18 @@ async function fetchModerationData(projectCondition: SQL, hiddenUserIds: Readonl
       .leftJoin(users, eq(changeRequests.requestedBy, users.id))
       .where(
         and(
-          eq(changeRequests.entityType, "overlay"),
+          supportedOverlayChange,
           eq(changeRequests.status, "pending"),
+          eq(overlays.kind, "map"),
           inArray(overlays.projectId, projectIds),
           visible.overlay,
           visible.change,
         ),
-      ),
-
-    db
-      .select(changeColumns)
-      .from(changeRequests)
-      .leftJoin(users, eq(changeRequests.requestedBy, users.id))
-      .where(
-        and(
-          eq(changeRequests.entityType, "project"),
-          eq(changeRequests.status, "pending"),
-          inArray(changeRequests.entityId, projectIds),
-          visible.change,
-        ),
-      ),
+      )
+      .orderBy(changeRequests.createdAt),
   ]);
 
-  return { projectsResult, overlaysResult, overlayChanges, projectChanges };
+  return { projectsResult, overlaysResult, overlayChanges };
 }
 
 type ModerationData = Awaited<ReturnType<typeof fetchModerationData>>;
@@ -375,23 +283,17 @@ type ModerationData = Awaited<ReturnType<typeof fetchModerationData>>;
 function normalizeModerationCollections(
   filteredProjects: ModerationData["projectsResult"],
   filteredOverlays: ModerationData["overlaysResult"],
-  filteredChangeRequests: (ModerationData["projectChanges"][number] & { hasConflict: boolean })[],
+  filteredChangeRequests: (ModerationData["overlayChanges"][number] & { hasConflict: boolean })[],
   reportCounts: Map<string, number>,
 ) {
-  const projectsById: Record<
-    string,
-    (typeof filteredProjects)[number] & { ownerReportCount: number }
-  > = {};
+  const projectsById: Record<string, (typeof filteredProjects)[number]> = {};
   const overlaysById: Record<
     string,
     (typeof filteredOverlays)[number] & { authorReportCount: number }
   > = {};
 
   for (const project of filteredProjects) {
-    projectsById[project.id] = {
-      ...project,
-      ownerReportCount: project.ownerId ? (reportCounts.get(project.ownerId) ?? 0) : 0,
-    };
+    projectsById[project.id] = project;
   }
   for (const overlay of filteredOverlays) {
     overlaysById[overlay.id] = {

@@ -1,8 +1,10 @@
-import { createRouter, createWebHistory } from "vue-router";
-import Home from "@/pages/Home.vue";
+import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
 import { useAuthStore } from "@/stores/authStore";
 
-const routes = [
+// Lazy so the map runtime is not part of the entry chunk shared by /legal, /contact and admin.
+const Home = () => import("@/pages/Home.vue");
+
+const routes: RouteRecordRaw[] = [
   {
     path: "/",
     name: "Home",
@@ -17,14 +19,14 @@ const routes = [
     component: Home,
   },
   {
-    path: "/verify",
-    name: "EmailVerification",
-    component: () => import("@/pages/EmailVerification.vue"),
-  },
-  {
-    path: "/reset-password",
-    name: "PasswordReset",
-    component: () => import("@/pages/PasswordReset.vue"),
+    path: "/edit-osm/:id?",
+    redirect(to) {
+      return {
+        name: "Home",
+        query: { "osm-edit": to.params.id ?? null, error: to.query.error },
+        hash: to.hash,
+      };
+    },
   },
   {
     path: "/legal",
@@ -48,12 +50,6 @@ const routes = [
     component: () => import("@/pages/AdminUserContributionsPage.vue"),
     meta: { requiresAuth: true, requiresAdmin: true },
   },
-  {
-    path: "/admin/detached",
-    name: "AdminDetachedProjects",
-    component: () => import("@/pages/AdminDetachedProjectsPage.vue"),
-    meta: { requiresAuth: true, requiresAdmin: true },
-  },
   // Catch-all route, redirect unknown paths to home
   { path: "/:pathMatch(.*)*", redirect: "/" },
 ];
@@ -72,7 +68,7 @@ router.beforeEach(async (to) => {
     await authStore.initialize();
 
     if (!authStore.isAuthenticated) return { name: "Home" };
-    if (to.meta.requiresAdmin && authStore.user?.role !== "admin") return { name: "Home" };
+    if (to.meta.requiresAdmin && !authStore.isAdmin) return { name: "Home" };
   } else {
     // Fire auth check in background without blocking navigation for public routes
     void authStore.initialize();

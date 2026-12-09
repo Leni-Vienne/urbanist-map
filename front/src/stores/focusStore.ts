@@ -1,15 +1,11 @@
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { computed, ref } from "vue";
-import { useOverlayStore } from "@/stores/overlayStore";
-import { useProjectStore } from "@/stores/projectStore";
-import { useUiStore } from "@/stores/uiStore";
-import type { Project } from "@/types/index";
 
 // What is currently emphasized on the map and in the docked detail panel. A project target is a
-// standalone/project selection; an overlay target is a selected overlay (its parent project rides
+// project selection; an overlay target is a selected overlay (its parent project rides
 // along for the sister highlight, and is null for a project-less overlay).
 export type FocusTarget =
-  | { kind: "project"; projectId: string }
+  | { kind: "project"; projectId: string; media?: "render" }
   | { kind: "overlay"; overlayId: string; projectId: string | null };
 
 function overlayIdOf(target: FocusTarget | null): string | null {
@@ -26,8 +22,12 @@ export const useFocusStore = defineStore("focus", () => {
   let navigationToken = 0;
 
   // Any later navigation or selection retires an asynchronous navigation's effects.
-  function beginNavigation(): () => boolean {
+  function cancelNavigation(): void {
     navigationToken += 1;
+  }
+
+  function beginNavigation(): () => boolean {
+    cancelNavigation();
     const token = navigationToken;
     return () => token === navigationToken;
   }
@@ -43,29 +43,19 @@ export const useFocusStore = defineStore("focus", () => {
   );
   const selectedOverlayId = computed<string | null>(() => overlayIdOf(selection.value));
   const selectedProjectId = computed<string | null>(() => selection.value?.projectId ?? null);
-  // The full Project behind the pinned selection, for the docked detail card.
-  const selectedProject = computed<Project | null>(() => {
-    const target = selection.value;
-    if (!target) return null;
-    const projectStore = useProjectStore();
-    return target.projectId
-      ? projectStore.getMapProjectById(target.projectId, useUiStore().mode)
-      : null;
-  });
-  // A docked detail panel is open whenever something is pinned.
-  const detailVisible = computed<boolean>(() => selection.value !== null);
 
   function setHoverTarget(target: FocusTarget | null): void {
     hover.value = target;
   }
 
   function setSelectionTarget(target: FocusTarget | null): void {
-    navigationToken += 1;
-    const overlays = useOverlayStore();
-    if (target?.kind !== "overlay") overlays.clearSelectedTileOverlay();
-    else if (overlayIdOf(selection.value) !== target.overlayId)
-      overlays.retainSelectedTileOverlay(target.overlayId);
+    cancelNavigation();
     selection.value = target;
+  }
+
+  function selectProject(projectId: string, media?: "render"): void {
+    setSelectionTarget({ kind: "project", projectId, ...(media && { media }) });
+    setHoverTarget(null);
   }
 
   function clearAllState(): void {
@@ -79,11 +69,11 @@ export const useFocusStore = defineStore("focus", () => {
     highlightedOverlayId,
     selectedOverlayId,
     selectedProjectId,
-    selectedProject,
-    detailVisible,
     setHoverTarget,
     setSelectionTarget,
+    selectProject,
     beginNavigation,
+    cancelNavigation,
     clearAllState,
   };
 });

@@ -2,10 +2,8 @@ import { Hono } from "hono";
 import { tilesSqlClientLowZoom, tilesSqlClientHighZoom } from "../database";
 import type { TileBounds } from "../db/projectMapState";
 
-// Tile cache tuning, shared by every tile variant.
-//   low-zoom  (z4-z6): ~5.4k tiles total, pre-warmed at startup and effectively permanent.
-//   high-zoom (z7-z10): an LRU bounded by both entry count (mostly relevant for empty-tile
-//   entries, which hold no buffer) and total buffer bytes; cold tiles regenerate on demand.
+// The startup cache covers zoom levels 4 through 6.
+// The cache for zoom levels 7 through 10 is bounded by tile count and total bytes.
 const LOW_ZOOM_MAX = 6;
 const MIN_PROJECT_ZOOM = 4;
 const HIGH_ZOOM_MAX = 10;
@@ -13,12 +11,14 @@ const LOW_ZOOM_CACHE_MAX = 8000; // > 5376 (count of all z4-z6 tiles), so nothin
 const HIGH_ZOOM_CACHE_MAX_ENTRIES = 12_000;
 const HIGH_ZOOM_CACHE_MAX_BYTES = 256 * 1024 * 1024;
 
-function entryBytes(val: Uint8Array | null): number {
-  return val === null ? 0 : val.length;
+type TileData = Uint8Array<ArrayBuffer> | null;
+
+function entryBytes(tile: TileData): number {
+  return tile?.byteLength ?? 0;
 }
 
-function parseTileCoordinate(value: string | undefined): number {
-  return /^\d+$/.test(value ?? "") ? Number(value) : Number.NaN;
+function parseTileCoordinate(value: string): number {
+  return /^\d+$/.test(value) ? Number(value) : Number.NaN;
 }
 
 function lngLatToTileXY(lng: number, lat: number, z: number): [number, number] {
@@ -31,7 +31,7 @@ function lngLatToTileXY(lng: number, lat: number, z: number): [number, number] {
 
 // Minimum geometry_size_m to show a shape at a given zoom level.
 // NULL means show all shapes (no size gate).
-// Passed as $4 to the variant SQL so the planner can use partial GIST indexes.
+// Passed as $4 to the tile query so the planner can use partial GIST indexes.
 function shapesMinSizeM(z: number): number | null {
   if (z >= 13) return null;
   if (z >= 12) return 50;
@@ -44,27 +44,13 @@ function shapesMinSizeM(z: number): number | null {
   return 100_000; // z4
 }
 
-// In Docker prod, routes/ is bind-mounted next to the bundle at /home/bun/app.
-// In dev, resolve from the working directory (project root for every dev script), so the path
-// holds whether the backend runs from source (`bun --hot back/src/index.ts`) or from the bundle
-// (`bun ./server.bundle.js`), since bundling flattens import.meta.dir to the bundle's location.
-function resolveSqlPath(fileName: string): string {
-  return process.env.NODE_ENV !== "development"
-    ? `/home/bun/app/routes/${fileName}`
-    : `${process.cwd()}/back/src/routes/${fileName}`;
-}
+// Production runs the bundle beside the mounted routes directory.
+const tileSqlPath =
+  process.env.NODE_ENV === "development"
+    ? `${process.cwd()}/back/src/routes/tiles.sql`
+    : "/home/bun/app/routes/tiles.sql";
 
-type TileService = {
-  app: Hono;
-  warm: () => Promise<void>;
-  invalidateBbox: (minLng: number, minLat: number, maxLng: number, maxLat: number) => void;
-  clearCache: () => void;
-};
-
-function getCachedTile(
-  cache: Map<string, Uint8Array | null>,
-  key: string,
-): Uint8Array | null | undefined {
+function getCachedTile(cache: Map<string, TileData>, key: string): TileData | undefined {
   const val = cache.get(key);
   if (val === undefined) return undefined;
   // Promote to end (most recently used)
@@ -73,258 +59,198 @@ function getCachedTile(
   return val;
 }
 
-// Builds one self-contained tile pipeline: isolated in-memory caches, an in-flight coalescer, the
-// generation/serving logic, and a Hono app exposing it. Each variant points at its own SQL file so
-// the two endpoints can diverge in both data and tuning without sharing cache state (the cache keys
-// are bare `z/x/y`, so two variants must never share a Map or their tiles would collide).
-function createTileService(
-  routePath: string,
-  sqlFileName: string,
-  getParams: (z: number, x: number, y: number) => unknown[],
-): TileService {
-  const sqlPath = resolveSqlPath(sqlFileName);
+// Map insertion order = LRU order (oldest first). null = empty tile (204), Uint8Array = tile data.
+const lowZoomCache = new Map<string, TileData>();
+const highZoomCache = new Map<string, TileData>();
 
-  // Map insertion order = LRU order (oldest first). null = empty tile (204), Uint8Array = tile data.
-  const lowZoomCache = new Map<string, Uint8Array | null>();
-  const highZoomCache = new Map<string, Uint8Array | null>();
+// In-flight tile generations, keyed by `${z}/${x}/${y}`. Concurrent requests for the same uncached
+// tile share one promise so the expensive query runs once.
+const inFlightTiles = new Map<string, Promise<TileData>>();
+let cacheRevision = 0;
 
-  // In-flight tile generations, keyed by `${z}/${x}/${y}`. Concurrent requests for the same uncached
-  // tile share one promise so the expensive query runs once.
-  const inFlightTiles = new Map<string, Promise<Uint8Array | null>>();
-  let cacheRevision = 0;
+// Summed bytes of highZoomCache entries (null entries count as 0).
+// Must be kept in sync by routing all writes/deletes through the helpers below.
+let highZoomCacheBytes = 0;
 
-  // Summed bytes of highZoomCache entries (null entries count as 0).
-  // Must be kept in sync by routing all writes/deletes through the helpers below.
-  let highZoomCacheBytes = 0;
-
-  function cacheForZoom(z: number): Map<string, Uint8Array | null> {
-    return z <= LOW_ZOOM_MAX ? lowZoomCache : highZoomCache;
-  }
-
-  function deleteCachedTile(cache: Map<string, Uint8Array | null>, key: string) {
-    const val = cache.get(key);
-    if (val === undefined) return;
-    if (cache === highZoomCache) highZoomCacheBytes -= entryBytes(val);
-    cache.delete(key);
-  }
-
-  function clearCache() {
-    cacheRevision += 1;
-    inFlightTiles.clear();
-    lowZoomCache.clear();
-    highZoomCache.clear();
-    highZoomCacheBytes = 0;
-  }
-
-  // Evicts every cached tile intersecting the given WGS84 bbox at each cached zoom level
-  // z0..HIGH_ZOOM_MAX. The range is expanded by one tile in every direction because features
-  // within the 64-unit MVT buffer of a tile edge also render in the neighbouring tile.
-  // A bbox spanning an implausibly large tile range falls back to a full cache clear.
-  function invalidateBbox(minLng: number, minLat: number, maxLng: number, maxLat: number) {
-    cacheRevision += 1;
-    inFlightTiles.clear();
-    for (let z = MIN_PROJECT_ZOOM; z <= HIGH_ZOOM_MAX; z += 1) {
-      const n = 2 ** z;
-      const [xA, yA] = lngLatToTileXY(minLng, minLat, z);
-      const [xB, yB] = lngLatToTileXY(maxLng, maxLat, z);
-      const xMin = Math.max(0, Math.min(xA, xB) - 1);
-      const xMax = Math.min(n - 1, Math.max(xA, xB) + 1);
-      const yMin = Math.max(0, Math.min(yA, yB) - 1);
-      const yMax = Math.min(n - 1, Math.max(yA, yB) + 1);
-      if ((xMax - xMin + 1) * (yMax - yMin + 1) > 256) {
-        clearCache();
-        return;
-      }
-      const cache = cacheForZoom(z);
-      for (let x = xMin; x <= xMax; x += 1) {
-        for (let y = yMin; y <= yMax; y += 1) {
-          deleteCachedTile(cache, `${z}/${x}/${y}`);
-        }
-      }
-    }
-  }
-
-  function setCachedTile(
-    cache: Map<string, Uint8Array | null>,
-    key: string,
-    val: Uint8Array | null,
-  ) {
-    deleteCachedTile(cache, key);
-    if (cache === highZoomCache) {
-      // Evict oldest entries until both the entry-count and byte budgets fit the new entry.
-      while (
-        cache.size >= HIGH_ZOOM_CACHE_MAX_ENTRIES ||
-        highZoomCacheBytes + entryBytes(val) > HIGH_ZOOM_CACHE_MAX_BYTES
-      ) {
-        const firstKey = cache.keys().next().value;
-        if (firstKey === undefined) break;
-        deleteCachedTile(cache, firstKey);
-      }
-      highZoomCacheBytes += entryBytes(val);
-    } else if (cache.size >= LOW_ZOOM_CACHE_MAX) {
-      const firstKey = cache.keys().next().value;
-      if (firstKey !== undefined) cache.delete(firstKey);
-    }
-    cache.set(key, val);
-  }
-
-  // Runs the variant SQL against the zoom-appropriate pool. Returns the MVT bytes, or null for an
-  // empty tile. The DB Buffer is copied once into a standalone Uint8Array: the Buffer may be a view
-  // into a larger pooled ArrayBuffer, so copying both detaches it (the cache retains only the tile's
-  // bytes) and yields a value that can be served directly on every subsequent cache hit.
-  async function generateTile(z: number, x: number, y: number): Promise<Uint8Array | null> {
-    const client = z <= LOW_ZOOM_MAX ? tilesSqlClientLowZoom : tilesSqlClientHighZoom;
-    const [row] = await client.file<{ tile: Buffer }[]>(sqlPath, getParams(z, x, y));
-    const rawTile = row?.tile;
-    return Buffer.isBuffer(rawTile) && rawTile.length > 0 ? new Uint8Array(rawTile) : null;
-  }
-
-  // Coalesces concurrent generations of the same tile so a burst of identical requests runs the
-  // expensive query once. The shared promise also performs the cache write, so the tile is stored
-  // exactly once regardless of how many callers awaited it.
-  function generateTileCoalesced(
-    z: number,
-    x: number,
-    y: number,
-    cacheKey: string,
-    cache: Map<string, Uint8Array | null>,
-    useCache: boolean,
-  ): Promise<Uint8Array | null> {
-    const existing = inFlightTiles.get(cacheKey);
-    if (existing !== undefined) return existing;
-
-    const revision = cacheRevision;
-    const promise = (async () => {
-      const data = await generateTile(z, x, y);
-      // A query started before invalidation must not repopulate the cache with stale bytes.
-      if (useCache && revision === cacheRevision) setCachedTile(cache, cacheKey, data);
-      return data;
-    })().finally(() => {
-      if (inFlightTiles.get(cacheKey) === promise) inFlightTiles.delete(cacheKey);
-    });
-
-    inFlightTiles.set(cacheKey, promise);
-    return promise;
-  }
-
-  // Pre-generates every z4-z6 tile into the low-zoom cache so a continental zoom-out or pan is a
-  // memory hit instead of a cold 1-2s query. The z4-z6 set is fixed (~5.4k tiles) and the data is
-  // static OSM, so this is a one-time cost per process. Bounded concurrency on the low-zoom pool;
-  // individual failures are logged and skipped.
-  async function warm(): Promise<void> {
-    const started = Date.now();
-    const coords: [number, number, number][] = [];
-    for (let z = MIN_PROJECT_ZOOM; z <= LOW_ZOOM_MAX; z += 1) {
-      const n = 2 ** z;
-      for (let x = 0; x < n; x += 1) {
-        for (let y = 0; y < n; y += 1) coords.push([z, x, y]);
-      }
-    }
-    console.log(`Warming ${coords.length} low-zoom tiles (${sqlFileName})...`);
-
-    let next = 0;
-    let warmed = 0;
-    async function worker(): Promise<void> {
-      while (next < coords.length) {
-        const coord = coords[next];
-        next += 1;
-        if (coord === undefined) continue;
-        const [z, x, y] = coord;
-        try {
-          const revision = cacheRevision;
-          const tile = await generateTile(z, x, y);
-          if (revision === cacheRevision) setCachedTile(lowZoomCache, `${z}/${x}/${y}`, tile);
-          warmed += 1;
-        } catch (error) {
-          console.error(`Tile cache warm failed for ${sqlFileName} ${z}/${x}/${y}:`, error);
-        }
-      }
-    }
-
-    const workers: Promise<void>[] = [];
-    for (let i = 0; i < 3; i += 1) workers.push(worker());
-    await Promise.all(workers);
-    console.log(
-      `Warmed ${warmed}/${coords.length} low-zoom tiles (${sqlFileName}) in ${Date.now() - started}ms`,
-    );
-  }
-
-  const app = new Hono();
-
-  // GET <routePath> -> serves MVT tiles with three layers (project-shapes, overlay-footprints,
-  // project-points). See the variant SQL for the exact layer contents.
-  app.get(routePath, async (c) => {
-    try {
-      const z = parseTileCoordinate(c.req.param("z"));
-      const x = parseTileCoordinate(c.req.param("x"));
-      const y = parseTileCoordinate(c.req.param("y"));
-
-      if (
-        ![z, x, y].every((value) => Number.isInteger(value) && value >= 0) ||
-        z > 22 ||
-        x >= 2 ** z ||
-        y >= 2 ** z
-      ) {
-        return c.json({ error: "Invalid tile coordinates" }, 400);
-      }
-
-      if (z < MIN_PROJECT_ZOOM) return new Response(null, { status: 204 });
-
-      const cacheKey = `${z}/${x}/${y}`;
-      // SQL edits require a server restart to flush the cache (a plain --hot reload won't).
-      const useCache = z <= HIGH_ZOOM_MAX;
-      const cache = cacheForZoom(z);
-
-      if (useCache) {
-        const cached = getCachedTile(cache, cacheKey);
-        if (cached !== undefined) {
-          if (cached === null) return new Response(null, { status: 204 });
-          return tileResponse(cached, z);
-        }
-      }
-
-      // Coalesces concurrent misses for this tile and writes the cache exactly once.
-      const tileData = await generateTileCoalesced(z, x, y, cacheKey, cache, useCache);
-
-      if (tileData === null) {
-        // Return empty 204 No Content for empty tiles (standard for MVT)
-        return new Response(null, { status: 204 });
-      }
-
-      return tileResponse(tileData, z);
-    } catch (error) {
-      // SQLSTATE 57014 = query_canceled, raised by Postgres when statement_timeout fires.
-      const isTimeout =
-        typeof error === "object" && error !== null && "code" in error && error.code === "57014";
-      if (isTimeout) {
-        console.error(
-          `MVT tile statement_timeout hit for ${c.req.param("z")}/${c.req.param("x")}/${c.req.param("y")}`,
-        );
-      } else {
-        console.error("Error generating MVT tile:", error);
-      }
-      return Response.json(
-        { error: "Failed to generate MVT tile" },
-        {
-          status: 500,
-          headers: { "Content-Type": "application/json" },
-        },
-      );
-    }
-  });
-
-  return { app, warm, invalidateBbox, clearCache };
+function cacheForZoom(z: number): Map<string, TileData> {
+  return z <= LOW_ZOOM_MAX ? lowZoomCache : highZoomCache;
 }
 
-function tileResponse(tileData: Uint8Array, z: number): Response {
-  // In prod: low-zoom tiles (z4-z6) contain only OSM-imported data that changes at most
-  // monthly, so cache them aggressively. High-zoom tiles may include freshly approved
-  // overlays, so keep their TTL short.
-  const cacheControl = z <= 6 ? "public, max-age=86400" : "public, max-age=3600";
-  // generateTile builds each cached value via `new Uint8Array(buf)`, so the backing store is always a
-  // plain ArrayBuffer; the assertion just narrows ArrayBufferLike for the BodyInit type.
-  // oxlint-disable-next-line no-unsafe-type-assertion
-  return new Response(tileData as Uint8Array<ArrayBuffer>, {
+function deleteCachedTile(cache: Map<string, TileData>, key: string) {
+  const val = cache.get(key);
+  if (val === undefined) return;
+  if (cache === highZoomCache) highZoomCacheBytes -= entryBytes(val);
+  cache.delete(key);
+}
+
+function clearCachedTiles() {
+  lowZoomCache.clear();
+  highZoomCache.clear();
+  highZoomCacheBytes = 0;
+}
+
+// Include neighboring tiles for features clipped with an MVT buffer.
+// Return false when the range is too large for selective eviction.
+function evictTilesAtBounds({ minLng, minLat, maxLng, maxLat }: TileBounds): boolean {
+  for (let z = MIN_PROJECT_ZOOM; z <= HIGH_ZOOM_MAX; z += 1) {
+    const n = 2 ** z;
+    const [xA, yA] = lngLatToTileXY(minLng, minLat, z);
+    const [xB, yB] = lngLatToTileXY(maxLng, maxLat, z);
+    const xMin = Math.max(0, Math.min(xA, xB) - 1);
+    const xMax = Math.min(n - 1, Math.max(xA, xB) + 1);
+    const yMin = Math.max(0, Math.min(yA, yB) - 1);
+    const yMax = Math.min(n - 1, Math.max(yA, yB) + 1);
+    if ((xMax - xMin + 1) * (yMax - yMin + 1) > 256) return false;
+    const cache = cacheForZoom(z);
+    for (let x = xMin; x <= xMax; x += 1) {
+      for (let y = yMin; y <= yMax; y += 1) {
+        deleteCachedTile(cache, `${z}/${x}/${y}`);
+      }
+    }
+  }
+  return true;
+}
+
+function setCachedTile(cache: Map<string, TileData>, key: string, val: TileData) {
+  deleteCachedTile(cache, key);
+  if (cache === highZoomCache) {
+    // Evict oldest entries until both the entry-count and byte budgets fit the new entry.
+    while (
+      cache.size >= HIGH_ZOOM_CACHE_MAX_ENTRIES ||
+      highZoomCacheBytes + entryBytes(val) > HIGH_ZOOM_CACHE_MAX_BYTES
+    ) {
+      const firstKey = cache.keys().next().value;
+      if (firstKey === undefined) break;
+      deleteCachedTile(cache, firstKey);
+    }
+    highZoomCacheBytes += entryBytes(val);
+  } else if (cache.size >= LOW_ZOOM_CACHE_MAX) {
+    const firstKey = cache.keys().next().value;
+    if (firstKey !== undefined) cache.delete(firstKey);
+  }
+  cache.set(key, val);
+}
+
+// Runs the tile query against the zoom-appropriate pool. Returns the MVT bytes, or null for an
+// empty tile. The DB Buffer is copied once into a standalone Uint8Array: the Buffer may be a view
+// into a larger pooled ArrayBuffer, so copying both detaches it (the cache retains only the tile's
+// bytes) and yields a value that can be served directly on every subsequent cache hit.
+async function generateTile(z: number, x: number, y: number): Promise<TileData> {
+  const client = z <= LOW_ZOOM_MAX ? tilesSqlClientLowZoom : tilesSqlClientHighZoom;
+  const [row] = await client.file<{ tile: Buffer }[]>(tileSqlPath, [z, x, y, shapesMinSizeM(z)]);
+  const rawTile = row?.tile;
+  return Buffer.isBuffer(rawTile) && rawTile.length > 0 ? new Uint8Array(rawTile) : null;
+}
+
+async function getTile(z: number, x: number, y: number): Promise<TileData> {
+  const cacheKey = `${z}/${x}/${y}`;
+  const cache = z <= HIGH_ZOOM_MAX ? cacheForZoom(z) : undefined;
+  const cached = cache && getCachedTile(cache, cacheKey);
+  if (cached !== undefined) return cached;
+
+  // Concurrent misses share the query and its cache write.
+  const existing = inFlightTiles.get(cacheKey);
+  if (existing !== undefined) return existing;
+
+  const revision = cacheRevision;
+  const promise = (async () => {
+    const data = await generateTile(z, x, y);
+    // A query started before invalidation must not repopulate the cache with stale bytes.
+    if (cache && revision === cacheRevision) setCachedTile(cache, cacheKey, data);
+    return data;
+  })().finally(() => {
+    if (inFlightTiles.get(cacheKey) === promise) inFlightTiles.delete(cacheKey);
+  });
+
+  inFlightTiles.set(cacheKey, promise);
+  return promise;
+}
+
+// Pre-generate z4-z6 with bounded concurrency on the low-zoom pool.
+export async function warmLowZoomTileCache(): Promise<void> {
+  const started = Date.now();
+  const coords: [number, number, number][] = [];
+  for (let z = MIN_PROJECT_ZOOM; z <= LOW_ZOOM_MAX; z += 1) {
+    const n = 2 ** z;
+    for (let x = 0; x < n; x += 1) {
+      for (let y = 0; y < n; y += 1) coords.push([z, x, y]);
+    }
+  }
+  console.log(`Warming ${coords.length} low-zoom tiles...`);
+
+  let next = 0;
+  let warmed = 0;
+  async function worker(): Promise<void> {
+    while (next < coords.length) {
+      const coord = coords[next];
+      next += 1;
+      if (coord === undefined) continue;
+      const [z, x, y] = coord;
+      try {
+        const revision = cacheRevision;
+        const tile = await generateTile(z, x, y);
+        if (revision === cacheRevision) setCachedTile(lowZoomCache, `${z}/${x}/${y}`, tile);
+        warmed += 1;
+      } catch (error) {
+        console.error(`Tile cache warm failed for ${z}/${x}/${y}:`, error);
+      }
+    }
+  }
+
+  const workers: Promise<void>[] = [];
+  for (let i = 0; i < 3; i += 1) workers.push(worker());
+  await Promise.all(workers);
+  console.log(`Warmed ${warmed}/${coords.length} low-zoom tiles in ${Date.now() - started}ms`);
+}
+
+export const tilesApp = new Hono().get("/projects/:z/:x/:y", async (c) => {
+  try {
+    const z = parseTileCoordinate(c.req.param("z"));
+    const x = parseTileCoordinate(c.req.param("x"));
+    const y = parseTileCoordinate(c.req.param("y"));
+
+    if (
+      ![z, x, y].every((value) => Number.isInteger(value) && value >= 0) ||
+      z > 22 ||
+      x >= 2 ** z ||
+      y >= 2 ** z
+    ) {
+      return c.json({ error: "Invalid tile coordinates" }, 400);
+    }
+
+    if (z < MIN_PROJECT_ZOOM) return new Response(null, { status: 204 });
+
+    const tileData = await getTile(z, x, y);
+    if (tileData === null) {
+      // Return empty 204 No Content for empty tiles (standard for MVT)
+      return new Response(null, { status: 204 });
+    }
+
+    return tileResponse(tileData, z);
+  } catch (error) {
+    // SQLSTATE 57014 = query_canceled, raised by Postgres when statement_timeout fires.
+    const isTimeout =
+      typeof error === "object" && error !== null && "code" in error && error.code === "57014";
+    if (isTimeout) {
+      console.error(
+        `MVT tile statement_timeout hit for ${c.req.param("z")}/${c.req.param("x")}/${c.req.param("y")}`,
+      );
+    } else {
+      console.error("Error generating MVT tile:", error);
+    }
+    return Response.json(
+      { error: "Failed to generate MVT tile" },
+      {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  }
+});
+
+function tileResponse(tileData: Uint8Array<ArrayBuffer>, z: number): Response {
+  const cacheControl = z <= LOW_ZOOM_MAX ? "public, max-age=86400" : "public, max-age=3600";
+  return new Response(tileData, {
     headers: {
       "Content-Type": "application/vnd.mapbox-vector-tile",
       "Access-Control-Allow-Origin": "*",
@@ -333,36 +259,22 @@ function tileResponse(tileData: Uint8Array, z: number): Response {
   });
 }
 
-// The tile service mapping to tiles.sql and its dedicated caches.
-const tileService = createTileService("/projects/:z/:x/:y", "tiles.sql", (z, x, y) => [
-  z,
-  x,
-  y,
-  shapesMinSizeM(z),
-]);
-
-export const tilesApp = tileService.app;
-
-// Pre-warm z4-z6 at startup so a continental zoom-out is a memory hit.
-export async function warmLowZoomTileCache(): Promise<void> {
-  const started = Date.now();
-  console.log("Starting low-zoom tile cache warm...");
-  await tileService.warm();
-  console.log(`Low-zoom tile cache warmed in ${Date.now() - started}ms`);
-}
-
 // null means the post-commit spatial read failed; an empty list means no public geometry.
 // Callers pass captured bounds, so deletion never requires looking up a row that is gone.
 export function invalidateTileBounds(bounds: readonly TileBounds[] | null): void {
+  if (bounds?.length === 0) return;
+  cacheRevision += 1;
+  inFlightTiles.clear();
+
   if (bounds === null) {
-    tileService.clearCache();
+    clearCachedTiles();
     return;
   }
   for (const bbox of bounds) {
-    if (![bbox.minLng, bbox.minLat, bbox.maxLng, bbox.maxLat].every(Number.isFinite)) {
-      tileService.clearCache();
+    const { minLng, minLat, maxLng, maxLat } = bbox;
+    if (![minLng, minLat, maxLng, maxLat].every(Number.isFinite) || !evictTilesAtBounds(bbox)) {
+      clearCachedTiles();
       return;
     }
-    tileService.invalidateBbox(bbox.minLng, bbox.minLat, bbox.maxLng, bbox.maxLat);
   }
 }

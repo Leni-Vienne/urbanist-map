@@ -30,7 +30,7 @@ export async function loadOrNull<T>(
     console.error(errorMessage ?? "Error occurred:", error);
 
     if (errorMessage) {
-      toastError(errorMessage, "Error");
+      toastError(errorMessage);
     }
 
     return null;

@@ -1,134 +1,122 @@
-﻿<template>
-  <!-- Sign In for unauthenticated users: text button on desktop, square user icon on mobile -->
-  <template v-if="!authStore.isAuthenticated">
-    <Button
-      class="max-md:hidden!"
-      :label="$t('auth.signIn')"
-      raised
-      @dblclick.stop
-      @click.stop="openAuthModal"
-    />
-    <Button
-      class="md:hidden!"
-      icon="pi pi-user"
-      severity="primary"
-      raised
-      :aria-label="$t('auth.signIn')"
-      @dblclick.stop
-      @click.stop="openAuthModal"
-    />
-  </template>
-
-  <!-- User Menu for authenticated users: avatar + username on desktop, square icon button on mobile -->
-  <template v-else>
-    <button
-      type="button"
-      class="max-md:hidden appearance-none flex items-center gap-[0.35rem] px-[0.6rem] py-[0.4rem] bg-content-background border border-surface rounded-md cursor-pointer shadow transition-all duration-200 min-w-27 hover:shadow-md"
-      @click.stop="toggleMenu"
-      @dblclick.stop
-    >
-      <span
-        class="relative w-6 h-6 rounded-full bg-primary-color/10 flex items-center justify-center text-primary-color text-xs"
-      >
-        <i class="pi pi-user"></i>
-      </span>
-      <span class="text-sm font-medium text-color flex-1">{{ authStore.user?.username }}</span>
+<template>
+  <Button
+    severity="secondary"
+    :icon="user ? 'pi pi-user' : 'pi pi-sign-in'"
+    :label="isMobile ? undefined : buttonLabel"
+    :aria-label="buttonLabel"
+    :aria-expanded="user ? isMenuOpen : uiStore.authModalVisible"
+    aria-haspopup="dialog"
+    raised
+    @click.stop="openAccountControl"
+    @dblclick.stop
+  >
+    <template v-if="user && !isMobile" #default>
+      <i class="pi pi-user" aria-hidden="true"></i>
+      <span class="max-w-40 truncate font-medium">{{ accountName }}</span>
       <i
-        class="pi pi-chevron-down text-xs text-muted-color transition-transform duration-200"
+        class="pi pi-chevron-down text-xs transition-transform"
         :class="{ 'rotate-180': isMenuOpen }"
+        aria-hidden="true"
       ></i>
-    </button>
+    </template>
+  </Button>
 
-    <Button
-      class="md:hidden!"
-      icon="pi pi-user"
-      raised
-      :severity="isMenuOpen ? undefined : 'secondary'"
-      :aria-label="authStore.user?.username ?? undefined"
-      @click.stop="toggleMenu"
-      @dblclick.stop
-    />
-  </template>
-
-  <!-- User menu popover -->
-  <Popover ref="userPopover">
-    <div class="flex flex-col w-48">
-      <div class="px-2 py-1.5 bg-(--p-content-hover-background) rounded-border mb-1">
-        <div class="font-medium text-sm text-ellipsis overflow-hidden">
-          {{ isOsmAccount ? authStore.user?.username : authStore.user?.email }}
-        </div>
-        <div v-if="isOsmAccount" class="text-xs text-muted-color">
-          {{ $t("auth.openStreetMapAccount") }}
+  <Popover
+    ref="userPopover"
+    :pt="{
+      root: { 'aria-label': $t('auth.account') },
+      content: { class: 'p-2!' },
+    }"
+  >
+    <div v-if="user" class="w-56 max-w-[calc(100vw-3rem)]" @dblclick.stop>
+      <div class="flex items-center gap-3 border-b border-content-border-color px-2 py-2.5">
+        <span
+          class="grid size-9 shrink-0 place-items-center rounded-full bg-primary-color/10 text-primary-color"
+        >
+          <i class="pi pi-user" aria-hidden="true"></i>
+        </span>
+        <div class="min-w-0">
+          <div class="break-all text-sm font-semibold">{{ accountName }}</div>
+          <div v-if="isOsmAccount" class="text-xs text-muted-color">
+            {{ $t("auth.openStreetMapAccount") }}
+          </div>
+          <div v-else-if="accountName !== user.email" class="break-all text-xs text-muted-color">
+            {{ user.email }}
+          </div>
         </div>
       </div>
 
-      <button
-        type="button"
-        class="appearance-none bg-transparent border-none text-left flex items-center gap-[0.35rem] px-2 py-[0.35rem] w-full cursor-pointer rounded text-color transition-colors duration-200 text-[0.9rem] hover:bg-black/5 dark:hover:bg-white/10"
+      <Button
+        class="mt-1 w-full justify-start!"
+        severity="secondary"
+        text
+        size="small"
+        icon="pi pi-sign-out"
+        :label="$t('auth.logout')"
+        :loading="signingOutUser !== null"
+        :aria-busy="signingOutUser !== null"
+        autofocus
         @click="handleSignOut"
-      >
-        <i class="pi pi-sign-out"></i>
-        <span>{{ $t("auth.logout") }}</span>
-      </button>
+      />
     </div>
   </Popover>
 
-  <!-- Auth Modal, v-if prevents mounting (and async loading) until actually needed -->
   <AuthModal
-    v-if="uiStore.authModalVisible"
+    v-if="authModalMounted || uiStore.authModalVisible"
     v-model:visible="uiStore.authModalVisible"
-    :initial-mode="uiStore.authModalInitialMode"
+    @show="authModalMounted = true"
   />
 </template>
 
 <script setup lang="ts">
-import { toastError } from "@/services/core/toast";
-
-import { ref, computed, defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent, ref, shallowRef } from "vue";
+import { useI18n } from "vue-i18n";
 import { isSyntheticEmail } from "@shared/types";
+import type { AuthUser } from "@shared/types/auth";
+import { signOut } from "@/services/auth/signOut";
+import { toastError } from "@/services/core/toast";
+import { isMobile } from "@/services/core/viewport";
 import { hasUnsavedChanges } from "@/services/overlay/unsavedState";
 import { useAuthStore } from "@/stores/authStore";
 import { useUiStore } from "@/stores/uiStore";
 
-import { signOut } from "@/services/auth/signOut";
-import { useI18n } from "vue-i18n";
-
-// Lazy-load AuthModal for chunk splitting, avoids pulling primevue's password
 const AuthModal = defineAsyncComponent(() => import("./AuthModal.vue"));
+const authModalMounted = ref(false);
 const authStore = useAuthStore();
 const uiStore = useUiStore();
 const { t } = useI18n();
+const signingOutUser = shallowRef<AuthUser | null>(null);
+const user = computed(() => authStore.user ?? signingOutUser.value);
+const isOsmAccount = computed(() => Boolean(user.value && isSyntheticEmail(user.value.email)));
+const accountName = computed(() => {
+  if (!user.value) return t("auth.account");
+  return user.value.username || (isOsmAccount.value ? t("auth.account") : user.value.email);
+});
+const buttonLabel = computed(() => (user.value ? accountName.value : t("auth.signIn")));
 const userPopover = ref<{
   visible: boolean;
   toggle: (event: Event) => void;
   hide: () => void;
 } | null>(null);
-const isMenuOpen = computed<boolean>(() => userPopover.value?.visible ?? false);
+const isMenuOpen = computed(() => userPopover.value?.visible ?? false);
 
-// OSM accounts have a synthetic, non-routable email, so show the username instead.
-const isOsmAccount = computed(() =>
-  authStore.user?.email ? isSyntheticEmail(authStore.user.email) : false,
-);
-
-// Toggle menu visibility using Popover
-function toggleMenu(event: Event) {
-  userPopover.value?.toggle(event);
+function openAccountControl(event: Event): void {
+  if (user.value) userPopover.value?.toggle(event);
+  else uiStore.openAuthModal();
 }
 
-function openAuthModal() {
-  uiStore.openAuthModal("login");
-}
+async function handleSignOut(): Promise<void> {
+  if (signingOutUser.value || !authStore.user) return;
+  if (hasUnsavedChanges() && !globalThis.confirm(t("navigation.unsavedOverlaysWarning"))) return;
+  if (!uiStore.closeOsmEditor()) return;
 
-async function handleSignOut() {
-  if (hasUnsavedChanges() && !confirm(t("navigation.unsavedOverlaysWarning"))) {
-    userPopover.value?.hide();
-    return;
+  signingOutUser.value = authStore.user;
+  try {
+    const result = await signOut();
+    if (!authStore.user) userPopover.value?.hide();
+    if (!result.success) toastError(t("auth.error.signOutFailed"));
+  } finally {
+    signingOutUser.value = null;
   }
-
-  const result = await signOut();
-  if (!result.success) {
-    toastError(result.error ?? undefined, t("auth.error.signOutFailed"));
-  }
-  userPopover.value?.hide();
 }
 </script>

@@ -65,7 +65,6 @@ import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { RenderImagePinData } from "@/services/map/renderImagePin";
 import { imageRequiresCredentials } from "@/utils/imageUrl";
-import { openProjectDetailById } from "@/services/core/projectSelection";
 import { clearHoverPreview } from "@/services/map/hoverPreviewState";
 import { useFocusStore } from "@/stores/focusStore";
 import { isMobile } from "@/services/core/viewport";
@@ -119,7 +118,7 @@ function hoverProject(): void {
 
 function openProject(): void {
   clearHoverPreview();
-  openProjectDetailById(props.data.projectId);
+  focus.selectProject(props.data.projectId, "render");
 }
 </script>
 

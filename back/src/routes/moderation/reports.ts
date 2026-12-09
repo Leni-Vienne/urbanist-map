@@ -1,7 +1,7 @@
 import { moderatorProcedure, adminProcedure } from "../../trpc";
 import { db } from "../../database";
-import { projects, overlays, users, userReports } from "../../db/schema";
-import { and, eq, or, sql, inArray } from "drizzle-orm";
+import { overlays, users, userReports } from "../../db/schema";
+import { and, eq, sql, inArray } from "drizzle-orm";
 import { deleteUnclaimedImage } from "../../services/cleanupService";
 import { deleteUserSessions } from "../../lib/auth";
 import { captureProjectMapState } from "../../db/projectMapState";
@@ -83,7 +83,7 @@ export const reportProcedures = {
 
       // Fetch reporter details and content counts for every reported user in three
       // grouped queries, then stitch them together in memory (avoids N+1).
-      const [allReports, projectCounts, overlayCounts] = await Promise.all([
+      const [allReports, overlayCounts] = await Promise.all([
         db
           .select({
             reportedUserId: userReports.reportedUserId,
@@ -96,15 +96,6 @@ export const reportProcedures = {
           .from(userReports)
           .leftJoin(users, eq(userReports.reportedBy, users.id))
           .where(inArray(userReports.reportedUserId, reportedUserIds)),
-        db
-          .select({
-            ownerId: projects.ownerId,
-            pending: sql<number>`count(case when status = 'pending' then 1 end)::int`,
-            rejected: sql<number>`count(case when status = 'rejected' then 1 end)::int`,
-          })
-          .from(projects)
-          .where(inArray(projects.ownerId, reportedUserIds))
-          .groupBy(projects.ownerId),
         db
           .select({
             authorId: overlays.authorId,
@@ -123,7 +114,6 @@ export const reportProcedures = {
         reportsByUser.set(report.reportedUserId, list);
       }
 
-      const projectCountByUser = new Map(projectCounts.map((p) => [p.ownerId, p]));
       const overlayCountByUser = new Map(overlayCounts.map((o) => [o.authorId, o]));
 
       const enrichedUsers = reportedUsers.map((user) => {
@@ -134,7 +124,6 @@ export const reportProcedures = {
           reason: report.reason,
           createdAt: report.createdAt,
         }));
-        const projectCount = projectCountByUser.get(user.userId);
         const overlayCount = overlayCountByUser.get(user.userId);
 
         return {
@@ -146,8 +135,6 @@ export const reportProcedures = {
           banReason: user.banReason,
           reportCount: user.reportCount,
           reports,
-          pendingProjects: projectCount?.pending ?? 0,
-          rejectedProjects: projectCount?.rejected ?? 0,
           pendingOverlays: overlayCount?.pending ?? 0,
           rejectedOverlays: overlayCount?.rejected ?? 0,
         };
@@ -198,26 +185,6 @@ export const reportProcedures = {
             })
             .where(eq(users.id, input.userId));
 
-          const projectRows = input.deleteContent
-            ? await tx
-                .select({ id: projects.id })
-                .from(projects)
-                .where(
-                  and(
-                    eq(projects.ownerId, input.userId),
-                    inArray(projects.status, ["pending", "rejected"]),
-                  ),
-                )
-                .for("update")
-            : [];
-          const projectIds = projectRows.map((project) => project.id);
-          const imageCondition = or(
-            and(
-              eq(overlays.authorId, input.userId),
-              inArray(overlays.status, ["pending", "rejected"]),
-            ),
-            inArray(overlays.projectId, projectIds),
-          );
           const images = input.deleteContent
             ? await tx
                 .select({
@@ -226,22 +193,25 @@ export const reportProcedures = {
                   projectId: overlays.projectId,
                 })
                 .from(overlays)
-                .where(imageCondition)
+                .where(
+                  and(
+                    eq(overlays.authorId, input.userId),
+                    inArray(overlays.status, ["pending", "rejected"]),
+                  ),
+                )
                 .for("update")
             : [];
-          const before = await captureProjectMapState(tx, [
-            ...projectIds,
-            ...images.flatMap((image) => (image.projectId ? [image.projectId] : [])),
-          ]);
+          const before = await captureProjectMapState(
+            tx,
+            images.map((image) => image.projectId),
+          );
           if (input.deleteContent) {
-            // Include other contributors' images removed with a rejected/pending parent project.
             await tx.delete(overlays).where(
               inArray(
                 overlays.id,
                 images.map((image) => image.id),
               ),
             );
-            await tx.delete(projects).where(inArray(projects.id, projectIds));
           }
           await tx.delete(userReports).where(eq(userReports.reportedUserId, input.userId));
           return { images, before };
@@ -292,10 +262,7 @@ export const reportProcedures = {
         }
 
         const before = await db.transaction(async (tx) => {
-          const state = await captureProjectMapState(
-            tx,
-            overlay.projectId ? [overlay.projectId] : [],
-          );
+          const state = await captureProjectMapState(tx, [overlay.projectId]);
           // Sever replacement-chain pointers first so no sibling row is left referencing
           // the deleted overlay (these columns have no FK to cascade the cleanup).
           await tx

@@ -23,7 +23,6 @@ const user: SessionUser = {
   email: "test@example.com",
   username: "Test",
   role: null,
-  moderatedCountries: [],
   emailVerified: true,
 };
 

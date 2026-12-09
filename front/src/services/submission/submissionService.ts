@@ -1,97 +1,30 @@
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { useProjectStore } from "@/stores/projectStore";
-import { useOverlayStore } from "@/stores/overlayStore";
 import { trpc, type RouterOutput } from "@/client";
 import { uploadImageFile } from "@/services/submission/uploadImageFile";
 import { useAuthStore } from "@/stores/authStore";
-import type { Project, OverlayObject, PendingOverlayModification } from "@/types/index";
+import type { OverlayObject } from "@/types/index";
 import {
-  projectSchema,
-  projectPatchSchema,
-  validateProjectPatch,
   overlayClientSchema,
   getValidationErrors,
-  type OverlayFieldName,
-  type OverlayCorners,
   type SubmissionBatchInput,
-  type ProjectPatch,
 } from "@shared/validation/schemas";
 import { t } from "@/locales";
-import { getProjectValidationErrors } from "@/utils/validationHelpers";
-import { projectValuesEqual } from "@shared/projectValues";
 import { resolveOverlaySubmissionCorners } from "@/services/overlay/data";
 import { acknowledgeSubmission } from "./submissionReceipt";
-import {
-  PROJECT_CHANGE_FIELDS,
-  type ProjectFieldChange,
-  type SubmissionDraft,
-} from "./submissionTypes";
+import type { OverlayEdit } from "@/services/overlay/unsavedState";
 
-interface ProposedOverlayValues {
-  caption?: string | null;
-  corners?: OverlayCorners;
-}
-
-interface OverlayUpdate {
-  proposed: ProposedOverlayValues;
-  changedFields: OverlayFieldName[];
-}
-
-function zodErrorsToMessages(zodError: Parameters<typeof getValidationErrors>[0]): string[] {
-  return getValidationErrors(zodError).map((e) => t(e.key, e.params ?? {}));
-}
-
-function validateProject(project: Project, changes: ProjectFieldChange[]): string[] {
-  if (project.status !== null) {
-    const result = validateProjectPatch(buildProjectPatch(changes), project);
-    return result.success ? [] : zodErrorsToMessages(result.error);
-  }
-  const errors = getProjectValidationErrors(project, { lat: project.lat, lng: project.lng });
-  if (!errors) return [];
-  return errors.map((e) => t(e.key, e.params ?? {}));
-}
-
-export function detectProjectChanges(project: Project): ProjectFieldChange[] {
-  const projectStore = useProjectStore();
-  const originalProject = projectStore.getPersistedProject(project.id);
-  const draft = projectStore.projectDrafts[project.id];
-
-  if (!originalProject || !draft) return [];
-
-  const changes: ProjectFieldChange[] = [];
-  for (const field of PROJECT_CHANGE_FIELDS) {
-    if (!(field in draft)) continue;
-    const oldValue = originalProject[field];
-    const newValue = project[field];
-    if (projectValuesEqual(oldValue, newValue)) continue;
-    changes.push(
-      field === "geometry"
-        ? { fieldName: field, oldValue: originalProject.geometry, newValue: project.geometry }
-        : { fieldName: field, oldValue: originalProject[field], newValue: project[field] },
-    );
-  }
-
-  return changes;
-}
-
-function validateOverlay(overlay: OverlayObject, proposed: ProposedOverlayValues): string[] {
-  const corners = proposed.corners ?? resolveOverlaySubmissionCorners(overlay) ?? [];
-
-  // filename is validated server-side only (the client may not have it yet), so it's omitted here.
-  const result = overlayClientSchema.safeParse({
-    id: overlay.id,
-    caption: proposed.caption === undefined ? overlay.caption : proposed.caption,
-    projectId: overlay.projectId,
-    corners,
-  });
-  return result.success ? [] : zodErrorsToMessages(result.error);
+export interface SubmissionDraft {
+  projectId: string;
+  edits: OverlayEdit[];
+  pendingRender?: { id: string; file: File; previewUrl: string };
 }
 
 async function prepareImageForServer(overlay: OverlayObject): Promise<string> {
+  if (overlay.status !== null) return overlay.filename;
+
   if (overlay.imageUrl.startsWith("data:")) {
-    const auth = useAuthStore();
-    const epoch = auth.getSessionEpoch();
-    const userId = auth.user?.id;
+    const session = useAuthStore().currentSession();
     const response = await fetch(overlay.imageUrl);
     const blob = await response.blob();
 
@@ -105,12 +38,12 @@ async function prepareImageForServer(overlay: OverlayObject): Promise<string> {
     const file = new File([blob], `overlay-image.${extension}`, { type });
 
     // Decoding local bytes must not turn an old submission into an upload for the next account.
-    if (epoch !== auth.getSessionEpoch() || userId !== auth.user?.id) {
-      throw new Error(t("errors.submissionFailed"));
+    if (!session.isCurrent()) {
+      throw new Error(t("submission.sessionChanged"));
     }
     const filename = await uploadImageFile(file);
-    if (epoch !== auth.getSessionEpoch() || userId !== auth.user?.id) {
-      throw new Error(t("errors.submissionFailed"));
+    if (!session.isCurrent()) {
+      throw new Error(t("submission.sessionChanged"));
     }
     return filename;
   }
@@ -124,116 +57,56 @@ async function prepareImageForServer(overlay: OverlayObject): Promise<string> {
   return filename;
 }
 
-async function buildSubmittedOverlay(
-  overlay: OverlayObject,
-  changedFields: OverlayFieldName[],
-): Promise<SubmissionBatchInput["overlays"][number]> {
-  if (!overlay.projectId) {
-    throw new Error(t("overlay.publishErrorNoProjectId"));
-  }
-
-  const corners = resolveOverlaySubmissionCorners(overlay);
-  if (!corners) {
-    throw new Error(t("overlay.publishErrorNoCorners"));
-  }
-
-  const filename = await prepareImageForServer(overlay);
-  return {
-    id: overlay.id,
-    filename,
-    caption: overlay.caption,
-    projectId: overlay.projectId,
-    replacesOverlayId: overlay.replacesOverlayId ?? undefined,
-    corners: corners.map((c) => ({ lat: c.lat, lng: c.lng })),
-    changedFields,
-  };
-}
-
-function buildOverlayUpdate(
-  mod: Pick<PendingOverlayModification, "caption" | "corners">,
-): OverlayUpdate {
-  const changedFields: OverlayFieldName[] = [];
-  const proposed: ProposedOverlayValues = {};
-  if (mod.caption) {
-    changedFields.push("caption");
-    proposed.caption = mod.caption.current;
-  }
-  if (mod.corners) {
-    changedFields.push("corners");
-    proposed.corners = mod.corners.current;
-  }
-  return { changedFields, proposed };
-}
-
-function getOverlayOrThrow(overlayId: string): OverlayObject {
-  const overlay = useOverlayStore().liveOverlays[overlayId];
-  if (!overlay) throw new Error(t("submission.overlayUnavailable"));
-  return overlay;
-}
-
-function validateSubmission(draft: SubmissionDraft, project: Project | null): void {
-  // Validate the whole batch before uploading image files or opening the backend transaction.
+function validateSubmissionImages(draft: SubmissionDraft) {
   const errors = new Set<string>();
-
-  for (const mod of draft.overlayModifications) {
-    const overlay = getOverlayOrThrow(mod.overlayId);
-    const update = buildOverlayUpdate(mod);
-    for (const error of validateOverlay(overlay, update.proposed)) errors.add(error);
-  }
-
-  for (const overlayId of draft.newOverlayIds) {
-    const overlay = getOverlayOrThrow(overlayId);
-    const proposed = { corners: resolveOverlaySubmissionCorners(overlay) ?? undefined };
-    for (const error of validateOverlay(overlay, proposed)) errors.add(error);
-  }
-
-  if (draft.projectChanges) {
-    if (!project) {
-      errors.add(t("submission.projectUnavailable"));
+  const images = [];
+  if (draft.edits.length === 0 && !draft.pendingRender)
+    throw new Error(t("validation.changesRequired"));
+  for (const { overlay, changedFields } of draft.edits) {
+    const corners = changedFields.includes("corners")
+      ? overlay.history?.current.corners
+      : resolveOverlaySubmissionCorners(overlay);
+    const result = overlayClientSchema.safeParse({
+      id: overlay.id,
+      projectId: overlay.projectId,
+      caption: overlay.caption,
+      corners: corners ?? [],
+      replacesOverlayId: overlay.replacesOverlayId ?? undefined,
+    });
+    if (!result.success) {
+      for (const error of getValidationErrors(result.error)) {
+        errors.add(t(error.key, error.params ?? {}));
+      }
+    } else if (result.data.projectId !== draft.projectId) {
+      errors.add(t("validation.projectRequired"));
     } else {
-      for (const error of validateProject(project, draft.projectChanges)) errors.add(error);
+      images.push({ overlay, fields: { ...result.data, changedFields } });
     }
   }
-
-  if (draft.newOverlayIds.length > 0 && !project) {
+  if (
+    draft.edits.some(({ overlay }) => overlay.status === null) &&
+    !useProjectStore().getProjectById(draft.projectId)
+  ) {
     errors.add(t("overlay.publishErrorNoProject"));
   }
   if (errors.size > 0) throw new Error([...errors].join(", "));
+  return images;
 }
 
-async function buildSubmissionBatch(
-  draft: SubmissionDraft,
-  project: Project | null,
-  reason: string,
-): Promise<SubmissionBatchInput> {
-  const overlayFields = new Map<string, OverlayFieldName[]>();
-  for (const overlayId of draft.newOverlayIds) overlayFields.set(overlayId, []);
-
-  for (const mod of draft.overlayModifications) {
-    overlayFields.set(mod.overlayId, buildOverlayUpdate(mod).changedFields);
-  }
-
-  let submittedProject: SubmissionBatchInput["project"] = undefined;
-  if (draft.projectChanges && project) {
-    submittedProject =
-      project.status === null
-        ? { id: project.id, create: projectSchema.parse(project) }
-        : { id: project.id, patch: buildProjectPatch(draft.projectChanges) };
-  }
-
-  function buildOverlayIntent(overlayId: string) {
-    const overlay = getOverlayOrThrow(overlayId);
-    return buildSubmittedOverlay(overlay, overlayFields.get(overlayId) ?? []);
+async function buildSubmissionBatch(draft: SubmissionDraft): Promise<SubmissionBatchInput> {
+  const uploads = [];
+  for (const { overlay, fields } of validateSubmissionImages(draft)) {
+    uploads.push(prepareImageForServer(overlay).then((filename) => ({ ...fields, filename })));
   }
 
   // Keep the edit lock until every upload settles, including siblings of a failed upload.
   // Otherwise a failed batch can keep uploading while the user edits or starts a retry.
   const results = await Promise.allSettled([
-    ...[...overlayFields.keys()].map((id) => buildOverlayIntent(id)),
+    ...uploads,
     ...(draft.pendingRender ? [uploadImageFile(draft.pendingRender.file)] : []),
   ]);
   const overlays: SubmissionBatchInput["overlays"] = [];
-  let renderFilename: string | undefined = undefined;
+  let renderFilename: string | undefined;
   for (const result of results) {
     if (result.status === "rejected") throw result.reason;
     if (typeof result.value === "string") renderFilename = result.value;
@@ -241,42 +114,31 @@ async function buildSubmissionBatch(
   }
   return {
     projectId: draft.projectId,
-    project: submittedProject,
     overlays,
     render:
       draft.pendingRender && renderFilename
-        ? { id: draft.pendingRender.id, filename: renderFilename }
+        ? {
+            id: draft.pendingRender.id,
+            filename: renderFilename,
+          }
         : undefined,
-    reason,
   };
-}
-
-function buildProjectPatch(changes: ProjectFieldChange[]) {
-  const patch: ProjectPatch = {};
-  for (const change of changes) Object.assign(patch, { [change.fieldName]: change.newValue });
-  return projectPatchSchema.parse(patch);
 }
 
 export async function submitDraft(
   draft: SubmissionDraft,
-  reason: string,
 ): Promise<RouterOutput["submission"]["submit"]["outcome"]> {
   const submissionStore = useSubmissionStore();
   const execution = submissionStore.beginSubmission();
-  if (!execution) throw new Error(t("errors.submissionFailed"));
+  if (!execution) throw new Error(t("submission.alreadySubmitting"));
   try {
-    const projectStore = useProjectStore();
-    const authStore = useAuthStore();
-    const epoch = authStore.getSessionEpoch();
-    const userId = authStore.user?.id;
-    const project = projectStore.getProjectById(draft.projectId);
-    validateSubmission(draft, project);
-    const batch = await buildSubmissionBatch(draft, project, reason);
-    if (epoch !== authStore.getSessionEpoch() || userId !== authStore.user?.id) {
-      throw new Error(t("errors.submissionFailed"));
+    const session = useAuthStore().currentSession();
+    const batch = await buildSubmissionBatch(draft);
+    if (!session.isCurrent()) {
+      throw new Error(t("submission.sessionChanged"));
     }
     const result = await trpc.submission.submit.mutate(batch);
-    if (epoch === authStore.getSessionEpoch() && userId === authStore.user?.id) {
+    if (session.isCurrent()) {
       acknowledgeSubmission(result, batch);
     }
     return result.outcome;

@@ -88,6 +88,8 @@ export function applyRailStyleOverrides(mlMap: MaplibreMap): void {
         getProjectTagColor(["subway"]),
         "tram",
         getProjectTagColor(["tram"]),
+        "light_rail",
+        getProjectTagColor(["light_rail"]),
         "#bbb", // Liberty's default for other transit subclasses.
       ]);
       mlMap.moveLayer(id);
@@ -98,11 +100,22 @@ export function applyRailStyleOverrides(mlMap: MaplibreMap): void {
 // Liberty POI layers to hide so the map stays focused on our project geometries.
 const HIDDEN_POI_LAYERS = ["poi_transit", "poi_r1", "poi_r7", "poi_r20"];
 
-/** Hides cluttering POI layers from the Liberty basemap. */
-export function applyPoiVisibilityOverrides(mlMap: MaplibreMap): void {
+export function applyBasemapVisibilityOverrides(mlMap: MaplibreMap): void {
   for (const id of HIDDEN_POI_LAYERS) {
     if (mlMap.getLayer(id)) {
       mlMap.setLayoutProperty(id, "visibility", "none");
     }
+  }
+
+  for (const layer of mlMap.getStyle().layers) {
+    if (layer.type !== "line" && layer.type !== "symbol") continue;
+    if (layer["source-layer"] !== "waterway") continue;
+
+    // Liberty's waterway layers use expression filters.
+    mlMap.setFilter(layer.id, [
+      "all",
+      ["!=", ["get", "class"], "drain"],
+      ["boolean", layer.filter ?? true],
+    ]);
   }
 }

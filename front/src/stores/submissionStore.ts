@@ -1,12 +1,11 @@
 import { defineStore } from "pinia";
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, readonly, ref } from "vue";
 
 // User-scoped drafts and confirmation state survive component and map remounts.
 export const useSubmissionStore = defineStore("submission", () => {
   interface PendingSubmission {
     projectId: string;
     entityName: string | null;
-    renderId?: string;
   }
 
   const pendingSubmission = ref<PendingSubmission | null>(null);
@@ -32,32 +31,17 @@ export const useSubmissionStore = defineStore("submission", () => {
     pendingSubmission.value = null;
   }
 
-  // A render image staged in the project form, awaiting submission. The file bytes only upload
-  // once the user confirms in the submission dialog, like every other contribution. Keyed by
-  // project id so the staged render survives the form closing before the project is submitted.
-  // Reactive so the project detail can show the staged preview before submission.
   interface StagedRender {
+    id: string;
     file: File;
     previewUrl: string;
   }
 
   const stagedRenders = reactive(new Map<string, StagedRender>());
 
-  function setStagedRender(projectId: string, render: StagedRender): void {
+  function setStagedRender(projectId: string, render: Omit<StagedRender, "id">): void {
     if (isSubmitting.value) return;
-    stagedRenders.set(projectId, render);
-  }
-
-  function getStagedRender(projectId: string): StagedRender | undefined {
-    return stagedRenders.get(projectId);
-  }
-
-  function hasStagedRender(projectId: string): boolean {
-    return stagedRenders.has(projectId);
-  }
-
-  function hasStagedRenders(): boolean {
-    return stagedRenders.size > 0;
+    stagedRenders.set(projectId, { ...render, id: crypto.randomUUID() });
   }
 
   function clearStagedRender(projectId: string): void {
@@ -83,9 +67,7 @@ export const useSubmissionStore = defineStore("submission", () => {
     beginSubmission,
     clearPendingSubmission,
     setStagedRender,
-    getStagedRender,
-    hasStagedRender,
-    hasStagedRenders,
+    stagedRenders: readonly(stagedRenders),
     clearStagedRender,
     acknowledgeStagedRender,
     clearAllState,

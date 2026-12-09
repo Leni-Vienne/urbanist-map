@@ -16,14 +16,7 @@
         <label for="report-reason" class="font-medium text-sm text-color">{{
           $t("moderation.reportUser.reason")
         }}</label>
-        <Textarea
-          id="report-reason"
-          v-model="reason"
-          :placeholder="$t('moderation.reportUser.reasonPlaceholder')"
-          rows="3"
-          class="w-full"
-          dir="auto"
-        />
+        <Textarea id="report-reason" v-model="reason" rows="3" class="w-full" dir="auto" />
       </div>
     </div>
 

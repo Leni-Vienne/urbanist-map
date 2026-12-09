@@ -1,266 +1,82 @@
+import { shallowReactive, shallowRef } from "vue";
+import type { ImageSource, Marker, PointLike } from "maplibre-gl";
 import { useOverlayStore } from "@/stores/overlayStore";
-import type {
-  Marker as MaplibreMarker,
-  ImageSource,
-  Map as MaplibreMap,
-  PointLike,
-} from "maplibre-gl";
-import { getMap, getMapOrNull, onStyleSwitch, type StyleSwitchPhase } from "@/services/core/map";
-import {
-  isValidQuad,
-  transformToCorners,
-  type OverlayTransform,
-} from "@/services/overlay/transform";
-import { MAP_CONFIG, getEffectiveThreshold } from "@/constants/mapConstants";
+import { getMap, getMapOrNull, onStyleSwitch } from "@/services/core/map";
+import { mapQuad, sameCorners, type Quad } from "./transform";
+import { overlayMinZoom } from "@/constants/mapConstants";
 import { projectDataLayersBottomId } from "@/services/map/layerOrder";
+import { PROJECT_SHAPE_QUERY_LAYERS } from "@/services/map/tiles/queryLayers";
 import type { LatLng } from "@/types/index";
 
-// Centralized registry for all overlay layer references (image sources + markers).
-// Single source of truth for "is this overlay rendered on the map?".
-// MapLibre image-source state for one overlay.
-interface OverlayImageHandle {
-  sourceId: string;
-  rasterLayerId: string;
-  // The imageUrl the source was created from. The reconciler swaps the source (crop / undo across a
-  // crop) when the canonical store imageUrl no longer matches this.
-  imageUrl: string;
+const rasters = shallowReactive(new Map<string, Quad>());
+const markers = new Map<string, { marker: Marker; stop: () => void }>();
+export const preview = shallowRef<{ id: string; corners: Quad } | null>(null);
+
+export function setMarker(id: string, marker: Marker, stop: () => void): void {
+  removeMarker(id);
+  markers.set(id, { marker, stop });
 }
 
-interface RegistryEntry {
-  marker: MaplibreMarker | null;
-  imageHandle: OverlayImageHandle | null;
-  // Store-derived corners most recently pushed to the image source. The reconciler diffs desired
-  // corners against this (both store-derived) instead of reading back the float-unstable GL
-  // transform. null until the first set/creation records one.
-  lastAppliedCorners: LatLng[] | null;
+export function getMarker(id: string): Marker | undefined {
+  return markers.get(id)?.marker;
 }
 
-const entries = new Map<string, RegistryEntry>();
-
-// Overlays under an active pointer gesture (surface/corner drag, crop) own their GL position: the
-// image is deliberately ahead of the store mid-gesture, so the reconciler must neither move nor
-// destroy them until the gesture commits and releases. mapLayers is the shared leaf both the editor
-// and the reconciler import, so ownership lives here rather than in editing.ts.
-const gestureTransforms = new Map<string, OverlayTransform>();
-
-export function takeGestureOwnership(id: string, transform: OverlayTransform): void {
-  gestureTransforms.set(id, transform);
+export function removeMarker(id: string): void {
+  const entry = markers.get(id);
+  if (!entry) return;
+  entry.stop();
+  entry.marker.remove();
+  markers.delete(id);
 }
 
-export function releaseGestureOwnership(id: string): void {
-  gestureTransforms.delete(id);
+export function getRasterCorners(id: string) {
+  return rasters.get(id) ?? null;
 }
 
-export function isGestureOwned(id: string): boolean {
-  return gestureTransforms.has(id);
-}
+const layerPrefix = "overlay-raster-";
 
-export function getGestureTransform(id: string): OverlayTransform | null {
-  return gestureTransforms.get(id) ?? null;
-}
-
-// Gesture completion makes the transient image position store-derived. Record those committed
-// corners as the reconciler cache, then discard the transient owner.
-export function finishGestureOwnership(id: string, corners: LatLng[]): void {
-  const entry = entries.get(id);
-  if (entry) entry.lastAppliedCorners = corners;
-  gestureTransforms.delete(id);
-}
-
-export function hasReadyLayer(id: string): boolean {
-  return (entries.get(id)?.imageHandle ?? null) !== null;
-}
-
-// ─── Marker ──────────────────────────────────────────────────────────────────
-
-export function setMarker(id: string, marker: MaplibreMarker): void {
-  const entry = entries.get(id);
-  if (entry) {
-    entry.marker = marker;
-  } else {
-    entries.set(id, { marker, imageHandle: null, lastAppliedCorners: null });
-  }
-}
-
-export function getMarker(id: string): MaplibreMarker | null {
-  return entries.get(id)?.marker ?? null;
-}
-
-// ─── Image handle (MapLibre image source) ────────────────────────────────────
-
-function registerImageHandle(id: string, handle: OverlayImageHandle, corners: LatLng[]): void {
-  const entry = entries.get(id);
-  if (entry) {
-    entry.imageHandle = handle;
-    entry.lastAppliedCorners = corners;
-  } else {
-    entries.set(id, { marker: null, imageHandle: handle, lastAppliedCorners: corners });
-  }
-
-  const waiters = imageReadyWaiters.get(id);
-  if (waiters) {
-    for (const waiter of waiters) waiter.fire();
-  }
-}
-
-// ─── Image-ready notifications ─────────────────────────────────────────────────
-// The viewport loop creates an overlay's image layer asynchronously after a camera move, so
-// callers that act on a freshly-rendered overlay (auto-select, selection visuals, toolbar anchor)
-// wait for it here. registerImageHandle is the single point where a layer comes online.
-interface ImageReadyWaiter {
-  fire: () => void;
-  cancel: () => void;
-}
-
-const imageReadyWaiters = new Map<string, Set<ImageReadyWaiter>>();
-
-/**
- * Run `onReady` once the overlay's image layer is ready: immediately if it already is, otherwise
- * when createOverlayImage next registers it. The callback always runs on a microtask, never inline
- * during image creation. A `timeoutMs` may be given for overlays that might never render (e.g. one
- * that stays outside the viewport). Returns a cancel function that also suppresses queued delivery.
- */
-export function whenImageReady(id: string, onReady: () => void, timeoutMs?: number): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined = undefined;
-  const waiters = imageReadyWaiters.get(id) ?? new Set<ImageReadyWaiter>();
-  imageReadyWaiters.set(id, waiters);
-
-  function cancel(): void {
-    if (!waiters.delete(waiter)) return;
-    if (waiters.size === 0) imageReadyWaiters.delete(id);
-    if (timer !== undefined) clearTimeout(timer);
-  }
-
-  function fire(): void {
-    if (timer !== undefined) clearTimeout(timer);
-    // Membership lasts until delivery, so cancellation also suppresses queued callbacks.
-    queueMicrotask(() => {
-      if (!waiters.has(waiter)) return;
-      cancel();
-      onReady();
-    });
-  }
-
-  const waiter: ImageReadyWaiter = { fire, cancel };
-  waiters.add(waiter);
-
-  if (hasReadyLayer(id)) {
-    fire();
-  } else if (timeoutMs !== undefined) {
-    timer = setTimeout(cancel, timeoutMs);
-  }
-
-  return cancel;
-}
-
-// Detach every pending waiter and clear its timeout. Their overlay's image layer is never going to
-// come online on the map they were registered against.
-function cancelImageReadyWaiters(): void {
-  for (const waiters of imageReadyWaiters.values()) {
-    for (const waiter of waiters) waiter.cancel();
-  }
-  imageReadyWaiters.clear();
-}
-
-export function getImageHandle(id: string): OverlayImageHandle | null {
-  return entries.get(id)?.imageHandle ?? null;
-}
-
-// Resolve registered overlay images against MapLibre's current layer stack, visually highest first.
 export function getRenderedOverlayIdsTopToBottom(): string[] {
-  const overlayIdByLayerId = new Map<string, string>();
-  for (const [id, entry] of entries) {
-    if (entry.imageHandle) overlayIdByLayerId.set(entry.imageHandle.rasterLayerId, id);
-  }
-
-  const ids: string[] = [];
-  const styleLayers = getMap().getStyle().layers;
-  for (let i = styleLayers.length - 1; i >= 0; i -= 1) {
-    const layer = styleLayers[i];
-    if (!layer) continue;
-    const id = overlayIdByLayerId.get(layer.id);
-    if (id) ids.push(id);
-  }
-  return ids;
+  return getMap()
+    .getStyle()
+    .layers.flatMap(({ id }) =>
+      id.startsWith(layerPrefix) && rasters.has(id.slice(layerPrefix.length))
+        ? [id.slice(layerPrefix.length)]
+        : [],
+    )
+    .toReversed();
 }
 
-// IDs of every overlay holding a registry entry (image layer, DOM marker, or both).
-// The viewport render loop sweeps these so entries no live set covers get destroyed.
 export function getEntryIds(): string[] {
-  return [...entries.keys()];
-}
-
-// setStyle() (satellite switch) wipes every source and layer, including overlay image sources, but
-// leaves DOM markers untouched. Dropping the handles while the outgoing style is still current means
-// nothing addresses a destroyed source; the viewport reconcile re-creates them on the new style. No
-// map removal needed here.
-function dropImageHandlesForStyleSwitch(phase: StyleSwitchPhase): void {
-  if (phase !== "before") return;
-  for (const [id, entry] of entries) {
-    entry.imageHandle = null;
-    if (entry.marker === null) {
-      entries.delete(id);
-    }
-  }
+  return [...new Set([...rasters.keys(), ...markers.keys()])];
 }
 
 export function installOverlayStyleSwitchHandling(): () => void {
-  return onStyleSwitch(dropImageHandlesForStyleSwitch);
+  return onStyleSwitch((phase) => {
+    if (phase === "before") {
+      rasters.clear();
+      preview.value = null;
+    }
+  });
 }
 
-// Remove an overlay's image source + raster layer from the MapLibre map. Entries can outlive the
-// map, and a removed map took its sources and layers with it.
-function removeImageFromMap(handle: OverlayImageHandle): void {
-  const mlMap = getMapOrNull();
-  if (!mlMap) return;
-  if (mlMap.getLayer(handle.rasterLayerId)) mlMap.removeLayer(handle.rasterLayerId);
-  if (mlMap.getSource(handle.sourceId)) mlMap.removeSource(handle.sourceId);
-}
-
-// ─── Full entry lifecycle ─────────────────────────────────────────────────────
-
-/**
- * Remove a single overlay's layer and marker from the map and clear the entry.
- * Used for targeted cleanup (e.g. overlay deletion, viewport exit).
- */
 export function clearEntry(id: string): void {
-  const entry = entries.get(id);
-  if (!entry) return;
-
-  if (entry.imageHandle) {
-    removeImageFromMap(entry.imageHandle);
-  }
-  entry.marker?.remove();
-
-  entries.delete(id);
-  gestureTransforms.delete(id);
+  if (rasters.delete(id)) removeRaster(id);
+  removeMarker(id);
+  if (preview.value?.id === id) preview.value = null;
 }
 
-/** Clear every image layer, marker and registry entry. */
-export function clearAll(): void {
-  for (const id of entries.keys()) clearEntry(id);
+function removeRaster(id: string): void {
+  const map = getMapOrNull();
+  const layer = layerPrefix + id;
+  const source = `overlay-image-${id}`;
+  if (map?.getLayer(layer)) map.removeLayer(layer);
+  if (map?.getSource(source)) map.removeSource(source);
 }
 
-/**
- * Drop every map object and per-instance bookkeeping the registry holds, so nothing can refer to a
- * map that is about to be removed. Runs while the map is still alive. Display preferences survive:
- * they are user choices, not map objects.
- */
 export function clearMapObjectRegistry(): void {
-  clearAll();
-  gestureTransforms.clear();
-  cancelImageReadyWaiters();
+  preview.value = null;
+  for (const id of getEntryIds()) clearEntry(id);
 }
-
-function overlaySourceId(id: string): string {
-  return `overlay-image-${id}`;
-}
-
-function overlayRasterLayerId(id: string): string {
-  return `overlay-raster-${id}`;
-}
-
-type ImageCoordinates = [[number, number], [number, number], [number, number], [number, number]];
 
 export function isOverlayInFront(id: string): boolean {
   return useOverlayStore().frontOverlayIds.has(id);
@@ -270,43 +86,29 @@ export function getOverlayOpacity(id: string): number {
   return useOverlayStore().overlayOpacities.get(id) ?? 1;
 }
 
-// Front rasters move to the top of the stack; back rasters move just under the project geometry.
-function raiseToBandTop(mlMap: MaplibreMap, rasterLayerId: string, front: boolean): void {
-  if (front) {
-    mlMap.moveLayer(rasterLayerId);
-  } else {
-    mlMap.moveLayer(rasterLayerId, projectDataLayersBottomId(mlMap.getStyle().layers));
-  }
+function insertBefore(id: string): string | undefined {
+  return isOverlayInFront(id) ? undefined : projectDataLayersBottomId(getMap().getStyle().layers);
 }
 
-// Bring the selected overlay's image above all others in its band, so it can't stay hidden under a
-// sibling the user is trying to work with.
 export function raiseOverlayImage(id: string): void {
-  const mlMap = getMap();
-  const handle = getImageHandle(id);
-  if (!handle || !mlMap.getLayer(handle.rasterLayerId)) return;
-  raiseToBandTop(mlMap, handle.rasterLayerId, useOverlayStore().frontOverlayIds.has(id));
+  const layer = layerPrefix + id;
+  const map = getMapOrNull();
+  if (map?.getLayer(layer)) map.moveLayer(layer, insertBefore(id));
 }
 
 export function setOverlayInFront(id: string, front: boolean): void {
-  if (front) useOverlayStore().frontOverlayIds.add(id);
-  else useOverlayStore().frontOverlayIds.delete(id);
-
-  const mlMap = getMap();
-  const handle = getImageHandle(id);
-  if (!handle || !mlMap.getLayer(handle.rasterLayerId)) return;
-  raiseToBandTop(mlMap, handle.rasterLayerId, front);
+  const { frontOverlayIds } = useOverlayStore();
+  if (front) frontOverlayIds.add(id);
+  else frontOverlayIds.delete(id);
+  raiseOverlayImage(id);
 }
 
-// Project shape layers (lines + polygon fills) the overlay can sit over. The overlay's own
-// footprint outline and the cluster points are deliberately excluded: only a real project shape
-// makes the front/back toggle visually meaningful.
-const PROJECT_SHAPE_QUERY_LAYERS = [
-  "project-shapes-fill",
-  "project-shapes",
-  "project-shapes-completed",
-  "project-shapes-proposed-dashed",
-];
+export function setOverlayImageOpacity(id: string, opacity: number): void {
+  useOverlayStore().overlayOpacities.set(id, opacity);
+  const layer = layerPrefix + id;
+  const map = getMap();
+  if (map.getLayer(layer)) map.setPaintProperty(layer, "raster-opacity", opacity);
+}
 
 // True when the overlay's footprint overlaps a rendered project shape, so the front/back toggle
 // would produce a visible change. Queries the screen-space bounding box of the (possibly rotated)
@@ -327,111 +129,44 @@ export function overlayOverlapsProjectShape(corners: LatLng[]): boolean {
   return mlMap.queryRenderedFeatures(bbox, { layers }).length > 0;
 }
 
-// MapLibre image sources take 4 corner coordinates in [TL, TR, BR, BL] order as [lng, lat].
-function cornersToImageCoordinates(corners: LatLng[]): ImageCoordinates {
-  /* oxlint-disable no-non-null-assertion */
-  return [
-    [corners[0]!.lng, corners[0]!.lat],
-    [corners[1]!.lng, corners[1]!.lat],
-    [corners[2]!.lng, corners[2]!.lat],
-    [corners[3]!.lng, corners[3]!.lat],
-  ];
-  /* oxlint-enable no-non-null-assertion */
-}
-
-function getImageSource(sourceId: string): ImageSource | undefined {
-  return getMap().getSource<ImageSource>(sourceId);
-}
-
-// Add an image source + raster layer for one overlay. The raster layer's minzoom hides the image
-// below the zoom threshold natively.
-export function createOverlayImage(id: string, imageUrl: string, corners: LatLng[] | null): void {
-  const mlMap = getMap();
-  if (!isValidQuad(corners)) return;
-
-  const sourceId = overlaySourceId(id);
-  const rasterLayerId = overlayRasterLayerId(id);
-
-  if (mlMap.getSource(sourceId)) return;
-
-  const opacity = getOverlayOpacity(id);
-
+export function syncRaster(id: string, imageUrl: string, corners: Quad): void {
+  const map = getMap();
+  const sourceId = `overlay-image-${id}`;
+  const layerId = layerPrefix + id;
+  const source = map.getSource<ImageSource>(sourceId);
+  const moved = !sameCorners(rasters.get(id) ?? null, corners);
   try {
-    mlMap.addSource(sourceId, {
-      type: "image",
-      url: imageUrl,
-      coordinates: cornersToImageCoordinates(corners),
-    });
-    mlMap.addLayer(
-      {
-        id: rasterLayerId,
-        type: "raster",
-        source: sourceId,
-        minzoom: getEffectiveThreshold(MAP_CONFIG.MIN_ZOOM_FOR_OVERLAYS),
-        paint: { "raster-opacity": opacity, "raster-fade-duration": 0 },
-      },
-      useOverlayStore().frontOverlayIds.has(id)
-        ? undefined
-        : projectDataLayersBottomId(mlMap.getStyle().layers),
-    );
-    registerImageHandle(
-      id,
-      {
-        sourceId,
-        rasterLayerId,
-        imageUrl,
-      },
-      corners,
-    );
+    if (!source) {
+      map.addSource(sourceId, {
+        type: "image",
+        url: imageUrl,
+        coordinates: imageCoordinates(corners),
+      });
+    } else {
+      // Keep coordinates out of the async image request: a drag can finish before the decode.
+      if (source.url !== imageUrl) source.updateImage({ url: imageUrl });
+      if (moved) source.setCoordinates(imageCoordinates(corners));
+    }
+    if (!map.getLayer(layerId)) {
+      map.addLayer(
+        {
+          id: layerId,
+          type: "raster",
+          source: sourceId,
+          minzoom: overlayMinZoom(),
+          paint: { "raster-opacity": getOverlayOpacity(id), "raster-fade-duration": 0 },
+        },
+        insertBefore(id),
+      );
+    }
+    if (moved) rasters.set(id, corners);
   } catch (error) {
-    console.error("Failed to create overlay image:", id, error);
-    if (mlMap.getLayer(rasterLayerId)) mlMap.removeLayer(rasterLayerId);
-    if (mlMap.getSource(sourceId)) mlMap.removeSource(sourceId);
+    rasters.delete(id);
+    removeRaster(id);
+    console.error("Failed to sync overlay image:", id, error);
   }
 }
 
-export function getLastAppliedCorners(id: string): LatLng[] | null {
-  return entries.get(id)?.lastAppliedCorners ?? null;
-}
-
-// Re-render the image at exactly these store-derived corners and refresh the reconciliation cache.
-export function setOverlayImageCorners(id: string, corners: LatLng[]): void {
-  const handle = getImageHandle(id);
-  if (!handle || !isValidQuad(corners)) return;
-  getImageSource(handle.sourceId)?.setCoordinates(cornersToImageCoordinates(corners));
-  const entry = entries.get(id);
-  if (entry) entry.lastAppliedCorners = corners;
-}
-
-// Re-render the image from the rigid transform (during editing; image corners line up with
-// the corner handles).
-export function setOverlayImageTransform(id: string, transform: OverlayTransform): void {
-  const handle = getImageHandle(id);
-  if (!handle || !gestureTransforms.has(id)) return;
-  gestureTransforms.set(id, transform);
-  getImageSource(handle.sourceId)?.setCoordinates(
-    cornersToImageCoordinates(transformToCorners(transform)),
-  );
-}
-
-// Swap an overlay's image bytes (and footprint) on the map: tear down the existing source/layer
-// and rebuild it from a new imageUrl at the given corners. Used when an edit changes the pixels
-// (crop apply, or undo/redo stepping across a crop), not just the position. Opacity and front/back
-// order are keyed by overlay id and so survive the rebuild.
-export function replaceOverlayImageSource(id: string, imageUrl: string, corners: LatLng[]): void {
-  const handle = getImageHandle(id);
-  if (handle) removeImageFromMap(handle);
-
-  createOverlayImage(id, imageUrl, corners);
-}
-
-// Set raster opacity (0..1) for one overlay.
-export function setOverlayImageOpacity(id: string, opacity: number): void {
-  useOverlayStore().overlayOpacities.set(id, opacity);
-  const mlMap = getMap();
-  const handle = getImageHandle(id);
-  if (!handle) return;
-  if (mlMap.getLayer(handle.rasterLayerId)) {
-    mlMap.setPaintProperty(handle.rasterLayerId, "raster-opacity", opacity);
-  }
+function imageCoordinates(corners: Quad): Quad<[number, number]> {
+  return mapQuad(corners, ({ lng, lat }) => [lng, lat]);
 }

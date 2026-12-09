@@ -3,7 +3,6 @@ import { watch } from "vue";
 import { useUiStore } from "@/stores/uiStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useFocusStore } from "@/stores/focusStore";
-import { syncModerationCountryFromMapClick } from "@/services/moderation/moderationCountrySync";
 
 // "/" and "/project/:slug" are the only paths that render the map, so they are the only ones whose
 // path describes the open project. On any other route (legal, contact, admin) a selection change
@@ -26,14 +25,12 @@ function writeProjectPath(slug: string | null): void {
   history.replaceState(history.state, "", nextPath + url.search + url.hash);
 }
 
-function selectedProjectSlug(): string | null | undefined {
+function selectedProjectSlug(): string | null {
   const projectStore = useProjectStore();
   const projectId = useFocusStore().selectedProjectId;
   if (!projectId) return null;
 
-  const project = projectStore.getProjectById(projectId);
-  if (project?.status === null) return null;
-  return projectStore.getHydratedProject(projectId)?.slug;
+  return projectStore.getProjectById(projectId)?.slug ?? null;
 }
 
 function watchSelectedProjectHydration(): void {
@@ -43,68 +40,28 @@ function watchSelectedProjectHydration(): void {
     () => focus.selectedProjectId,
     (projectId) => {
       if (!projectId) return;
-      void hydrateSelectedProject(projectId);
+      void useProjectStore().loadProjectDetail(projectId);
     },
     { immediate: true },
   );
 }
 
-async function hydrateSelectedProject(projectId: string): Promise<void> {
-  const projectStore = useProjectStore();
-  const focus = useFocusStore();
-  const current = projectStore.getProjectById(projectId);
-
-  if (focus.selectedProjectId !== projectId) return;
-  if (current) syncModerationCountryFromMapClick(current.countryCode);
-  const hydrated = await projectStore.loadProjectDetail(projectId);
-  if (!hydrated || focus.selectedProjectId !== projectId) return;
-  if (hydrated.countryCode !== current?.countryCode) {
-    syncModerationCountryFromMapClick(hydrated.countryCode);
-  }
-}
-
-// Keep the address bar in sync with the open project detail so the live URL is a copy-pasteable
-// /project/<slug> deep link, and reverts to "/" when nothing is selected. No `immediate`: on a
-// deep-link load the URL already carries the slug and the project is selected asynchronously, so
-// reacting only to changes avoids wiping the slug back to "/" before it loads.
 function watchProjectUrlSync(): void {
   const focus = useFocusStore();
 
+  // Wait for selection on a deep-link load so the initial slug survives hydration.
   watch([() => focus.selectedProjectId, selectedProjectSlug], ([, slug]) => {
-    if (slug !== undefined) writeProjectPath(slug);
+    writeProjectPath(slug);
   });
 }
 
-// The selected project (project or overlay selection) is shown in the docked panel's "Selected
-// project" card and filtered out of the accordion list. Drop it from the expanded accordion set so
-// it returns collapsed (not expanded) when it later falls back into the list on deselection, while
-// leaving manually-expanded panels untouched.
-function watchSelectedPanelCleanup(): void {
-  const uiStore = useUiStore();
-  const focus = useFocusStore();
-
-  watch(
-    () => focus.selectedProjectId,
-    (projectId) => {
-      if (!projectId) return;
-      if (uiStore.activeAccordionPanels.includes(projectId)) {
-        uiStore.activeAccordionPanels = uiStore.activeAccordionPanels.filter(
-          (id) => id !== projectId,
-        );
-      }
-    },
-  );
-}
-
-// Moderation reviews pending submissions, a set the other modes never show. Crossing that boundary
-// in either direction drops the selection so neither side inherits the other's context; view and
-// edit share a world, so a selection carries between them.
+// Entering or leaving moderation drops the previous selection.
 function watchModerationSelectionIsolation(): void {
   const uiStore = useUiStore();
 
   // Clear the old context before a mode-switching action can establish its new selection.
   watch(
-    () => uiStore.mode === "moderation",
+    () => uiStore.mapMode === "moderation",
     () => useFocusStore().setSelectionTarget(null),
     { flush: "sync" },
   );
@@ -117,6 +74,5 @@ function watchModerationSelectionIsolation(): void {
 export function startDetailWatcher(): void {
   watchSelectedProjectHydration();
   watchProjectUrlSync();
-  watchSelectedPanelCleanup();
   watchModerationSelectionIsolation();
 }

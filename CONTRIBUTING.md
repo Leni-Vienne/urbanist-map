@@ -14,6 +14,14 @@ bun run db:push
 bun run db:fill
 ```
 
+## Testing OSM publishing
+
+Use a separate local PostGIS database with the app schema and set `OSM_SANDBOX=1`. Register an [OAuth app on the OSM sandbox](https://master.apis.dev.openstreetmap.org/oauth2/applications/new) with `openid`, `write_api`, and the callback in [.env.example](.env.example). Put its credentials in `OSM_SANDBOX_CLIENT_ID` and `OSM_SANDBOX_CLIENT_SECRET`.
+
+Run `bun run osm:seed-sandbox` to load the Tour Eiffel and Tour Montparnasse ways in Paris. In Explore, enable OpenStreetMap projects and open either one. Publish a rename to check the project card, Explore list, and map hover, then reopen the editor to edit the same way again.
+
+To import a way you just published, run `bun run osm:seed-sandbox <way-id>`. For ways outside France, pass `--country <ISO3>`. The command prints the project slugs and can be rerun against the same database.
+
 ## Becoming a local moderator
 
 Once you have an account, set `role` column to `admin` to moderate all countries, or set `moderated_countries` on your `users` row to an array of 3-letter country codes, like `'{"FRA","CHE"}'`.

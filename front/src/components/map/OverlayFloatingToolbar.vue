@@ -1,436 +1,316 @@
 <template>
-  <!-- Teleport into the maplibregl.Marker element; MapLibre owns pan/zoom positioning -->
-  <Teleport :to="markerIconEl" v-if="markerIconEl">
+  <OverlayPlacement
+    v-if="toolbarMap && editableImage"
+    :key="editableImage.id"
+    ref="placement"
+    :map="toolbarMap"
+    :image="editableImage"
+  />
+  <div
+    ref="toolbar"
+    hidden
+    class="overlay-toolbar absolute top-0 left-0 z-620 pointer-events-auto flex flex-col items-center gap-1 font-sans"
+    @click.stop
+    @mousedown.stop
+    @dblclick.stop
+    @touchstart.stop
+  >
+    <!-- Overlay name, shown above the controls when the overlay has a caption -->
     <div
-      class="absolute -translate-x-1/2 -translate-y-[calc(100%+20px)] pointer-events-auto flex flex-col items-center gap-1 font-sans"
-      @click.stop
-      @mousedown.stop
-      @dblclick.stop
-      @touchstart.stop
+      v-if="(overlayName || statusLabel) && !placement?.crop"
+      class="max-w-60 truncate bg-content-background border border-surface rounded-md py-0.5 px-2 shadow-[0_4px_12px_rgba(0,0,0,0.2)] text-[13px] font-medium text-color"
     >
-      <!-- Overlay name, shown above the controls when the overlay has a caption -->
-      <div
-        v-if="overlayName && !isCropActive"
-        class="max-w-60 truncate bg-content-background border border-surface rounded-md py-0.5 px-2 shadow-[0_4px_12px_rgba(0,0,0,0.2)] text-[13px] font-medium text-color"
-      >
-        {{ overlayName }}
-      </div>
-      <div
-        class="flex items-center gap-0.5 bg-content-background border border-surface rounded-lg py-1 px-1.5 shadow-[0_4px_12px_rgba(0,0,0,0.2)] whitespace-nowrap"
-      >
-        <!-- Crop sub-mode: trim the image, then confirm or cancel -->
-        <template v-if="isCropActive">
-          <button
-            :title="t('toolbar.cropConfirm')"
-            :disabled="cropState.type === 'applying'"
-            :class="btnCls()"
-            @click="confirmCrop"
-          >
-            <i class="pi pi-check" />
-          </button>
-          <button :title="t('toolbar.cropCancel')" :class="btnCls()" @click="endCrop()">
-            <i class="pi pi-times" />
-          </button>
-        </template>
-        <template v-else>
-          <!-- Opacity slider -->
-          <input
-            type="range"
-            min="0"
-            max="100"
-            :value="opacity"
-            @input="onOpacityInput"
-            :title="`Opacity: ${opacity}%`"
-            class="w-18 h-1 cursor-pointer accent-(--p-primary-color)"
-          />
-          <span class="text-[13px] text-muted-color min-w-7 text-right">{{ opacity }}%</span>
-
-          <!-- Bring image to front / send to back, only when it overlaps a project shape -->
-          <template v-if="canStack">
-            <span class="w-px h-4.5 bg-content-border-color mx-0.5 shrink-0" />
-            <button
-              :title="isInFront ? t('toolbar.sendToBack') : t('toolbar.bringToFront')"
-              :class="btnCls()"
-              @click="toggleStacking"
-            >
-              <i :class="isInFront ? 'pi pi-arrow-down' : 'pi pi-arrow-up'" />
-            </button>
-          </template>
-
-          <!-- Edit-only tools -->
-          <fieldset v-if="isEditMode" :disabled="submissionStore.isSubmitting" class="contents">
-            <span class="w-px h-4.5 bg-content-border-color mx-0.5 shrink-0" />
-            <button
-              :title="t('toolbar.undo')"
-              :disabled="!canUndo"
-              :class="btnCls()"
-              @click="undo()"
-            >
-              <i class="pi pi-undo" />
-            </button>
-            <button v-if="canRedo" :title="t('toolbar.redo')" :class="btnCls()" @click="redo()">
-              <i class="pi pi-refresh" />
-            </button>
-            <button :title="t('toolbar.editInfo')" :class="btnCls()" @click="onEditInfo">
-              <i class="pi pi-pencil" />
-            </button>
-            <button
-              v-if="canReplaceImage"
-              :title="t('toolbar.replace')"
-              :class="btnCls()"
-              @click="onReplace"
-            >
-              <i class="pi pi-image" />
-            </button>
-            <button v-if="canCrop" :title="t('toolbar.crop')" :class="btnCls()" @click="startCrop">
-              <Crop :size="16" />
-            </button>
-            <button
-              v-if="canDelete"
-              :title="t('toolbar.delete')"
-              :class="btnCls({ danger: true })"
-              @click="onDelete"
-            >
-              <i class="pi pi-trash" />
-            </button>
-            <button
-              :title="t('toolbar.save')"
-              :disabled="!hasUnsavedModifications || uiStore.editingTarget.type !== 'none'"
-              :class="btnCls()"
-              @click="onSave"
-            >
-              <i class="pi pi-send" />
-            </button>
-          </fieldset>
-        </template>
-      </div>
+      {{ overlayName }} <span v-if="statusLabel" class="text-muted-color">{{ statusLabel }}</span>
     </div>
-  </Teleport>
+    <div
+      class="flex items-center gap-0.5 bg-content-background border border-surface rounded-lg py-1 px-1.5 shadow-[0_4px_12px_rgba(0,0,0,0.2)] whitespace-nowrap"
+    >
+      <!-- Crop sub-mode: trim the image, then confirm or cancel -->
+      <template v-if="placement?.crop">
+        <button
+          :title="t('toolbar.cropConfirm')"
+          :disabled="placement?.applying"
+          class="overlay-tool"
+          @click="placement?.applyCrop()"
+        >
+          <i class="pi pi-check" />
+        </button>
+        <button :title="t('toolbar.cropCancel')" class="overlay-tool" @click="placement?.cancel()">
+          <i class="pi pi-times" />
+        </button>
+      </template>
+      <template v-else>
+        <!-- Opacity slider -->
+        <input
+          type="range"
+          min="0"
+          max="100"
+          v-model.number="opacity"
+          :title="`Opacity: ${opacity}%`"
+          class="w-18 h-1 cursor-pointer accent-(--p-primary-color)"
+        />
+        <span class="text-[13px] text-muted-color min-w-7 text-right">{{ opacity }}%</span>
+
+        <!-- Bring image to front / send to back, only when it overlaps a project shape -->
+        <template v-if="canStack">
+          <span class="w-px h-4.5 bg-content-border-color mx-0.5 shrink-0" />
+          <button
+            :title="isInFront ? t('toolbar.sendToBack') : t('toolbar.bringToFront')"
+            class="overlay-tool"
+            @click="setOverlayInFront(overlayId, !isInFront)"
+          >
+            <i :class="isInFront ? 'pi pi-arrow-down' : 'pi pi-arrow-up'" />
+          </button>
+        </template>
+
+        <button
+          v-if="!canEditPlacement && !uiStore.editingOverlayId && uiStore.mapMode !== 'moderation'"
+          :title="t('contribute.editImage')"
+          :aria-label="t('contribute.editImage')"
+          class="overlay-tool"
+          @click="editImage(overlayId)"
+        >
+          <i class="pi pi-pencil" />
+        </button>
+        <!-- Edit-only tools -->
+        <fieldset v-if="canEditPlacement" :disabled="submissionStore.isSubmitting" class="contents">
+          <span class="w-px h-4.5 bg-content-border-color mx-0.5 shrink-0" />
+          <button
+            :title="t('toolbar.undo')"
+            :disabled="!canUndo"
+            class="overlay-tool"
+            @click="undo()"
+          >
+            <i class="pi pi-undo" />
+          </button>
+          <button v-if="canRedo" :title="t('toolbar.redo')" class="overlay-tool" @click="redo()">
+            <i class="pi pi-refresh" />
+          </button>
+          <button
+            v-if="canCrop"
+            :title="t('toolbar.crop')"
+            class="overlay-tool"
+            @click="placement?.startCrop()"
+          >
+            <Crop :size="16" />
+          </button>
+        </fieldset>
+      </template>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted, nextTick } from "vue";
-import * as maplibregl from "maplibre-gl";
-import { storeToRefs } from "pinia";
+import { ref, shallowRef, computed, onMounted, onUnmounted, useTemplateRef } from "vue";
+import type { Map as MaplibreMap } from "maplibre-gl";
 import { useI18n } from "vue-i18n";
 import Crop from "@lucide/vue/dist/esm/icons/crop.mjs";
 
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useProjectStore } from "@/stores/projectStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
-import type { LatLng, OverlayObject } from "@/types";
+import type { LatLng } from "@/types";
 import { onMapReady } from "@/services/core/map";
 import {
-  getGestureTransform,
-  getImageHandle,
+  getRasterCorners,
   setOverlayImageOpacity,
   setOverlayInFront,
   isOverlayInFront,
   overlayOverlapsProjectShape,
   getOverlayOpacity,
-  whenImageReady,
 } from "@/services/overlay/mapLayers";
-import { resolveOverlayCorners } from "@/services/overlay/data";
-import { transformToCorners } from "@/services/overlay/transform";
+import OverlayPlacement from "./OverlayPlacement.vue";
 
-import { showEditHandles, hideEditHandles } from "@/services/overlay/editing";
+import { editImage } from "@/services/overlay/navigation";
 import { undo, redo } from "@/services/overlay/history";
-import {
-  showCropHandles,
-  hideCropHandles,
-  applyCrop,
-  cropState,
-} from "@/services/overlay/cropHandles";
-import { prepareOverlaySubmission } from "@/services/submission/submissionWorkflow";
-import { isOverlayUnsaved, isProjectUnsaved } from "@/services/overlay/unsavedState";
-import { confirmAndDeleteOverlay } from "@/services/entity/entityRemoval";
+import { imageStatusKey } from "@/services/overlay/unsavedState";
+import { overlayMinZoom } from "@/constants/mapConstants";
 
 const { t } = useI18n();
 const overlayStore = useOverlayStore();
-const projectStore = useProjectStore();
-const focusStore = useFocusStore();
 const uiStore = useUiStore();
 const submissionStore = useSubmissionStore();
-const { selectedOverlayId } = storeToRefs(focusStore);
-const { mode } = storeToRefs(uiStore);
-const selectedId = selectedOverlayId;
-const isEditMode = computed(() => mode.value === "edit");
-
-// markerIconEl is the maplibregl.Marker element; we teleport our toolbar content inside it.
-// MapLibre handles pan + zoom positioning via a transform on the element automatically.
-const markerIconEl = ref<HTMLElement | null>(null);
-const opacity = ref(100);
-const isInFront = computed(() => (selectedId.value ? isOverlayInFront(selectedId.value) : false));
-const canStack = ref(false);
-const isCropActive = computed(
-  () => cropState.value.type !== "idle" && cropState.value.overlayId === selectedId.value,
+const { overlayId } = defineProps<{ overlayId: string }>();
+const selectedOverlay = computed(() => overlayStore.getOverlayById(overlayId));
+const canEditPlacement = computed(
+  () => uiStore.editingOverlayId === overlayId && !selectedOverlay.value?.showApprovedPosition,
 );
+const editableImage = computed(() =>
+  canEditPlacement.value && !submissionStore.isSubmitting && getRasterCorners(overlayId)
+    ? selectedOverlay.value
+    : null,
+);
+const placement = useTemplateRef<InstanceType<typeof OverlayPlacement>>("placement");
+const toolbar = useTemplateRef<HTMLDivElement>("toolbar");
+const toolbarMap = shallowRef<MaplibreMap | null>(null);
+const opacity = computed({
+  get: () => Math.round(getOverlayOpacity(overlayId) * 100),
+  set: (percent: number) => setOverlayImageOpacity(overlayId, percent / 100),
+});
+const isInFront = computed(() => isOverlayInFront(overlayId));
+const canStack = ref(false);
 
-let anchorMarker: maplibregl.Marker | null = null;
-let cancelImageWait: (() => void) | null = null;
-// The map this toolbar attached its listeners and marker to, so teardown detaches from that exact
-// instance. Null until it becomes ready (the toolbar can mount while MapView is still wiring up).
-let toolbarMap: maplibregl.Map | null = null;
+type ScreenPoint = { x: number; y: number };
 
-function getSelectedCorners(): LatLng[] | null {
-  const id = selectedId.value;
-  if (!id) return null;
-  if (!getImageHandle(id)) return null;
-  const overlay = overlayStore.liveOverlays[id];
-  if (!overlay) return null;
-  const transient = getGestureTransform(id);
-  return transient ? transformToCorners(transient) : resolveOverlayCorners(overlay);
-}
+function clipAtEdge(points: ScreenPoint[], axis: "x" | "y", limit: number, direction: 1 | -1) {
+  let previous = points.at(-1);
+  if (!previous) return points;
 
-// Top-center of the overlay ([lng, lat]) where the toolbar anchors.
-function getAnchorLngLat(): [number, number] | null {
-  const corners = getSelectedCorners();
-  if (!corners?.length) return null;
-  const lats = corners.map((c) => c.lat);
-  const lngs = corners.map((c) => c.lng);
-  return [(Math.min(...lngs) + Math.max(...lngs)) / 2, Math.max(...lats)];
-}
-
-function destroyMarker() {
-  anchorMarker?.remove();
-  anchorMarker = null;
-  markerIconEl.value = null;
-  canStack.value = false;
-  if (cancelImageWait) {
-    cancelImageWait();
-    cancelImageWait = null;
+  const clipped: ScreenPoint[] = [];
+  let previousDistance = direction * (previous[axis] - limit);
+  for (const point of points) {
+    const distance = direction * (point[axis] - limit);
+    if (distance >= 0 !== previousDistance >= 0) {
+      const fraction = previousDistance / (previousDistance - distance);
+      clipped.push({
+        x: previous.x + fraction * (point.x - previous.x),
+        y: previous.y + fraction * (point.y - previous.y),
+      });
+    }
+    if (distance >= 0) clipped.push(point);
+    previous = point;
+    previousDistance = distance;
   }
+  return clipped;
+}
+
+function getToolbarAnchor(map: MaplibreMap, corners: LatLng[]) {
+  const first = corners[0];
+  const { clientWidth, clientHeight } = map.getContainer();
+  if (!first || !clientWidth || !clientHeight) return null;
+
+  const longitudeOffset = map.getRenderWorldCopies()
+    ? Math.round((map.getCenter().lng - first.lng) / 360) * 360
+    : 0;
+  const projected = corners.map(({ lng, lat }) => map.project([lng + longitudeOffset, lat]));
+  const aboveBottom = clipAtEdge(projected, "y", clientHeight, -1);
+  // A rotated quad can miss a viewport corner even when its bounding box overlaps the screen.
+  const footprint = clipAtEdge(clipAtEdge(aboveBottom, "x", 0, 1), "x", clientWidth, -1);
+  if (!footprint.some((point) => point.y > 0)) return null;
+
+  const y = Math.min(...footprint.map((point) => point.y));
+  if (y >= clientHeight) return null;
+
+  const cornerXs = projected.map((point) => point.x).toSorted((a, b) => a - b);
+  const [, secondCornerY = 0] = projected.map((point) => point.y).toSorted((a, b) => a - b);
+  const bottomClipped = projected.some((point) => point.y > clientHeight);
+  return {
+    // The toolbar stays horizontally centered on the full image as the bottom edge clips it.
+    x: (Math.min(...cornerXs) + Math.max(...cornerXs)) / 2,
+    y,
+    leftBound: Math.min(0, cornerXs[1] ?? 0),
+    rightBound: Math.max(clientWidth, cornerXs.at(-2) ?? clientWidth),
+    secondCornerY,
+    opacity: bottomClipped ? Math.min(1, (clientHeight - y) / 24) : 1,
+  };
 }
 
 // The front/back button only matters when the image sits over a project shape (otherwise toggling
 // has no visible effect). Re-evaluated on selection, map move, and while the overlay is dragged.
 function refreshCanStack() {
-  const corners = getSelectedCorners();
+  if (toolbar.value?.hidden !== false) return;
+  const corners = getRasterCorners(overlayId);
   canStack.value = corners ? overlayOverlapsProjectShape(corners) : false;
 }
-
-function createMarker(lngLat: [number, number]) {
-  if (!toolbarMap) return;
-  const el = document.createElement("div");
-  el.style.zIndex = "620";
-  anchorMarker = new maplibregl.Marker({ element: el, anchor: "center" })
-    .setLngLat(lngLat)
-    .addTo(toolbarMap);
-  markerIconEl.value = el;
-}
-
-// MapLibre repositions the anchor marker on pan/zoom automatically via its transform. A
-// corner/surface drag mutates the overlay source and triggers a repaint, so the anchor follows
-// the overlay by re-projecting on the map's "render" event.
-let anchorSyncActive = false;
 
 let lastOverlapCheckTs = 0;
 
 function syncAnchor() {
-  if (!anchorMarker || !selectedId.value) return;
-  const lngLat = getAnchorLngLat();
-  if (!lngLat) {
-    // Zoom gates and style replacement retire map objects, not the pinned selection.
-    anchorMarker.getElement().style.display = "none";
+  const element = toolbar.value;
+  if (!toolbarMap.value || !element) return;
+  const threshold = overlayMinZoom();
+  const corners = toolbarMap.value.getZoom() >= threshold ? getRasterCorners(overlayId) : null;
+  const anchor = corners && getToolbarAnchor(toolbarMap.value, corners);
+  if (!anchor) {
+    element.hidden = true;
     return;
   }
-  anchorMarker.getElement().style.display = "";
-  anchorMarker.setLngLat(lngLat);
+
+  element.style.setProperty("--overlay-anchor-x", `${anchor.x}px`);
+  element.style.setProperty("--overlay-anchor-y", `${anchor.y}px`);
+  element.style.setProperty("--overlay-left-bound", `${anchor.leftBound}px`);
+  element.style.setProperty("--overlay-right-bound", `${anchor.rightBound}px`);
+  element.style.setProperty("--overlay-second-corner-y", `${anchor.secondCornerY}px`);
+  element.style.opacity = String(anchor.opacity);
+
   // Throttled so a drag onto/off a project shape updates the button without querying every frame.
   const now = performance.now();
-  if (now - lastOverlapCheckTs > 200) {
+  const checkOverlap = element.hidden || now - lastOverlapCheckTs > 200;
+  element.hidden = false;
+  if (checkOverlap) {
     lastOverlapCheckTs = now;
     refreshCanStack();
   }
 }
 
-function startAnchorSync() {
-  if (anchorSyncActive || !toolbarMap) return;
-  toolbarMap.on("render", syncAnchor);
-  anchorSyncActive = true;
-}
-
-function stopAnchorSync() {
-  if (!anchorSyncActive) return;
-  toolbarMap?.off("render", syncAnchor);
-  anchorSyncActive = false;
-}
-
-function initForSelection() {
-  if (!toolbarMap || anchorMarker) return;
-  const id = selectedId.value;
-  if (!id) return;
-  const lngLat = getAnchorLngLat();
-  if (!lngLat) {
-    // Image not yet in registry (render loop hasn't created it yet after navigation).
-    // Re-run once it comes online; destroyMarker() cancels if selection changes first.
-    cancelImageWait = whenImageReady(id, initForSelection);
-    return;
-  }
-  cancelImageWait = null;
-  createMarker(lngLat);
-  opacity.value = readOpacity();
-  refreshCanStack();
-  startAnchorSync();
-}
-
-watch(
-  selectedId,
-  (id, prev) => {
-    if (id !== prev) abandonCrop();
-    destroyMarker();
-    stopAnchorSync();
-    // nextTick: let Teleport unmount cleanly from the old marker before we create a new one
-    if (id) void nextTick().then(initForSelection);
-  },
-  { immediate: true, flush: "sync" },
-);
-
-// The toolbar can mount before MapView finishes wiring the map up, so it anchors on readiness
-// rather than assuming a map is already there.
 const stopWaitingForMap = onMapReady((mlMap) => {
-  toolbarMap = mlMap;
+  toolbarMap.value = mlMap;
+  mlMap.on("render", syncAnchor);
   mlMap.on("moveend", refreshCanStack);
-  if (selectedId.value && !anchorMarker) initForSelection();
+  syncAnchor();
 });
-
-watch(
-  [isEditMode, () => submissionStore.isSubmitting],
-  ([editing, submitting]) => {
-    if (!editing || submitting) abandonCrop();
-  },
-  { flush: "sync" },
-);
+onMounted(syncAnchor);
 
 onUnmounted(() => {
   stopWaitingForMap();
-  stopAnchorSync();
-  destroyMarker();
-  abandonCrop();
-  toolbarMap?.off("moveend", refreshCanStack);
-  toolbarMap = null;
+  toolbarMap.value?.off("render", syncAnchor);
+  toolbarMap.value?.off("moveend", refreshCanStack);
+  toolbarMap.value = null;
 });
 
-function readOpacity(): number {
-  const id = selectedId.value;
-  return id ? Math.round(getOverlayOpacity(id) * 100) : 100;
+const overlayName = computed(displayedCaption);
+function displayedCaption() {
+  const image = selectedOverlay.value;
+  if (!image) return null;
+  return uiStore.mapMode === "moderation" || uiStore.showsOverlayDraft(image.id)
+    ? image.caption
+    : image.baselineCaption;
+}
+const statusLabel = computed(selectedStatus);
+function selectedStatus() {
+  const image = selectedOverlay.value;
+  if (!image || !canEditPlacement.value || uiStore.activeTab === "contribute") return null;
+  return t(imageStatusKey(image));
 }
 
-const selectedOverlay = computed(() => overlayStore.liveOverlays[selectedId.value ?? ""]);
-
-const overlayName = computed(() => selectedOverlay.value?.caption?.trim() || null);
-
-const canDelete = computed(() => {
-  return selectedOverlay.value ? canDeleteOverlay(selectedOverlay.value) : false;
-});
-
-// Rejected overlays are never visible/selectable (isOverlayVisible filters them out in
-// edit and moderation), so the toolbar's overlay is only ever approved/pending/local here.
-const canReplaceImage = computed(() => {
-  return selectedOverlay.value?.status === "approved";
-});
-
-// Crop only local (not yet submitted) overlays, whose image bytes can still be re-baked and
-// re-uploaded through the normal publish path. Once submitted, the stored copy is already
-// server-compressed, so startCrop refuses it and points the user to delete + re-upload instead.
 const canCrop = computed(() => selectedOverlay.value?.status === null);
 
-const canUndo = computed(() => (selectedOverlay.value?.history?.length ?? 0) > 1);
-const canRedo = computed(() => (selectedOverlay.value?.redoStack?.length ?? 0) > 0);
-// Project-scoped: the save button submits the whole project batch (metadata edits included), so it
-// stays enabled for a project field change that leaves this overlay itself untouched. The overlay
-// fallback covers an overlay selected from the map whose project was never loaded as a full entity.
-const hasUnsavedModifications = computed(() => {
-  const overlay = selectedOverlay.value;
-  if (!overlay) return false;
-  const project = overlay.projectId ? projectStore.projects[overlay.projectId] : null;
-  return project ? isProjectUnsaved(project) : isOverlayUnsaved(overlay);
-});
-
-function onOpacityInput(e: Event) {
-  const val = (e.target as HTMLInputElement).valueAsNumber;
-  opacity.value = val;
-  const id = selectedId.value;
-  if (id) setOverlayImageOpacity(id, val / 100);
-}
-
-function toggleStacking() {
-  const id = selectedId.value;
-  if (!id) return;
-  setOverlayInFront(id, !isInFront.value);
-}
-
-function onSave() {
-  const overlay = selectedOverlay.value;
-  if (!overlay) return;
-  prepareOverlaySubmission(overlay);
-}
-
-function startCrop() {
-  // Only local (status === null) overlays expose the crop button (see canCrop), so the image bytes
-  // here are always the un-submitted source, safe to re-bake and re-upload via the publish path.
-  const overlay = selectedOverlay.value;
-  if (!overlay || !canCrop.value || submissionStore.isSubmitting) return;
-  hideEditHandles();
-  showCropHandles(overlay);
-}
-
-function abandonCrop() {
-  hideCropHandles();
-}
-
-function endCrop() {
-  abandonCrop();
-  const overlay = selectedOverlay.value;
-  if (overlay && isEditMode.value) showEditHandles(overlay);
-}
-
-async function confirmCrop() {
-  const id = selectedId.value;
-  await applyCrop();
-  if (selectedId.value === id && !isCropActive.value) {
-    const overlay = selectedOverlay.value;
-    if (overlay && isEditMode.value) showEditHandles(overlay);
-  }
-}
-
-function onEditInfo() {
-  const overlay = selectedOverlay.value;
-  if (!overlay) return;
-  uiStore.openEditor({ type: "overlay-info", overlayId: overlay.id });
-}
-
-function onReplace() {
-  const id = selectedId.value;
-  if (!id) return;
-  const overlay = overlayStore.liveOverlays[id];
-  if (!overlay?.projectId) return;
-  uiStore.openEditor({ type: "image", projectId: overlay.projectId, replacesOverlayId: id });
-}
-
-async function onDelete() {
-  const id = selectedId.value;
-  if (!id) return;
-  const overlay = overlayStore.liveOverlays[id];
-  if (!overlay) return;
-  // Deselection (handles, highlight, docked detail) happens in removeOverlayFromState.
-  await confirmAndDeleteOverlay(id, overlay.caption ?? null);
-}
-
-function canDeleteOverlay(overlayObject: OverlayObject): boolean {
-  if (overlayObject.status === "approved") return false;
-  // Rejected overlays are never selectable here (isOverlayVisible filters them out).
-  if (overlayObject.status === "pending") return true;
-  if (isOverlayUnsaved(overlayObject)) return true;
-  return false;
-}
-
-function btnCls(opts?: { danger?: boolean }): string {
-  const base =
-    "min-w-[26px] h-[26px] border-0 rounded-md cursor-pointer flex items-center justify-center text-sm px-1 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent";
-  if (opts?.danger) return `${base} bg-transparent text-red-600 hover:bg-red-100`;
-  return `${base} bg-transparent text-muted-color hover:bg-(--p-content-hover-background)`;
-}
+const canUndo = computed(() => selectedOverlay.value?.history?.canUndo ?? false);
+const canRedo = computed(() => selectedOverlay.value?.history?.canRedo ?? false);
 </script>
+
+<style scoped>
+.overlay-toolbar {
+  /* Each inset moves with the image once two corners cross that edge. */
+  translate: clamp(
+      calc(var(--overlay-left-bound) + 8px),
+      calc(var(--overlay-anchor-x) - 50%),
+      calc(var(--overlay-right-bound) - 100% - 8px)
+    )
+    max(
+      calc(var(--overlay-anchor-y) - 100% - 20px),
+      calc(64px + min(0px, var(--overlay-second-corner-y)))
+    );
+}
+
+.overlay-toolbar[hidden] {
+  display: none;
+}
+
+.overlay-tool {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--p-text-muted-color);
+  cursor: pointer;
+}
+.overlay-tool:hover {
+  background: var(--p-content-hover-background);
+}
+.overlay-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+</style>

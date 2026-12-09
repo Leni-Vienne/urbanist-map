@@ -1,4 +1,4 @@
-import { LngLat, LngLatBounds, type JumpToOptions, type PaddingOptions } from "maplibre-gl";
+import { LngLat, type LngLatBounds, type JumpToOptions, type PaddingOptions } from "maplibre-gl";
 import { getMap } from "@/services/core/map";
 import { useUiStore } from "@/stores/uiStore";
 import { isMobile } from "@/services/core/viewport";
@@ -88,14 +88,10 @@ function moveCamera(camera: JumpToOptions, instant = false): void {
 }
 
 /** Center a point in the map area left visible above the mobile drawer. */
-export function mobileAwareFlyTo(
-  latlng: LatLngInput,
-  zoom = getMap().getZoom(),
-  options: FlyOptions = {},
-): void {
+export function mobileAwareFlyTo(latlng: LatLngInput, zoom: number): void {
   const center = toLngLat(latlng);
   if (!center) return;
-  moveCamera({ center, zoom, padding: resolveMapPadding(options.mobileTopInset) }, options.instant);
+  moveCamera({ center, zoom, padding: resolveMapPadding() });
 }
 
 /** Fit once, then use that exact destination for either animation or an instant move. */
@@ -105,31 +101,14 @@ export function mobileAwareFlyToBounds(
 ): void {
   const map = getMap();
   if (bounds.isEmpty() || !bounds.toArray().flat().every(Number.isFinite)) return;
-  const isPoint = bounds.getWest() === bounds.getEast() && bounds.getSouth() === bounds.getNorth();
+  const singlePointBounds =
+    bounds.getWest() === bounds.getEast() && bounds.getSouth() === bounds.getNorth();
   const camera = map.cameraForBounds(bounds, {
     absolutePadding: true,
     padding: resolveMapPadding(options.mobileTopInset),
-    maxZoom: options.maxZoom ?? (isPoint ? 17 : map.getMaxZoom()),
+    maxZoom: options.maxZoom ?? (singlePointBounds ? 17 : map.getMaxZoom()),
   });
   if (!camera) return;
   camera.zoom = Math.max(options.minZoom ?? map.getMinZoom(), camera.zoom ?? map.getZoom());
   moveCamera(camera, options.instant);
-}
-
-/** Frame a geometry by its size, zooming in when needed and otherwise only panning. */
-export function flyToGeometry(latlng: LatLngInput, sizeM: number, options: FlyOptions = {}): void {
-  const map = getMap();
-  const center = toLngLat(latlng);
-  if (!center) return;
-  const padding = resolveMapPadding(options.mobileTopInset);
-  const camera =
-    sizeM > 0
-      ? map.cameraForBounds(LngLatBounds.fromLngLat(center, sizeM / 2), {
-          absolutePadding: true,
-          padding,
-          maxZoom: 15,
-        })
-      : null;
-  const idealZoom = sizeM > 0 ? Math.max(7, camera?.zoom ?? map.getZoom()) : 14;
-  moveCamera({ center, zoom: Math.max(map.getZoom(), idealZoom), padding }, options.instant);
 }

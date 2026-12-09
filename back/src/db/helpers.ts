@@ -1,41 +1,8 @@
 import { sql, eq, and, inArray, type SQL } from "drizzle-orm";
 import { db, type Database, type DatabaseExecutor } from "../database";
-import { projects, overlays, changeRequests, users, userReports, importSources } from "./schema";
-import type { BoundaryPathEntry } from "@shared/types/boundary";
-import { buildOwnOverlayProposal } from "./overlayProposal";
+import { projects, overlays, users, userReports, importSources } from "./schema";
 import { overlayCornersJsonSql } from "./geometry";
-import { boundaryChainSql } from "./boundaryAssignment";
-
-// Country display name resolved from the level-2 (country) admin boundary matching a project's
-// country_code. Replaces the former join to the dropped `countries` table.
-// The outer column is written qualified: a drizzle column reference is emitted bare in a
-// join-free query, and a bare `country_code` inside the subquery binds to `ab`, matching every row.
-export const countryNameSql = sql<
-  string | null
->`(SELECT ab.name FROM admin_boundaries ab WHERE ab.admin_level = 2 AND ab.country_code = "projects"."country_code" LIMIT 1)`;
-
-// Locales whose OSM `name:<code>` variant always reaches the client. English travels separately as
-// nameEn, and each boundary's native/local label travels as name.
-const BOUNDARY_NAME_LOCALES = ["fr"];
-
-export function boundaryPathSql(requestLanguage = "en"): SQL<BoundaryPathEntry[]> {
-  const nameLocales =
-    requestLanguage === "en"
-      ? BOUNDARY_NAME_LOCALES
-      : [...new Set([...BOUNDARY_NAME_LOCALES, requestLanguage])];
-  return sql`COALESCE((
-  ${boundaryChainSql(sql`"projects"."admin_boundary_id"`)}
-  SELECT json_agg(
-    json_build_object('name', name, 'nameEn', name_en, 'names', (
-      SELECT json_object_agg(n.k, n.v)
-      FROM jsonb_each_text(COALESCE(names, '{}'::jsonb)) AS n(k, v)
-      WHERE n.k = ANY(${textArray(nameLocales)})
-    ), 'adminLevel', admin_level)
-    ORDER BY admin_level DESC
-  )
-  FROM chain
-), '[]'::json)`;
-}
+import { boundaryPathSql } from "./projectLocation";
 
 // Binds one param per element, so the value reaches Postgres as an array rather than as a
 // comma-separated parameter list.
@@ -46,12 +13,17 @@ export function textArray(values: string[]): SQL {
   )}]::text[]`;
 }
 
+export const mapImageCaption = sql<
+  string | null
+>`CASE WHEN ${overlays.kind} = 'map' THEN ${overlays.caption} END`;
+
 // Overlay fields shared by API reads, with PostGIS geometry decoded into coordinates.
 export const OVERLAY_COLUMNS = {
   id: overlays.id,
   version: overlays.version,
+  kind: overlays.kind,
   filename: overlays.filename,
-  caption: overlays.caption,
+  caption: mapImageCaption,
   status: overlays.status,
   projectId: overlays.projectId,
   authorId: overlays.authorId,
@@ -70,10 +42,7 @@ export function buildOverlayQuery(database: Database) {
   return database
     .select({
       ...OVERLAY_COLUMNS,
-      kind: overlays.kind,
       projectName: projects.name,
-      countryCode: projects.countryCode,
-      countryName: countryNameSql,
     })
     .from(overlays)
     .leftJoin(projects, eq(overlays.projectId, projects.id));
@@ -81,104 +50,83 @@ export function buildOverlayQuery(database: Database) {
 
 // Public source metadata, excluding importer scheduling and synchronization state.
 export const IMPORT_SOURCE_COLUMNS = {
-  id: importSources.id,
   name: importSources.name,
-  type: importSources.type,
   urlTemplate: importSources.urlTemplate,
 } as const;
+
+export const PROJECT_COORDINATES = {
+  lat: sql<number>`ST_Y(${projects.centerCoordinate})`.as("lat"),
+  lng: sql<number>`ST_X(${projects.centerCoordinate})`.as("lng"),
+};
+
+export function publicProjectCondition(): SQL {
+  return sql`(${projects.inProjectIndex} OR EXISTS (
+    SELECT 1 FROM overlays
+    WHERE overlays.project_id = projects.id AND overlays.status = 'approved'
+  ))`;
+}
+
+export const PROJECT_BOUNDS = sql<
+  [west: number, south: number, east: number, north: number] | null
+>`
+  CASE WHEN NOT ST_IsEmpty(${projects.geometry}) THEN ARRAY[
+    ST_XMin(${projects.geometry}), ST_YMin(${projects.geometry}),
+    ST_XMax(${projects.geometry}), ST_YMax(${projects.geometry})
+  ] END
+`.as("bounds");
 
 // Project fields returned to frontend project consumers.
 export const PROJECT_COLUMNS = {
   id: projects.id,
   name: projects.name,
-  description: projects.description,
-  status: projects.status,
-  version: projects.version,
-  ownerId: projects.ownerId,
   timelineStatus: projects.timelineStatus,
-  importSourceId: projects.importSourceId,
   externalId: projects.externalId,
   externalProperties: projects.externalProperties,
   externalLastModified: projects.externalLastModified,
-  lat: projects.lat,
-  lng: projects.lng,
-  proposalDate: projects.proposalDate,
-  proposalDatePrecision: projects.proposalDatePrecision,
-  startDate: projects.startDate,
-  startDatePrecision: projects.startDatePrecision,
-  endDate: projects.endDate,
-  endDatePrecision: projects.endDatePrecision,
-  sourceUrl: projects.sourceUrl,
+  ...PROJECT_COORDINATES,
   tags: projects.tags,
   createdAt: projects.createdAt,
   updatedAt: projects.updatedAt,
-  geometry: sql<GeoJSON.GeometryCollection | null>`CASE WHEN ${projects.geometry} IS NULL THEN NULL ELSE ST_AsGeoJSON(${projects.geometry})::json END`,
+  geometry: sql<GeoJSON.GeometryCollection>`ST_AsGeoJSON(${projects.geometry})::json`,
   geometrySizeM: projects.geometrySizeM,
-  countryCode: projects.countryCode,
 } as const;
 
-export function buildProjectWithLocationQuery(database: Database, requestLanguage: string) {
+export function buildProjectWithLocationQuery(database: DatabaseExecutor, requestLanguage: string) {
   return database
     .select({
       ...PROJECT_COLUMNS,
-      rejectionReason: projects.rejectionReason,
-      countryName: countryNameSql,
       boundaryPath: boundaryPathSql(requestLanguage),
-      importSource: IMPORT_SOURCE_COLUMNS,
     })
-    .from(projects)
-    .leftJoin(importSources, eq(importSources.id, projects.importSourceId));
+    .from(projects);
 }
 
 /**
  * Build overlay query with minimal fields for moderation lists
  * Includes location data but not full geometry extraction
  */
+export const OVERLAY_MODERATION_COLUMNS = {
+  id: overlays.id,
+  caption: mapImageCaption,
+  filename: overlays.filename,
+  status: overlays.status,
+  kind: overlays.kind,
+  version: overlays.version,
+  projectId: overlays.projectId,
+  authorId: overlays.authorId,
+  authorUsername: users.username,
+  authorApprovedCount: users.approvedCount,
+  authorRejectedCount: users.rejectedCount,
+  replacesOverlayId: overlays.replacesOverlayId,
+  replacedByOverlayId: overlays.replacedByOverlayId,
+  rejectionReason: overlays.rejectionReason,
+  updatedAt: overlays.updatedAt,
+};
+
 export function buildOverlayModerationQuery(database: DatabaseExecutor) {
   return database
-    .select({
-      id: overlays.id,
-      caption: overlays.caption,
-      filename: overlays.filename,
-      status: overlays.status,
-      kind: overlays.kind,
-      version: overlays.version,
-      projectId: overlays.projectId,
-      authorId: overlays.authorId,
-      authorUsername: users.username,
-      authorApprovedCount: users.approvedCount,
-      authorRejectedCount: users.rejectedCount,
-      replacesOverlayId: overlays.replacesOverlayId,
-      replacedByOverlayId: overlays.replacedByOverlayId,
-      rejectionReason: overlays.rejectionReason,
-      updatedAt: overlays.updatedAt,
-      countryCode: projects.countryCode,
-      countryName: countryNameSql,
-    })
+    .select(OVERLAY_MODERATION_COLUMNS)
     .from(overlays)
-    .leftJoin(projects, eq(overlays.projectId, projects.id))
     .leftJoin(users, eq(overlays.authorId, users.id));
-}
-
-export function buildProjectModerationQuery(database: Database) {
-  return database
-    .select({
-      ...PROJECT_COLUMNS,
-      importSource: IMPORT_SOURCE_COLUMNS,
-      hasImage: sql<boolean>`EXISTS (
-        SELECT 1
-        FROM overlays AS project_image
-        WHERE project_image.project_id = ${projects.id}
-          AND project_image.status IN ('approved', 'pending')
-      )`,
-      ownerUsername: users.username,
-      ownerApprovedCount: users.approvedCount,
-      ownerRejectedCount: users.rejectedCount,
-      countryName: countryNameSql,
-    })
-    .from(projects)
-    .leftJoin(importSources, eq(importSources.id, projects.importSourceId))
-    .leftJoin(users, eq(projects.ownerId, users.id));
 }
 
 interface ConflictableChange {
@@ -208,8 +156,6 @@ export function addConflictFlags<T extends ConflictableChange>(
 type UserContext =
   | {
       id: string;
-      role?: string | null;
-      moderatedCountries?: string[] | null;
     }
   | undefined
   | null;
@@ -217,66 +163,6 @@ type UserContext =
 export function buildOverlayVisibilityCondition(user: UserContext): SQL {
   if (!user) return eq(overlays.status, "approved");
   return sql`(${overlays.status} = 'approved' OR (${overlays.authorId} = ${user.id} AND ${overlays.status} = 'pending'))`;
-}
-
-type OverlayChangeRow = { entityId: string; fieldName: string; newValue: unknown };
-type OverlayLocationRow = Awaited<ReturnType<typeof fetchOverlayLocationRows>>[number];
-type MapProjectRow = OverlayLocationRow["project"] & {
-  importSource: OverlayLocationRow["importSource"];
-};
-
-function fetchOverlayLocationRows(database: DatabaseExecutor, whereConditions: SQL[]) {
-  return database
-    .select({
-      overlay: OVERLAY_COLUMNS,
-      project: PROJECT_COLUMNS,
-      importSource: IMPORT_SOURCE_COLUMNS,
-    })
-    .from(overlays)
-    .innerJoin(projects, eq(projects.id, overlays.projectId))
-    .leftJoin(importSources, eq(importSources.id, projects.importSourceId))
-    .where(and(eq(overlays.kind, "map"), ...whereConditions))
-    .orderBy(overlays.createdAt);
-}
-
-async function fetchOwnOverlayChangeRequests(
-  database: DatabaseExecutor,
-  user: UserContext,
-  overlayIds: string[],
-): Promise<OverlayChangeRow[]> {
-  if (!user || overlayIds.length === 0) return [];
-
-  return database
-    .select({
-      entityId: changeRequests.entityId,
-      fieldName: changeRequests.fieldName,
-      newValue: changeRequests.newValue,
-    })
-    .from(changeRequests)
-    .where(
-      and(
-        eq(changeRequests.requestedBy, user.id),
-        eq(changeRequests.entityType, "overlay"),
-        inArray(changeRequests.entityId, overlayIds),
-        eq(changeRequests.status, "pending"),
-      ),
-    );
-}
-
-export function withOwnOverlayProposals(
-  rows: OverlayLocationRow["overlay"][],
-  pendingOverlayChanges: OverlayChangeRow[],
-) {
-  const changeRequestsByOverlay = new Map<string, OverlayChangeRow[]>();
-  for (const cr of pendingOverlayChanges) {
-    const existing = changeRequestsByOverlay.get(cr.entityId) ?? [];
-    existing.push(cr);
-    changeRequestsByOverlay.set(cr.entityId, existing);
-  }
-  return rows.map((overlay) => ({
-    ...overlay,
-    ownProposal: buildOwnOverlayProposal(changeRequestsByOverlay.get(overlay.id) ?? []),
-  }));
 }
 
 export async function fetchMapOverlaysById(database: DatabaseExecutor, overlayIds: string[]) {
@@ -287,45 +173,6 @@ export async function fetchMapOverlaysById(database: DatabaseExecutor, overlayId
     .from(overlays)
     .where(and(eq(overlays.kind, "map"), inArray(overlays.id, overlayIds)))
     .orderBy(overlays.createdAt);
-}
-
-// Fetch overlays matching the given WHERE conditions, their parent projects, and the caller's own
-// open change requests (never another requester's, whatever mode is asking).
-export async function fetchOverlaysForMap(
-  database: DatabaseExecutor,
-  whereConditions: SQL[],
-  user: UserContext,
-) {
-  const overlaysData = await fetchOverlayLocationRows(database, whereConditions);
-  const overlayRows = overlaysData.map((row) => row.overlay);
-  const pendingOverlayChanges = await fetchOwnOverlayChangeRequests(
-    database,
-    user,
-    overlayRows.map((overlay) => overlay.id),
-  );
-
-  const projectsById = new Map<string, MapProjectRow>();
-
-  for (const row of overlaysData) {
-    projectsById.set(row.project.id, { ...row.project, importSource: row.importSource });
-  }
-
-  return {
-    overlays: withOwnOverlayProposals(overlayRows, pendingOverlayChanges),
-    projects: [...projectsById.values()],
-  };
-}
-
-export function isModeratorOrAdmin(user: UserContext): boolean {
-  if (!user) return false;
-
-  const isAdmin = user.role === "admin";
-  const isModerator =
-    user.moderatedCountries !== null &&
-    user.moderatedCountries !== undefined &&
-    user.moderatedCountries.length > 0;
-
-  return isAdmin || isModerator;
 }
 
 // Blocked if banned OR reported by >= threshold distinct moderators.

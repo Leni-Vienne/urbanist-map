@@ -1,179 +1,143 @@
 import { useAuthStore } from "@/stores/authStore";
+import { useFocusStore } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useMapSessionStore } from "@/stores/mapSessionStore";
+import { useProjectStore } from "@/stores/projectStore";
 import { overlayWireToData } from "@/utils/typeFactories";
 import { t } from "@/locales";
 import { toastError } from "@/services/core/toast";
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { computed, ref, watch } from "vue";
-import type { Overlay, Project, PendingChangeRequest } from "@/types/index";
-import { trpc, type RouterOutput } from "@/client";
-import { useProjectStore } from "@/stores/projectStore";
+import type { Overlay, PendingChangeRequest } from "@/types/index";
+import { changeRequestsFromWire, groupImageRequests } from "@/services/changes/changeRequestData";
+import { trpc } from "@/client";
 
-type CountryItem = RouterOutput["country"]["getAllCountries"][0];
-type ModerationLoadStatus = "idle" | "loading" | "loaded";
+type PreviewIntent = { changeId: string; side: "current" | "suggested" } | null;
+type PreviewState = { change: PendingChangeRequest; side: "current" | "suggested" } | null;
 
 export const useModerationStore = defineStore("moderation", () => {
   const authStore = useAuthStore();
+  const focusStore = useFocusStore();
   const uiStore = useUiStore();
   let moderationFetchToken = 0;
-  const selectedCountryCode = ref<string | null>(null);
-  const projectIds = ref<string[]>([]);
   const overlaysById = ref<Record<string, Overlay>>({});
   const changeRequests = ref<PendingChangeRequest[]>([]);
+  const previewIntent = ref<PreviewIntent>(null);
 
-  const projects = computed<Project[]>(() => {
-    const projectStore = useProjectStore();
-    const result: Project[] = [];
-    for (const id of projectIds.value) {
-      const project = projectStore.getMapProjectById(id, "moderation");
-      if (!project) continue;
-      result.push(project);
-    }
-    return result;
+  const previewState = computed<PreviewState>(() => {
+    if (uiStore.mapMode !== "moderation") return null;
+    const overlayId = focusStore.selectedOverlayId;
+    if (overlayId === null) return null;
+    const matchesSelection = (change: PendingChangeRequest) =>
+      change.entityId === overlayId && change.fieldName === "corners";
+
+    const intent = previewIntent.value;
+    const intended = changeRequests.value.find((change) => change.id === intent?.changeId);
+    const change =
+      intended && matchesSelection(intended)
+        ? intended
+        : changeRequests.value.find(matchesSelection);
+    if (!change) return null;
+
+    return { change, side: intent && change === intended ? intent.side : "current" };
   });
 
-  const overlaysByProjectId = computed(groupModerationOverlays);
+  const reviewImages = computed(() => {
+    const changesByImage = groupImageRequests(
+      changeRequests.value.filter((change) => change.status === "pending"),
+    );
+    return Object.values(overlaysById.value)
+      .map((image) => ({ image, changes: changesByImage.get(image.id) ?? [] }))
+      .filter(({ image, changes }) => image.status === "pending" || changes.length > 0);
+  });
 
-  function groupModerationOverlays() {
-    const result: Record<string, Overlay[]> = {};
-    for (const projectId of projectIds.value) result[projectId] = [];
-    for (const overlay of Object.values(overlaysById.value)) {
-      if (!overlay.projectId) continue;
-      result[overlay.projectId]?.push(overlay);
-    }
-    return result;
-  }
-
-  const moderationLoadStatus = ref<ModerationLoadStatus>("idle");
-
-  const allCountries = ref<CountryItem[]>([]);
-  const countriesLoaded = ref(false);
-
-  const pendingCountsByCountry = ref(new Map<string, number>());
-  const pendingCountsLoaded = ref(false);
+  const isLoading = ref(false);
 
   function setModerationData(data: {
-    projectIds: string[];
     overlaysById: Record<string, Overlay>;
     changeRequests: PendingChangeRequest[];
   }) {
-    projectIds.value = data.projectIds;
     overlaysById.value = data.overlaysById;
     changeRequests.value = data.changeRequests;
-    moderationLoadStatus.value = "loaded";
   }
 
   function invalidateModerationData() {
     moderationFetchToken += 1;
     const mapSession = useMapSessionStore();
     if (mapSession.snapshot?.mode === "moderation") mapSession.clearAllState();
-    moderationLoadStatus.value = "idle";
-    projectIds.value = [];
+    isLoading.value = false;
     overlaysById.value = {};
     changeRequests.value = [];
   }
 
-  async function fetchPendingSubmissions(options?: { force?: boolean }) {
+  async function fetchPendingSubmissions() {
     const mapSessionStore = useMapSessionStore();
-    const countryCode = selectedCountryCode.value;
-    if (!countryCode) return;
-    if (!options?.force && moderationLoadStatus.value !== "idle") {
-      return;
-    }
+    if (!authStore.isModerator || uiStore.mapMode !== "moderation") return;
 
     moderationFetchToken += 1;
     const requestToken = moderationFetchToken;
-    const userId = authStore.user?.id;
-    const epoch = authStore.getSessionEpoch();
-    moderationLoadStatus.value = "loading";
+    const session = authStore.currentSession();
+    isLoading.value = true;
 
     function isCurrentRequest(): boolean {
       return (
         requestToken === moderationFetchToken &&
-        uiStore.mode === "moderation" &&
-        selectedCountryCode.value === countryCode &&
-        authStore.user?.id === userId &&
-        epoch === authStore.getSessionEpoch()
+        uiStore.mapMode === "moderation" &&
+        authStore.isModerator &&
+        session.isCurrent()
       );
     }
 
     try {
-      const [response, { changeRequestsFromWire }] = await Promise.all([
-        trpc.moderation.getPendingSubmissions.query({ countryCode }),
-        import("@/services/changes/changeRequestData"),
-      ]);
+      const response = await trpc.moderation.getPendingSubmissions.query();
 
       if (!isCurrentRequest()) return;
 
       const parsedChanges = changeRequestsFromWire(response.changeRequests);
 
-      const mapProjects = [];
+      const projectStore = useProjectStore();
       for (const project of Object.values(response.projectsById)) {
-        mapProjects.push({ ...project, tags: project.tags ?? [] });
+        projectStore.upsertProjectSummary(project);
       }
 
-      const fetchedProjectIds = mapSessionStore.applyMapSessionRows(
-        "moderation",
-        mapProjects,
-        response.mapOverlays.map(overlayWireToData),
-      );
+      mapSessionStore.applyMapSessionRows(response.mapOverlays.map(overlayWireToData));
 
       setModerationData({
-        projectIds: fetchedProjectIds,
         overlaysById: response.overlaysById,
         changeRequests: parsedChanges,
       });
     } catch (error) {
       if (!isCurrentRequest()) return;
-      moderationLoadStatus.value = "idle";
       console.error("Failed to load pending submissions:", error);
       toastError(t("moderation.fetchSubmissionsFailed"));
+    } finally {
+      if (requestToken === moderationFetchToken) isLoading.value = false;
     }
   }
 
-  watch(selectedCountryCode, invalidateModerationData, { flush: "sync" });
-
-  function setAllCountries(countries: CountryItem[]) {
-    allCountries.value = countries;
-    countriesLoaded.value = true;
-  }
-
-  function setPendingCounts(counts: { countryCode: string; total: number }[]) {
-    pendingCountsByCountry.value = new Map(counts.map((c) => [c.countryCode, c.total]));
-    pendingCountsLoaded.value = true;
-  }
-
-  function resetPendingCounts() {
-    pendingCountsLoaded.value = false;
-  }
+  watch(
+    () => uiStore.mapMode,
+    (mode) => {
+      if (mode !== "moderation") clearAllState();
+    },
+    { flush: "sync" },
+  );
 
   // Clear all state on logout or account switch.
   function clearAllState() {
-    selectedCountryCode.value = null;
+    previewIntent.value = null;
     invalidateModerationData();
-    allCountries.value = [];
-    countriesLoaded.value = false;
-    pendingCountsByCountry.value.clear();
-    pendingCountsLoaded.value = false;
   }
 
   return {
-    selectedCountryCode,
-    projects,
+    reviewImages,
     overlaysById,
-    overlaysByProjectId,
     changeRequests,
-    moderationLoadStatus,
-    allCountries,
-    countriesLoaded,
-    pendingCountsByCountry,
-    pendingCountsLoaded,
+    previewIntent,
+    previewState,
+    isLoading,
     setModerationData,
     fetchPendingSubmissions,
-    setAllCountries,
-    setPendingCounts,
-    resetPendingCounts,
     clearAllState,
   };
 });

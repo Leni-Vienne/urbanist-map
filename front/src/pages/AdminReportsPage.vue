@@ -1,5 +1,12 @@
 <template>
   <div class="p-8 max-w-350 mx-auto h-full overflow-y-auto">
+    <RouterLink
+      :to="{ name: 'Home' }"
+      class="mb-4 inline-flex items-center gap-2 text-sm font-medium text-primary-color hover:underline"
+    >
+      <i class="pi pi-arrow-left" aria-hidden="true"></i>
+      {{ t("admin.backToMap") }}
+    </RouterLink>
     <div class="flex items-center gap-4 mb-8">
       <h1 class="m-0 text-3xl font-semibold">
         {{ t("admin.reports.title") }}
@@ -8,14 +15,6 @@
         v-if="reportedUsers && reportedUsers.length > 0"
         :value="reportedUsers.length"
         severity="warning"
-      />
-      <Button
-        :label="t('admin.detached.title')"
-        icon="pi pi-link"
-        severity="secondary"
-        size="small"
-        class="ml-auto"
-        @click="$router.push('/admin/detached')"
       />
     </div>
 
@@ -55,7 +54,12 @@
 
       <Column field="username" :header="t('auth.username')" sortable>
         <template #body="slotProps">
-          <span class="font-semibold">{{ slotProps.data.username || "N/A" }}</span>
+          <RouterLink
+            :to="{ name: 'AdminUserContributions', params: { userId: slotProps.data.userId } }"
+            class="font-semibold text-primary-color hover:underline"
+          >
+            {{ slotProps.data.username || "N/A" }}
+          </RouterLink>
         </template>
       </Column>
 
@@ -67,15 +71,15 @@
         </template>
       </Column>
 
-      <Column :header="t('admin.reports.columns.pendingItems')" sortable>
+      <Column :header="t('admin.reports.columns.pendingItems')">
         <template #body="slotProps">
-          {{ slotProps.data.pendingProjects + slotProps.data.pendingOverlays }}
+          {{ slotProps.data.pendingOverlays }}
         </template>
       </Column>
 
-      <Column :header="t('admin.reports.columns.rejectedItems')" sortable>
+      <Column :header="t('admin.reports.columns.rejectedItems')">
         <template #body="slotProps">
-          {{ slotProps.data.rejectedProjects + slotProps.data.rejectedOverlays }}
+          {{ slotProps.data.rejectedOverlays }}
         </template>
       </Column>
 
@@ -271,8 +275,8 @@ async function loadReportedUsers() {
     loadState.value = "error";
     console.error("Error loading reported users:", error);
     toastError(
-      error instanceof Error ? error.message : String(error),
       t("admin.reports.messages.loadError"),
+      error instanceof Error ? error.message : String(error),
     );
   }
 }
@@ -284,18 +288,17 @@ async function clearReports(user: ReportedUser) {
     await trpc.moderation.clearUserReports.mutate({ userId: user.userId });
     if (lifetime.signal.aborted) return;
     toastSuccess(
-      t("admin.reports.messages.clearSuccessDetail", {
+      t("admin.reports.messages.clearSuccess", {
         username: user.username,
       }),
-      t("admin.reports.messages.clearSuccess"),
     );
     await loadReportedUsers();
   } catch (error) {
     if (lifetime.signal.aborted) return;
     console.error("Error clearing reports:", error);
     toastError(
-      error instanceof Error ? error.message : String(error),
       t("admin.reports.messages.clearError"),
+      error instanceof Error ? error.message : String(error),
     );
   } finally {
     clearingUsers.delete(user.userId);
@@ -326,10 +329,9 @@ async function confirmBan() {
     if (lifetime.signal.aborted || banDialog.value !== dialog) return;
 
     toastSuccess(
-      t("admin.reports.messages.banSuccessDetail", {
+      t("admin.reports.messages.banSuccess", {
         username: dialog.user.username,
       }),
-      t("admin.reports.messages.banSuccess"),
     );
 
     banDialog.value = null;
@@ -338,8 +340,8 @@ async function confirmBan() {
     if (lifetime.signal.aborted || banDialog.value !== dialog) return;
     console.error("Error banning user:", error);
     toastError(
-      error instanceof Error ? error.message : String(error),
       t("admin.reports.messages.banError"),
+      error instanceof Error ? error.message : String(error),
     );
   } finally {
     if (banDialog.value === dialog) dialog.phase = "confirming";

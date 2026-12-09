@@ -6,19 +6,17 @@ import { useUiStore } from "./uiStore";
 import { useMapSessionStore } from "./mapSessionStore";
 import { useModerationStore } from "./moderationStore";
 
-test("a country round trip invalidates the old moderation request without a mounted map", async () => {
+test("leaving moderation invalidates its pending queue request before re-entry", async () => {
   setActivePinia(createPinia());
   useAuthStore().user = {
     id: "moderator",
     email: "moderator@example.com",
     username: "Moderator",
     role: "admin",
-    moderatedCountries: null,
     emailVerified: true,
   };
-  useUiStore().setMode("moderation");
+  useUiStore().selectTab("moderation");
   const store = useModerationStore();
-  store.selectedCountryCode = "FRA";
 
   const started = Promise.withResolvers<undefined>();
   const delayed = Promise.withResolvers<Response>();
@@ -37,12 +35,11 @@ test("a country round trip invalidates the old moderation request without a moun
     await started.promise;
     useMapSessionStore().snapshot = {
       mode: "moderation",
-      projectIds: ["old-country"],
       overlayIds: [],
     };
-    store.selectedCountryCode = "CHE";
+    useUiStore().selectTab("contribute");
     expect(useMapSessionStore().snapshot).toBeNull();
-    store.selectedCountryCode = "FRA";
+    useUiStore().selectTab("moderation");
     delayed.resolve(
       Response.json([
         {
@@ -58,7 +55,7 @@ test("a country round trip invalidates the old moderation request without a moun
       ]),
     );
     await request;
-    expect(store.moderationLoadStatus).toBe("idle");
+    expect(store.isLoading).toBeFalse();
     expect(useMapSessionStore().snapshot).toBeNull();
   } finally {
     fetchSpy.mockRestore();

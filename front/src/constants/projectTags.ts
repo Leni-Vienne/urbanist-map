@@ -1,5 +1,5 @@
 import type { Component } from "vue";
-import Bike from "@lucide/vue/dist/esm/icons/bike.mjs";
+import PersonCycling from "@lucide/vue/dist/esm/icons/person-cycling.mjs";
 import Briefcase from "@lucide/vue/dist/esm/icons/briefcase.mjs";
 import Building from "@lucide/vue/dist/esm/icons/building.mjs";
 import Bus from "@lucide/vue/dist/esm/icons/bus.mjs";
@@ -15,7 +15,6 @@ import TrainTrack from "@lucide/vue/dist/esm/icons/train-track.mjs";
 import Trees from "@lucide/vue/dist/esm/icons/trees.mjs";
 import WavesHorizontal from "@lucide/vue/dist/esm/icons/waves-horizontal.mjs";
 import SquareM from "@lucide/vue/dist/esm/icons/square-letter-m.mjs";
-import RoadIcon from "@/components/icons/RoadIcon.vue";
 import TramIcon from "@/components/icons/TramIcon.vue";
 
 // Colors are expressed as inline style values so they work without Tailwind purging.
@@ -25,10 +24,7 @@ export interface ProjectTag {
   color: string;
   /** hex or CSS color for the chip text */
   textColor: string;
-  /** icon component rendered wherever the tag stands in for a missing image */
-  icon: Component;
-  /** if true, hidden from pickers but still rendered on existing projects */
-  hidden?: boolean;
+  icon: Component | string;
 }
 
 // inspired by OpenRailwayMap's style
@@ -42,10 +38,10 @@ export const PROJECT_TAGS: ProjectTag[] = [
   { slug: "industrial", color: "#f9a825", textColor: "#ffffff", icon: Factory },
   { slug: "tram", color: "#ff75d1", textColor: "#ffffff", icon: TramIcon },
   { slug: "rail", color: "#f97316", textColor: "#ffffff", icon: TrainTrack },
-  { slug: "bike", color: "#60a5fa", textColor: "#ffffff", icon: Bike },
+  { slug: "bike", color: "#60a5fa", textColor: "#ffffff", icon: PersonCycling },
   { slug: "light_rail", color: "#22c55e", textColor: "#ffffff", icon: TramIcon },
   { slug: "park", color: "#22c55e", textColor: "#ffffff", icon: Trees },
-  { slug: "road", color: "#dc2626", textColor: "#ffffff", icon: RoadIcon },
+  { slug: "road", color: "#dc2626", textColor: "#ffffff", icon: "pi pi-car" },
   { slug: "subway", color: "#4c4cfc", textColor: "#ffffff", icon: SquareM },
   { slug: "pedestrian", color: "#d8a82e", textColor: "#ffffff", icon: Footprints },
   { slug: "bus", color: "#ce4444", textColor: "#ffffff", icon: Bus },
@@ -77,13 +73,6 @@ export function getTagChipStyle(slug: string): TagChipStyle {
   const tag = PROJECT_TAG_MAP.get(slug);
   if (!tag) return { backgroundColor: DEFAULT_TAG_COLOR, color: "#ffffff" };
   return { backgroundColor: tag.color, color: tag.textColor };
-}
-
-/** Resolve a project's first tag to its icon; null when untagged or the tag is unknown. */
-export function getProjectTagIcon(tags: string[]): Component | null {
-  const firstTag = tags[0];
-  if (!firstTag) return null;
-  return PROJECT_TAG_MAP.get(firstTag)?.icon ?? null;
 }
 
 // Areal development tags grouped under the close-zoom hint in the filter UI.

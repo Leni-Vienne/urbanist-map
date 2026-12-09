@@ -23,7 +23,7 @@ bun run dev-back
 bun run dev-front
 ```
 
-The app runs without R2, OAuth, or Turnstile credentials in dev (uploads stay local, captcha is skipped). Verification emails for signup are caught by the local mailpit instance, viewable at http://localhost:8025.
+Browsing works without OAuth credentials in dev. OpenStreetMap sign-in and editing use the application configured in `.env`. Uploads stay local without R2 credentials.
 
 ## Contributing
 

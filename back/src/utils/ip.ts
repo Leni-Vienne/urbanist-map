@@ -1,7 +1,7 @@
 import type { Context } from "hono";
-import { getConnInfo } from "@hono/bun";
+import type { AppEnv } from "../lib/types";
 
-export function getClientIp(c: Context): string {
+export function getClientIp(c: Pick<Context<AppEnv>, "req" | "env">): string {
   // Cloudflare specific header (most secure if behind Cloudflare)
   const cfIp = c.req.header("cf-connecting-ip");
   if (cfIp) return cfIp;
@@ -12,6 +12,7 @@ export function getClientIp(c: Context): string {
     return (forwardedFor.split(",")[0] ?? "").trim();
   }
 
-  // Fallback to direct connection IP (for local dev)
-  return getConnInfo(c).remote.address ?? "unknown";
+  // In-process requests have no Bun connection.
+  const server = c.env?.server ?? c.env;
+  return server?.requestIP?.(c.req.raw)?.address ?? "unknown";
 }

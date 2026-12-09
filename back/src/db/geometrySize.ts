@@ -1,5 +1,3 @@
-import { sql, type SQL } from "drizzle-orm";
-
 // Spatial extent of a project's shape in meters. `geom` and `env` are SQL expressions for the
 // geometry and its ST_Envelope (controlled literals, never user input); taking the envelope
 // separately lets a bulk caller compute it once per row rather than once per reference.
@@ -38,11 +36,4 @@ export function geometrySizeMSql(geom: string, env: string): string {
         ST_Length(ST_BoundingDiagonal(${env})::geography)
       )
   END`;
-}
-
-// Size for a single client-supplied shape, as a scalar subquery so `geomExpr` (a ST_GeomFromGeoJSON
-// call carrying the GeoJSON as a bound parameter) is named once instead of re-parsed at every
-// reference inside the CASE.
-export function scalarGeometrySizeMSql(geomExpr: SQL): SQL {
-  return sql`(SELECT ${sql.raw(geometrySizeMSql("g.geom", "ST_Envelope(g.geom)"))} FROM (SELECT ${geomExpr} AS geom) g)`;
 }

@@ -15,7 +15,7 @@ import { onMounted, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "v
 import { Marker, type Map as MaplibreMap, type FeatureIdentifier } from "maplibre-gl";
 import { useI18n } from "vue-i18n";
 import { onMapReady } from "@/services/core/map";
-import { MAP_CONFIG, getEffectiveThreshold } from "@/constants/mapConstants";
+import { overlayMinZoom } from "@/constants/mapConstants";
 import { isMobile } from "@/services/core/viewport";
 import { decodeRenderImagePin, type RenderImagePinData } from "@/services/map/renderImagePin";
 import { imageRequiresCredentials } from "@/utils/imageUrl";
@@ -80,16 +80,12 @@ function openImage(data: RenderImagePinData): void {
 function syncPins(): void {
   const map = target;
   if (!map) return;
-  const showPins = map.getZoom() >= getEffectiveThreshold(MAP_CONFIG.MIN_ZOOM_FOR_OVERLAYS);
-  const layers = [
-    "project-points",
-    "pending-project-points",
-    ...PROJECT_SHAPE_QUERY_LAYERS,
-    ...PROJECT_SHAPE_QUERY_LAYERS.map((id) => `pending-${id}`),
-  ].filter((id) => showPins && map.getLayer(id));
+  const showPins = map.getZoom() >= overlayMinZoom();
+  const layers = ["project-points", "retired-render-pins", ...PROJECT_SHAPE_QUERY_LAYERS].filter(
+    (id) => showPins && map.getLayer(id),
+  );
   const next = new Map<string, { data: RenderImagePinData; points: FeatureIdentifier[] }>();
-  // Rendered queries inherit every layer filter, zoom gate and editor exclusion. Pending
-  // features come first in draw order, so a local edit wins over a duplicate approved feature.
+  // Rendered queries inherit every layer filter and zoom gate.
   // Below the shared image threshold, leave `next` empty so the normal removal pass
   // tears down thumbnails and restores any ordinary points they covered.
   if (layers.length > 0) {
@@ -99,7 +95,7 @@ function syncPins(): void {
       // Shape-backed pins use the parent's visibility; only center-point features own a
       // circle to hide. Never hide or otherwise alter the project's vector geometry.
       const points: FeatureIdentifier[] = [];
-      if (feature.layer.id === "project-points" || feature.layer.id === "pending-project-points") {
+      if (feature.layer.id === "project-points") {
         const point: FeatureIdentifier = {
           source: feature.source,
           id: feature.id ?? data.projectId,

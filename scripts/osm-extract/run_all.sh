@@ -53,10 +53,7 @@ if [[ "$SOURCE" != *.osm.pbf ]]; then
     exit 1
 fi
 
-# Fail before the expensive filter rather than after it if --import cannot run.
-if [[ -n "$IMPORT_FLAG" ]]; then
-    command -v bun &>/dev/null || { log_error "bun not found (required for --import)"; exit 1; }
-fi
+command -v bun &>/dev/null || { log_error "bun not found (required for areal extraction)"; exit 1; }
 
 SOURCE_ABS="$(realpath "$SOURCE")"
 COMBINED_PBF="${SOURCE_ABS%.osm.pbf}_proposed.osm.pbf"

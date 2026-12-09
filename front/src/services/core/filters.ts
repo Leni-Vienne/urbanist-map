@@ -60,7 +60,6 @@ export type FilterableProject = {
   name?: string | null;
   geometrySizeM?: number | null;
   lastModifiedMs?: number | null;
-  hasImage: boolean;
 };
 
 function matchesTags(tags: readonly string[] | null | undefined): boolean {
@@ -90,9 +89,7 @@ export function matchesProjectFilters(project: FilterableProject): boolean {
   if (nameMode !== "all" && isNamed !== (nameMode === "named")) return false;
 
   if (!matchesRange(project.geometrySizeM ?? 0, sizeFilterRange.value)) return false;
-  if (!matchesRange(project.lastModifiedMs, lastModifiedDateRange.value)) return false;
-
-  return !showOnlyWithImages.value || project.hasImage;
+  return matchesRange(project.lastModifiedMs, lastModifiedDateRange.value);
 }
 
 // Empty selection = all statuses visible.
@@ -153,18 +150,29 @@ export const sizeFilterRange = computed<[number, number]>(() => {
 const DATE_SLIDER_ORIGIN_YEAR = 2004;
 export const DATE_SLIDER_MAX = 100;
 const MS_PER_DAY = 86_400_000;
-const nowMs = Date.now();
-const originMs = new Date(DATE_SLIDER_ORIGIN_YEAR, 0, 1).getTime();
-const totalDaysSpan = Math.max(1, (nowMs - originMs) / MS_PER_DAY);
 
-export function posToDaysAgo(pos: number): number {
+// Anchor the scale at read time, not module load: a long-lived tab must not keep reporting
+// yesterday's "today".
+function dateScale() {
+  const nowMs = Date.now();
+  const originMs = new Date(DATE_SLIDER_ORIGIN_YEAR, 0, 1).getTime();
+  const totalDaysSpan = Math.max(1, (nowMs - originMs) / MS_PER_DAY);
+  return { nowMs, originMs, totalDaysSpan };
+}
+
+function daysAgo(pos: number, totalDaysSpan: number): number {
   return (totalDaysSpan + 1) ** ((DATE_SLIDER_MAX - pos) / DATE_SLIDER_MAX) - 1;
 }
 
+export function posToDaysAgo(pos: number): number {
+  return daysAgo(pos, dateScale().totalDaysSpan);
+}
+
 export function posToMs(pos: number): number {
+  const { nowMs, originMs, totalDaysSpan } = dateScale();
   if (pos <= 0) return originMs;
   if (pos >= DATE_SLIDER_MAX) return nowMs;
-  return nowMs - posToDaysAgo(pos) * MS_PER_DAY;
+  return nowMs - daysAgo(pos, totalDaysSpan) * MS_PER_DAY;
 }
 
 export const dateSliderPositions = singleBoundSlider(DATE_SLIDER_MAX);

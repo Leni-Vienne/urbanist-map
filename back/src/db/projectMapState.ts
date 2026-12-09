@@ -29,7 +29,6 @@ export async function captureProjectMapState(
   const bounds = await executor.execute<TileBounds>(sql`
     WITH affected AS (
       SELECT id, geometry, center_coordinate FROM projects WHERE id IN (${parameters})
-        AND status = 'approved'
     ), shapes AS (
       SELECT geometry AS geom FROM affected
       UNION ALL

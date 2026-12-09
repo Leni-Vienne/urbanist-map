@@ -8,8 +8,8 @@ type SqlExecutor = Pick<typeof db, "execute">;
 function indexableExpr(): ReturnType<typeof sql> {
   const properties = jsonObjectSql(sql`projects.external_properties`);
   return sql`COALESCE((
-    NULLIF(BTRIM(projects.name), '') IS NOT NULL
-    AND projects.status = 'approved'
+    projects.in_project_index
+    AND NULLIF(BTRIM(projects.name), '') IS NOT NULL
     AND (
       EXISTS (
         SELECT 1 FROM overlays o

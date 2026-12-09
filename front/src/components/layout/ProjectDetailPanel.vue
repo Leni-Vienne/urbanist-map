@@ -1,488 +1,603 @@
 <template>
-  <div ref="detailPanel" class="project-detail-panel flex flex-col h-full min-h-0">
-    <div v-if="!project || loadStatus === 'unavailable'" class="flex min-h-0 flex-1 flex-col">
+  <div
+    id="project-detail-panel"
+    ref="detailPanel"
+    tabindex="-1"
+    class="flex flex-col flex-1 min-h-0 bg-project-card"
+  >
+    <div
+      ref="scrollArea"
+      class="detail-scroll-area min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      :style="{ '--project-title-height': `${titleHeight}px` }"
+    >
+      <!-- Keep the close button outside the banner's clipping area as the cover scrolls away. -->
       <div
-        class="drawer-drag-handle flex shrink-0 items-center gap-2 pl-4 pr-2"
-        :class="isMobile ? 'pt-3 pb-2' : 'py-2.5'"
+        v-if="coverAsBanner"
+        class="pointer-events-none sticky top-2 z-20 flex h-0 items-start justify-end pr-2"
       >
-        <div
-          v-if="loadStatus === 'loading'"
-          class="h-4 w-2/3 rounded bg-(--p-content-hover-background)"
-          aria-hidden="true"
-        ></div>
-        <span v-else class="font-semibold">{{ $t("project.detailsTitle") }}</span>
         <button
-          type="button"
           ref="closeButton"
+          type="button"
           :aria-label="$t('common.close')"
-          class="ml-auto w-8 h-8 shrink-0 rounded-md flex items-center justify-center cursor-pointer transition-colors duration-150 text-sm text-muted-color bg-transparent border-0 hover:text-color hover:bg-(--p-content-hover-background)"
-          @click="handleBack"
+          :class="headerButtonClass"
+          @click="focusStore.setSelectionTarget(null)"
         >
-          <i class="pi pi-times"></i>
+          <i class="pi pi-times" aria-hidden="true"></i>
         </button>
       </div>
-      <div
-        v-if="loadStatus === 'loading'"
-        role="status"
-        class="min-h-0 overflow-hidden px-4 pt-1 pb-3"
-      >
-        <span class="sr-only">{{ $t("common.loading") }}</span>
-        <div class="flex flex-col gap-3" aria-hidden="true">
-          <div class="h-3 w-3/4 rounded bg-(--p-content-hover-background)"></div>
-          <div class="h-3 w-full rounded bg-(--p-content-hover-background)"></div>
-          <div class="h-3 w-1/2 rounded bg-(--p-content-hover-background)"></div>
-          <div class="h-32 w-full rounded-lg bg-(--p-content-hover-background)"></div>
+      <header class="contents">
+        <div
+          class="detail-title isolate sticky z-10 overflow-clip"
+          :class="[
+            coverAsBanner ? 'collapsing-cover bg-neutral-900' : 'bg-project-card',
+            coverAsBanner && canContribute && 'compact-cover',
+            mobile && cover && 'flex items-center gap-2.5 pl-4',
+          ]"
+        >
+          <button
+            v-if="cover"
+            id="project-cover-button"
+            type="button"
+            :aria-label="$t('overlay.viewFullImage')"
+            class="group cursor-zoom-in focus-visible:outline-2"
+            :class="
+              coverAsBanner
+                ? 'absolute inset-0 -z-10 focus-visible:-outline-offset-2 focus-visible:outline-white'
+                : 'relative size-14 shrink-0 overflow-hidden rounded-lg focus-visible:outline-offset-2 focus-visible:outline-primary-color'
+            "
+            @click="openCover"
+          >
+            <img
+              :key="cover.url"
+              :src="cover.url"
+              :crossorigin="cover.crossorigin"
+              :referrerpolicy="cover.referrerpolicy"
+              alt=""
+              class="absolute inset-0 size-full object-cover"
+              @error="handleImageError(cover.url)"
+            />
+            <span
+              v-if="coverAsBanner"
+              class="absolute inset-0 bg-linear-to-t from-black/90 to-black/10"
+              aria-hidden="true"
+            />
+            <span
+              class="absolute flex items-center justify-center rounded-full bg-black/60 text-white"
+              :class="
+                coverAsBanner
+                  ? 'right-3 bottom-2 size-6 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+                  : 'right-1 bottom-1 size-5 text-xs'
+              "
+              aria-hidden="true"
+            >
+              <i class="pi pi-search-plus" />
+            </span>
+          </button>
+          <div
+            ref="titleBar"
+            class="flex min-w-0 flex-1 items-center gap-2 pr-3"
+            :class="
+              coverAsBanner
+                ? 'pointer-events-none min-h-18 py-2 pl-4'
+                : cover
+                  ? 'min-h-18 py-2'
+                  : 'pt-3 pb-2 pl-4'
+            "
+          >
+            <div
+              v-if="displayedProject"
+              class="min-w-0 flex-1"
+              :class="coverAsBanner && (canEditOsm && !canContribute ? 'pr-17' : 'pr-8')"
+            >
+              <h1
+                class="flex min-w-0 max-w-full items-center gap-1.5 leading-snug"
+                :class="coverAsBanner ? 'text-xl' : 'text-base'"
+              >
+                <img
+                  v-if="squareLogoUrl"
+                  :src="squareLogoUrl"
+                  alt=""
+                  class="size-[1lh] shrink-0 self-start rounded-[2px] object-contain"
+                  referrerpolicy="no-referrer"
+                  loading="eager"
+                />
+                <button
+                  type="button"
+                  :aria-label="$t('project.centerOnMap')"
+                  class="min-w-0 self-baseline p-0 text-left font-semibold wrap-break-word bg-transparent border-0 cursor-pointer pointer-events-auto underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-color"
+                  :class="titleColor"
+                  @click="handleRecenter"
+                >
+                  {{ displayTitle.name }}
+                </button>
+              </h1>
+              <p
+                v-if="projectLocation && !titleFromLocation"
+                class="mt-0.5 truncate"
+                :class="coverAsBanner ? 'text-sm text-white/90' : 'text-xs text-muted-color'"
+                :title="projectLocation"
+              >
+                {{ projectLocation }}
+              </p>
+            </div>
+            <div
+              v-else-if="loadStatus === 'loading'"
+              class="h-4 w-2/3 self-center rounded bg-(--p-content-hover-background)"
+              aria-hidden="true"
+            ></div>
+            <span v-else class="self-center font-semibold">{{ $t("project.detailsTitle") }}</span>
+            <div
+              class="ml-auto flex shrink-0 gap-1 self-start"
+              :class="coverAsBanner && 'absolute top-2 right-11'"
+            >
+              <button
+                v-if="displayedProject && !canContribute"
+                type="button"
+                :aria-label="$t('project.images')"
+                :title="$t('project.images')"
+                :class="headerButtonClass"
+                @click="showImages"
+              >
+                <i class="pi pi-images" aria-hidden="true"></i>
+              </button>
+              <button
+                v-if="canEditOsm"
+                type="button"
+                :aria-label="$t('project.editOsmData')"
+                :title="$t('project.editOsmData')"
+                :class="headerButtonClass"
+                @click="editOsmWay"
+              >
+                <i class="pi pi-pencil" aria-hidden="true"></i>
+              </button>
+              <button
+                v-if="!coverAsBanner"
+                ref="closeButton"
+                type="button"
+                :aria-label="$t('common.close')"
+                :class="headerButtonClass"
+                @click="focusStore.setSelectionTarget(null)"
+              >
+                <i class="pi pi-times" aria-hidden="true"></i>
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
-      <div v-else role="status" class="min-h-0 overflow-y-auto px-4 pb-4 text-sm">
-        <p>{{ $t(loadStatus === "error" ? "project.loadError" : "project.unavailable") }}</p>
-        <Button
-          v-if="loadStatus === 'error'"
-          :label="$t('common.retry')"
-          icon="pi pi-refresh"
-          size="small"
-          severity="secondary"
-          @click="handleRetry"
+        <div
+          v-if="titleTags?.length || timelineStatusLabel"
+          class="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4"
+        >
+          <TagChip
+            v-for="tag in titleTags"
+            :key="tag"
+            :tag="tag"
+            tinted
+            class="max-w-full wrap-anywhere"
+          />
+          <span v-if="timelineStatusLabel" class="text-sm font-semibold text-color">
+            {{ timelineStatusLabel }}
+          </span>
+        </div>
+      </header>
+
+      <div :key="displayedProject?.id" class="px-4 pt-1 pb-2">
+        <div v-if="!displayedProject && loadStatus === 'loading'" role="status">
+          <span class="sr-only">{{ $t("common.loading") }}</span>
+          <div class="flex flex-col gap-3" aria-hidden="true">
+            <div class="h-3 w-3/4 rounded bg-(--p-content-hover-background)"></div>
+            <div class="h-3 w-full rounded bg-(--p-content-hover-background)"></div>
+            <div class="h-3 w-1/2 rounded bg-(--p-content-hover-background)"></div>
+            <div class="h-32 w-full rounded-lg bg-(--p-content-hover-background)"></div>
+          </div>
+        </div>
+        <div
+          v-else-if="loadStatus === 'error' || !displayedProject"
+          role="status"
+          class="flex flex-col items-start gap-2 text-sm"
+          :class="{ 'mb-3': displayedProject }"
+        >
+          <p>{{ $t(loadStatus === "error" ? "project.loadError" : "project.unavailable") }}</p>
+          <Button
+            v-if="loadStatus === 'error'"
+            :label="$t('common.retry')"
+            icon="pi pi-refresh"
+            size="small"
+            severity="secondary"
+            @click="handleRetry"
+          />
+        </div>
+        <p v-if="description" class="mb-1 text-sm leading-5 wrap-break-word whitespace-pre-line">
+          {{ description }}
+        </p>
+
+        <dl
+          v-if="details.length"
+          class="grid grid-cols-[max-content_1fr] items-baseline gap-x-2 text-sm leading-[1.375rem]"
+        >
+          <template v-for="entry in details" :key="entry.key">
+            <dt class="text-muted-color">{{ entry.label }}</dt>
+            <dd class="font-medium text-color wrap-anywhere">
+              <a
+                v-if="entry.href"
+                :href="entry.href"
+                :title="entry.href"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="font-normal text-primary-color underline decoration-primary-color/40 underline-offset-2 hover:decoration-current focus-visible:decoration-current"
+                @click.stop
+                >{{ entry.display }}</a
+              >
+              <template v-else>{{ entry.display }}</template>
+            </dd>
+          </template>
+        </dl>
+        <ProjectSourceRow
+          :project="displayedProject"
+          :source-href="source?.href"
+          :class="{ 'mt-2': description || details.length }"
+        />
+        <details v-if="canContribute && typeof osmEditTarget === 'string'">
+          <summary
+            class="w-fit cursor-pointer rounded-sm py-1.5 text-sm text-muted-color underline-offset-2 hover:text-color hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-color"
+          >
+            {{ $t("project.osmEditUnavailable") }}
+          </summary>
+          <p class="mb-1 text-sm leading-5 text-muted-color">{{ $t(osmEditTarget) }}</p>
+        </details>
+        <ProjectOverlayImages
+          v-if="displayedProject && canContribute"
+          :project="displayedProject"
+          :wikidata="wikidataEntity"
+          :render="projectRender"
+          :cover-url="cover?.url"
+          @preview="openGalleryImage"
         />
       </div>
     </div>
-    <template v-else>
-      <div class="flex flex-col flex-auto min-h-0">
-        <!-- Doubles as the drawer drag handle on mobile. -->
-        <div
-          class="drawer-drag-handle shrink-0 pl-4 pr-2"
-          :class="isMobile ? 'pt-3 pb-2' : 'py-2.5'"
-        >
-          <div class="flex gap-2 items-center">
-            <h1 class="flex-1 flex items-center gap-1.5 min-w-0">
-              <!-- Wikidata logo (e.g. metro line badge) shown when available -->
-              <img
-                v-if="wikidataEntity?.logoUrl"
-                :src="wikidataEntity.logoUrl"
-                alt=""
-                class="w-5 h-5 object-contain shrink-0"
-                referrerpolicy="no-referrer"
-                loading="eager"
-              />
-              <button
-                v-if="canRecenter"
-                type="button"
-                :aria-label="$t('project.centerOnMap')"
-                class="min-w-0 p-0 text-left text-base font-semibold leading-snug wrap-break-word bg-transparent border-0 cursor-pointer underline-offset-2 hover:text-primary-color hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-color"
-                :class="project?.name?.trim() ? 'text-color' : 'text-muted-color italic'"
-                @click="handleRecenter"
-              >
-                {{ displayName }}
-              </button>
-              <span
-                v-else
-                class="text-base font-semibold leading-snug wrap-break-word"
-                :class="project?.name?.trim() ? 'text-color' : 'text-muted-color italic'"
-              >
-                {{ displayName }}
-              </span>
-            </h1>
-            <div class="flex gap-1 shrink-0">
-              <!-- Edit: switch to edit mode and pin this project in the contribute panel, so the
-                   user can act on it (add images, draw, edit fields) without closing the detail and
-                   switching tabs by hand. -->
-              <button
-                type="button"
-                :aria-label="$t('common.edit')"
-                class="w-8 h-8 rounded-md flex items-center justify-center cursor-pointer transition-colors duration-150 text-sm text-primary-color bg-transparent border-0 hover:text-primary-hover-color hover:bg-(--p-content-hover-background)"
-                @click="handleEdit"
-              >
-                <i class="pi pi-pencil"></i>
-              </button>
-              <!-- Close: returns to the panel's tab content -->
-              <button
-                type="button"
-                ref="closeButton"
-                :aria-label="$t('common.close')"
-                class="w-8 h-8 rounded-md flex items-center justify-center cursor-pointer transition-colors duration-150 text-sm text-muted-color bg-transparent border-0 hover:text-color hover:bg-(--p-content-hover-background)"
-                @click="handleBack"
-              >
-                <i class="pi pi-times"></i>
-              </button>
-            </div>
-          </div>
-        </div>
 
-        <div class="relative flex-auto min-h-0">
-          <div
-            ref="scrollAreaRef"
-            class="detail-scroll-area h-full overflow-y-auto overscroll-contain"
-          >
-            <div ref="contentRef" :class="isMobile ? 'px-4 pt-3 pb-4' : 'px-4 pt-1 pb-3'">
-              <div
-                v-if="loadStatus === 'error'"
-                role="status"
-                class="mb-3 flex flex-col items-start gap-2 text-sm"
-              >
-                <p>{{ $t("project.loadError") }}</p>
-                <Button
-                  :label="$t('common.retry')"
-                  icon="pi pi-refresh"
-                  size="small"
-                  severity="secondary"
-                  @click="handleRetry"
-                />
-              </div>
-              <ProjectMetadataCard
-                :project="project"
-                :wikidata-entity="wikidataEntity"
-                :compact="!isMobile"
-              />
-
-              <div v-if="mapOverlays.length > 0" class="mt-2.5 pt-2.5 border-t border-surface">
-                <div class="flex items-center gap-2">
-                  <div
-                    v-if="canScrollMapImagesBackward || canScrollMapImagesForward"
-                    class="order-2 flex items-center gap-1"
-                  >
-                    <button
-                      type="button"
-                      class="w-6 h-6 rounded-md flex items-center justify-center border border-surface bg-content-background text-muted-color cursor-pointer hover:text-color hover:bg-(--p-content-hover-background) disabled:opacity-30 disabled:cursor-default"
-                      :aria-label="$t('project.previousMapImages')"
-                      :disabled="!canScrollMapImagesBackward"
-                      @click="scrollMapImages(-1)"
-                    >
-                      <i class="pi pi-chevron-left text-[10px]"></i>
-                    </button>
-                    <button
-                      type="button"
-                      class="w-6 h-6 rounded-md flex items-center justify-center border border-surface bg-content-background text-muted-color cursor-pointer hover:text-color hover:bg-(--p-content-hover-background) disabled:opacity-30 disabled:cursor-default"
-                      :aria-label="$t('project.nextMapImages')"
-                      :disabled="!canScrollMapImagesForward"
-                      @click="scrollMapImages(1)"
-                    >
-                      <i class="pi pi-chevron-right text-[10px]"></i>
-                    </button>
-                  </div>
-                  <div
-                    ref="mapImageScroll"
-                    class="map-image-scroll order-1 min-w-0 flex-1 flex gap-2 overflow-x-auto overscroll-x-contain"
-                    role="group"
-                    :aria-label="$t('project.mapImages')"
-                    @scroll="updateMapImageScroll"
-                  >
-                    <button
-                      v-for="mapOverlay in mapOverlays"
-                      :key="mapOverlay.id"
-                      type="button"
-                      class="w-16 h-16 p-0 shrink-0 overflow-hidden rounded-lg border-2 bg-(--p-content-hover-background) cursor-pointer transition-all duration-150 hover:border-primary-color active:scale-95 flex items-center justify-center"
-                      :class="
-                        mapOverlay.id === overlay?.id ? 'border-primary-color' : 'border-surface'
-                      "
-                      :aria-label="mapOverlay.caption || $t('overlay.untitled')"
-                      :aria-current="mapOverlay.id === overlay?.id ? 'true' : undefined"
-                      @click="handleMapOverlayClick(mapOverlay)"
-                    >
-                      <img
-                        v-if="!thumbnailErrors[mapOverlay.id]"
-                        :src="buildThumbnailUrl(mapOverlay.filename)"
-                        alt=""
-                        class="w-full h-full object-cover"
-                        loading="lazy"
-                        :crossorigin="
-                          imageRequiresCredentials(buildThumbnailUrl(mapOverlay.filename))
-                            ? 'use-credentials'
-                            : undefined
-                        "
-                        @error="handleThumbnailError(mapOverlay.id)"
-                      />
-                      <i v-else class="pi pi-image text-xl text-muted-color"></i>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <figure
-                v-for="image in images"
-                :key="image.url"
-                class="m-0 mt-2.5 pt-2.5 border-t border-surface"
-              >
-                <!-- Reserve the preview height before the image loads for stable panel sizing. -->
-                <button
-                  type="button"
-                  class="group relative flex w-full items-center p-0 overflow-hidden rounded-lg border-0 bg-(--p-content-hover-background) cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-color"
-                  :class="isMobile ? 'h-48' : 'h-40'"
-                  :aria-label="`${$t('overlay.viewFullImage')} — ${image.header}`"
-                  @click="lightbox?.open(image)"
-                >
-                  <img
-                    :src="image.url"
-                    :alt="image.header"
-                    :crossorigin="image.crossorigin"
-                    :referrerpolicy="image.referrerpolicy"
-                    class="block w-full object-cover"
-                    :class="isMobile ? 'max-h-48' : 'max-h-40'"
-                    loading="lazy"
-                  />
-                  <span
-                    class="absolute right-2 bottom-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center shadow-sm transition-colors duration-150 group-hover:bg-black/75"
-                    aria-hidden="true"
-                  >
-                    <i class="pi pi-search-plus text-xs"></i>
-                  </span>
-                </button>
-              </figure>
-
-              <!-- Show view original button for pending replacements -->
-              <div
-                v-if="overlay?.replacesOverlayId && overlay?.status === 'pending'"
-                class="mt-2.5 pt-2.5 border-t border-surface"
-              >
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-2 font-medium text-sm text-purple-600 dark:text-purple-300 bg-purple-50 dark:bg-purple-400/12 border border-purple-200 dark:border-purple-400/40 rounded-md cursor-pointer px-3 py-1.5 transition-all w-full justify-center hover:bg-purple-100 dark:hover:bg-purple-400/20 hover:border-purple-300 dark:hover:border-purple-400/60 hover:text-purple-700 dark:hover:text-purple-200"
-                  @click="viewOriginalOverlay(overlay.replacesOverlayId)"
-                >
-                  <i class="pi pi-arrow-left text-sm"></i>
-                  {{ $t("overlay.viewOriginalOverlay") }}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </template>
-
+    <footer
+      v-if="displayedProject && canContribute"
+      class="project-actions grid shrink-0 grid-flow-col auto-cols-fr gap-2 px-4 pb-2"
+    >
+      <AddProjectImageButton :project="displayedProject" class="min-w-0" />
+      <ProjectImageSubmitButton
+        v-if="!mobile || hasImageChanges"
+        :project="displayedProject"
+        :disabled="uiStore.editor?.type === 'upload'"
+        class="min-w-0"
+      />
+    </footer>
     <ImageLightbox ref="lightbox" />
   </div>
 </template>
 
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  ref,
-  useTemplateRef,
-  watch,
-  watchPostEffect,
-} from "vue";
+import AddProjectImageButton from "@/components/project/AddProjectImageButton.vue";
+import ProjectImageSubmitButton from "@/components/project/ProjectImageSubmitButton.vue";
+import ProjectOverlayImages from "@/components/project/ProjectOverlayImages.vue";
+import ProjectSourceRow from "@/components/layout/ProjectSourceRow.vue";
+import ImageLightbox from "@/components/common/ImageLightbox.vue";
+import TagChip from "@/components/common/TagChip.vue";
+
+import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { useDetailProject } from "@/composables/project/useDetailProject";
+import { useProjectRender, type ProjectImage } from "@/composables/project/useProjectImages";
 import { useWikidataEntity } from "@/composables/project/useWikidataEntity";
 import { useImageErrors } from "@/composables/ui/useImageErrors";
-import { isMobile } from "@/services/core/viewport";
 
-import { useUiStore } from "@/stores/uiStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useAuthStore } from "@/stores/authStore";
+import { useFocusStore } from "@/stores/focusStore";
+import { DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT, useUiStore } from "@/stores/uiStore";
 
-import { navigateToOverlay, viewOriginalOverlay } from "@/services/overlay/navigation";
-import { flyToGeometry, mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
+import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
+import { mapLabelLanguageRef, pickBoundaryName } from "@/services/map/mapLabelLanguage";
+import { isProjectUnsaved } from "@/services/overlay/unsavedState";
+import { getOsmEditTarget } from "@/services/project/osmEditTarget";
+
+import { formatProjectDate, readProjectDates } from "@shared/projectDates";
+import { deriveSourceUrl, projectDescription } from "@shared/projectProperties";
+import { selectBoundaryLevels } from "@shared/types/boundary";
 import { buildShapeBounds } from "@/utils/cornersBounds";
-import { openProjectForEditing } from "@/services/core/projectSelection";
+import { getProjectDisplayTitle } from "@/utils/projectDisplayName";
+import {
+  formatProjectCapacity,
+  formatProjectHeight,
+  formatProjectLevels,
+  formatProjectStreet,
+} from "@/utils/projectFacts";
+import { imageRequiresCredentials } from "@/utils/imageUrl";
+import { formatReferenceUrl, formatWikipediaLink } from "@/utils/urlFormat";
 
-import { buildImageUrl, buildThumbnailUrl, imageRequiresCredentials } from "@/utils/imageUrl";
-import { getProjectDisplayName } from "@/utils/projectDisplayName";
-import type { ProjectMapOverlay } from "@/types/index";
-
-import ProjectMetadataCard from "@/components/map/popups/ProjectMetadataCard.vue";
-import ImageLightbox from "@/components/common/ImageLightbox.vue";
-
-// A full-size-viewable image, shaped so it can be handed straight to the lightbox.
-interface DetailImage {
-  url: string;
-  header: string;
-  crossorigin?: "use-credentials";
-  referrerpolicy?: "no-referrer";
-}
-
+const { mobile } = defineProps<{ mobile?: boolean }>();
 const i18n = useI18n();
-const { t } = i18n;
-const emit = defineEmits<{ "content-height": [height: number] }>();
 const detailPanel = useTemplateRef<HTMLElement>("detailPanel");
-
+const scrollArea = useTemplateRef<HTMLElement>("scrollArea");
 const closeButton = useTemplateRef<HTMLButtonElement>("closeButton");
-
+const titleBar = useTemplateRef<HTMLElement>("titleBar");
 const lightbox = useTemplateRef<InstanceType<typeof ImageLightbox>>("lightbox");
-const mapImageScroll = useTemplateRef<HTMLElement>("mapImageScroll");
-const canScrollMapImagesBackward = ref(false);
-const canScrollMapImagesForward = ref(false);
-let mapImageResizeObserver: ResizeObserver | null = null;
 
-const scrollAreaRef = useTemplateRef<HTMLElement>("scrollAreaRef");
-const contentRef = useTemplateRef<HTMLElement>("contentRef");
-
-const uiStore = useUiStore();
-const focusStore = useFocusStore();
 const authStore = useAuthStore();
-const { imageErrors: thumbnailErrors, handleImageError: handleThumbnailError } = useImageErrors();
+const focusStore = useFocusStore();
+const uiStore = useUiStore();
+const canContribute = computed(() => uiStore.activeTab === "contribute");
+const { project, gallery, loadStatus, retry } = useDetailProject();
+const displayedProject = computed(() => {
+  const awaitingGallery = canContribute.value && loadStatus.value === "loading" && !gallery.value;
+  return loadStatus.value === "unavailable" || awaitingGallery ? undefined : project.value;
+});
 
-const { project, overlay, loadStatus, retry } = useDetailProject();
-
+// The SEO shell renders a summary for clients that do not run JS. Drop it only once this panel
+// can show the same project, so a failed deep-link fetch keeps the server-rendered fallback.
 function replaceProjectSummary(): void {
-  if (detailPanel.value && project.value && loadStatus.value !== "unavailable") {
+  if (detailPanel.value && displayedProject.value) {
     document.getElementById("project-summary")?.remove();
   }
 }
 
 watchPostEffect(replaceProjectSummary);
-
-// Report the natural height, including the fixed header and scroll-area padding.
-// Observe the content as well as the panel so asynchronous text and images are included.
-function reportContentHeight(): void {
-  const panel = detailPanel.value;
-  const area = scrollAreaRef.value;
-  const content = contentRef.value;
-  if (isMobile.value || loadStatus.value === "loading" || !panel || !area || !content) return;
-  emit("content-height", panel.clientHeight - area.clientHeight + content.offsetHeight);
-}
-
-const contentHeightObserver = new ResizeObserver(reportContentHeight);
-function observeContentHeight(): void {
-  contentHeightObserver.disconnect();
-  if (detailPanel.value) contentHeightObserver.observe(detailPanel.value);
-  if (contentRef.value) contentHeightObserver.observe(contentRef.value);
-  reportContentHeight();
-}
-
-watch([detailPanel, contentRef, loadStatus, () => focusStore.selection], observeContentHeight, {
-  flush: "post",
+const osmEditTarget = computed(() => {
+  const current = displayedProject.value;
+  return current && loadStatus.value === "ready"
+    ? getOsmEditTarget(current, authStore.osmSandbox)
+    : null;
 });
-onBeforeUnmount(() => contentHeightObserver.disconnect());
+const canEditOsm = computed(() => typeof osmEditTarget.value === "number");
+const hasImageChanges = computed(() =>
+  displayedProject.value ? isProjectUnsaved(displayedProject.value) : false,
+);
 
-const mapOverlays = computed(() => project.value?.mapOverlays ?? []);
-
-function updateMapImageScroll(): void {
-  const element = mapImageScroll.value;
-  if (!element) {
-    canScrollMapImagesBackward.value = false;
-    canScrollMapImagesForward.value = false;
-    return;
-  }
-
-  canScrollMapImagesBackward.value = element.scrollLeft > 1;
-  canScrollMapImagesForward.value =
-    element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
-}
-
-function observeMapImageScroll(element: HTMLElement | null): void {
-  mapImageResizeObserver?.disconnect();
-  if (!element) return;
-  mapImageResizeObserver ??= new ResizeObserver(updateMapImageScroll);
-  mapImageResizeObserver.observe(element);
-  updateMapImageScroll();
-}
-
-function refreshMapImageScroll(): void {
-  void nextTick().then(updateMapImageScroll);
-}
-
-function scrollMapImages(direction: -1 | 1): void {
-  const element = mapImageScroll.value;
-  if (!element) return;
-  element.scrollBy({
-    left: direction * Math.max(element.clientWidth - 64, 64),
-    behavior: "smooth",
-  });
-}
-
-function disconnectMapImageResizeObserver(): void {
-  mapImageResizeObserver?.disconnect();
-}
-
-watch(mapImageScroll, observeMapImageScroll, { flush: "post" });
-watch(mapOverlays, refreshMapImageScroll, { flush: "post" });
-onBeforeUnmount(disconnectMapImageResizeObserver);
-
-// Wikidata entity for the current project (logo, image)
 const { entity: wikidataEntity } = useWikidataEntity(
   computed(() => project.value?.externalProperties ?? null),
 );
+const projectRender = useProjectRender(displayedProject, canContribute);
+const { imageErrors, handleImageError } = useImageErrors();
+const showSelectedRender = computed(() => {
+  const selection = focusStore.selection;
+  return selection?.kind === "project" && selection.media === "render";
+});
+const squareLogoUrl = ref<string | null>(null);
+watch(
+  () => wikidataEntity.value?.logoUrl,
+  (url) => {
+    squareLogoUrl.value = null;
+    if (!url) return;
+    const probe = new Image();
+    probe.onload = () => {
+      if (url !== wikidataEntity.value?.logoUrl) return;
+      // allowing only square logos, others don't really fit and are often text-heavy
+      if (probe.naturalWidth > 0 && probe.naturalWidth === probe.naturalHeight)
+        squareLogoUrl.value = url;
+    };
+    probe.src = url;
+  },
+  { immediate: true },
+);
+const cover = computed<{
+  url: string;
+  crossorigin?: "use-credentials";
+  referrerpolicy?: "no-referrer";
+} | null>(() => {
+  const current = displayedProject.value;
+  if (!current) return null;
+  const photo = wikidataEntity.value?.imageUrl;
+  const photoCover =
+    photo && !imageErrors.value[photo]
+      ? { url: photo, referrerpolicy: "no-referrer" as const }
+      : null;
+  const render = projectRender.value;
+  if (!render || imageErrors.value[render.url]) return photoCover;
+  if (photoCover && render.status === "approved" && !showSelectedRender.value) return photoCover;
 
-const displayName = computed(readDisplayName);
+  return {
+    url: render.url,
+    crossorigin: imageRequiresCredentials(render.url) ? "use-credentials" : undefined,
+  };
+});
+const coverAsBanner = computed(() => !mobile && Boolean(cover.value));
+const titleHeight = ref(0);
+watch(
+  titleBar,
+  (title, _, onCleanup) => {
+    if (!title) return;
+    const measure = () => {
+      titleHeight.value = title.offsetHeight;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(title);
+    measure();
+    onCleanup(() => observer.disconnect());
+  },
+  { flush: "post" },
+);
 
-function readDisplayName(): string {
-  return getProjectDisplayName(project.value, i18n);
+const headerButtonClass = computed(() => [
+  "flex items-center justify-center border-0 text-sm cursor-pointer",
+  mobile ? "size-9" : "size-8",
+  coverAsBanner.value
+    ? "pointer-events-auto rounded-full bg-content-background text-color hover:text-primary-color"
+    : "rounded-md bg-transparent text-muted-color hover:text-color hover:bg-(--p-content-hover-background)",
+]);
+
+const projectLocation = computed(() => {
+  const current = displayedProject.value;
+  const path = current?.boundaryPath ?? [];
+  const { city, state, country } = selectBoundaryLevels(path);
+  const neighborhood = path.find((entry) => entry.adminLevel >= 9);
+  const entries = city ? [neighborhood, city] : [state, country];
+  const names = entries.map(
+    (entry) => entry && pickBoundaryName(entry, mapLabelLanguageRef.value, i18n.locale.value),
+  );
+  const street = formatProjectStreet(current?.externalProperties);
+  return [...new Set([street, ...names])].filter(Boolean).join(", ");
+});
+const titleFromLocation = computed(
+  () => !displayedProject.value?.name?.trim() && Boolean(projectLocation.value),
+);
+const displayTitle = computed(() =>
+  titleFromLocation.value
+    ? { name: projectLocation.value, categoryTag: undefined }
+    : getProjectDisplayTitle(displayedProject.value, i18n),
+);
+const titleColor = computed(() => {
+  const isPlaceholder = !titleFromLocation.value && !displayedProject.value?.name?.trim();
+  return [
+    coverAsBanner.value ? "text-white" : "hover:text-primary-color",
+    isPlaceholder && "italic",
+    isPlaceholder && !coverAsBanner.value && "text-muted-color",
+  ];
+});
+const titleTags = computed(() =>
+  displayedProject.value?.tags.filter((tag) => tag !== displayTitle.value.categoryTag),
+);
+
+const timelineStatusLabel = computed(readTimelineStatusLabel);
+
+function readTimelineStatusLabel(): string {
+  const status = displayedProject.value?.timelineStatus;
+  if (!status) return "";
+  return i18n.te(`timelineStatus.${status}`) ? i18n.t(`timelineStatus.${status}`) : status;
 }
 
-// Project render (artist's impression), delivered with the project by project.getById. The backend
-// already scopes this to approved or the user's own pending render.
-const renderImageUrl = computed(() => {
-  const render = project.value?.render;
-  if (!render || render.status !== "approved") return null;
-  return buildImageUrl(render.filename, false);
+const description = computed(() => projectDescription(displayedProject.value?.externalProperties));
+
+interface DetailEntry {
+  key: string;
+  label: string;
+  display: string;
+  href?: string;
+}
+
+const website = computed(() =>
+  formatReferenceUrl(String(displayedProject.value?.externalProperties?.website ?? "")),
+);
+
+const source = computed(() => {
+  const value = formatReferenceUrl(deriveSourceUrl(displayedProject.value?.externalProperties));
+  const site = website.value;
+  return (value?.href ?? value?.display) === (site?.href ?? site?.display) ? null : value;
 });
 
-const images = computed<DetailImage[]>(() => {
-  const list: DetailImage[] = [];
+const details = computed<DetailEntry[]>(() => {
+  const current = displayedProject.value;
+  if (!current) return [];
 
-  const wikidataUrl = wikidataEntity.value?.imageUrl;
-  if (wikidataUrl) {
-    list.push({ url: wikidataUrl, header: displayName.value, referrerpolicy: "no-referrer" });
-  }
-
-  const renderUrl = renderImageUrl.value;
-  if (renderUrl) {
-    list.push({
-      url: renderUrl,
-      header: t("render.label"),
-      crossorigin: imageRequiresCredentials(renderUrl) ? "use-credentials" : undefined,
+  const entries: DetailEntry[] = [];
+  const properties = current.externalProperties;
+  for (const { key, value } of readProjectDates(properties, current.timelineStatus)) {
+    entries.push({
+      key,
+      label: i18n.t(`project.dates.${key}`),
+      display: formatProjectDate(value, i18n.locale.value, "short"),
     });
   }
+  const height = formatProjectHeight(properties);
+  if (height) entries.push({ key: "height", label: i18n.t("project.height"), display: height });
+  const levels = formatProjectLevels(properties);
+  if (levels) entries.push({ key: "floors", label: i18n.t("project.floors"), display: levels });
+  const capacity = formatProjectCapacity(properties, i18n.locale.value);
+  if (capacity)
+    entries.push({ key: "capacity", label: i18n.t("project.capacity"), display: capacity });
 
-  return list;
+  if (website.value)
+    entries.push({ key: "website", label: i18n.t("project.website"), ...website.value });
+  if (source.value)
+    entries.push({ key: "source", label: i18n.t("project.source"), ...source.value });
+  if (!properties) return entries;
+
+  const specs: {
+    key: string;
+    label: string;
+    format?: (value: string) => Pick<DetailEntry, "display" | "href">;
+  }[] = [
+    { key: "developer", label: i18n.t("project.developer") },
+    { key: "architect", label: i18n.t("project.architect") },
+    { key: "alt_name", label: i18n.t("project.altName") },
+    { key: "from", label: i18n.t("project.from") },
+    { key: "to", label: i18n.t("project.to") },
+    { key: "wikipedia", label: "Wikipedia", format: formatWikipediaLink },
+    {
+      key: "wikidata",
+      label: "Wikidata",
+      format: (value) => ({
+        display: value,
+        href: `https://www.wikidata.org/wiki/${encodeURIComponent(value)}`,
+      }),
+    },
+  ];
+
+  for (const spec of specs) {
+    const value = String(properties[spec.key] ?? "").trim();
+    if (!value) continue;
+    const formatted = spec.format ? spec.format(value) : { display: value };
+    if (!formatted.display) continue;
+    entries.push({ key: spec.key, label: spec.label, ...formatted });
+  }
+  return entries;
 });
 
-async function handleMapOverlayClick(mapOverlay: ProjectMapOverlay): Promise<void> {
-  await navigateToOverlay(mapOverlay.id);
-}
-
-// Follow the selection rather than the resolved project: uncached projects temporarily resolve
-// to undefined. A post-render reset also covers the scroll area appearing after data arrives.
 function resetDetailScroll(): void {
-  scrollAreaRef.value?.scrollTo({ top: 0 });
+  scrollArea.value?.scrollTo({ top: 0 });
 }
 
 watch(
-  [() => focusStore.selectedProjectId, () => focusStore.selectedOverlayId, scrollAreaRef],
+  [
+    () => displayedProject.value?.id,
+    () => (canContribute.value ? null : focusStore.selectedOverlayId),
+    () => (projectRender.value?.status === null ? projectRender.value.id : undefined),
+    showSelectedRender,
+    canContribute,
+  ],
   resetDetailScroll,
   { flush: "post" },
 );
 
-// Recenter is only possible when the project carries a map location.
-const canRecenter = computed(
-  () => typeof project.value?.lat === "number" && typeof project.value?.lng === "number",
-);
-
-// Frame the project on the map. With line/polygon geometry, fit its exact bounds so the whole shape
-// shows, zooming out when the camera sits tighter than the geometry needs. Point-only standalone
-// projects fall back to a centroid fly.
-function handleRecenter() {
-  const target = project.value;
-  if (!target || typeof target.lat !== "number" || typeof target.lng !== "number") return;
-  if (target.geometry?.geometries.length) {
-    const bounds = buildShapeBounds(target.geometry);
-    if (bounds) {
-      mobileAwareFlyToBounds(bounds, { maxZoom: 17 });
-      return;
-    }
-  }
-  flyToGeometry([target.lat, target.lng], target.geometrySizeM ?? 0);
+function handleRecenter(): void {
+  const bounds = buildShapeBounds(displayedProject.value?.geometry);
+  if (bounds) mobileAwareFlyToBounds(bounds, { maxZoom: 17 });
 }
 
-// Carry the current project into edit mode so the contribute panel surfaces its actions right away.
-function handleEdit() {
-  const target = project.value;
-  if (!target) return;
+function openCover(): void {
+  if (cover.value) lightbox.value?.open({ ...cover.value, header: displayTitle.value.name });
+}
 
-  if (!authStore.isAuthenticated) {
-    uiStore.openAuthModal();
-    return;
+function openGalleryImage(image: ProjectImage): void {
+  const photo = image.kind === "photo";
+  lightbox.value?.open({
+    url: image.url,
+    header: image.header,
+    crossorigin: !photo && imageRequiresCredentials(image.url) ? "use-credentials" : undefined,
+    referrerpolicy: photo ? "no-referrer" : undefined,
+  });
+}
+
+async function showImages(): Promise<void> {
+  if (!uiStore.selectTab("contribute")) return;
+  if (mobile) {
+    uiStore.mobileDrawerHeightPercent = Math.max(
+      uiStore.mobileDrawerHeightPercent,
+      DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT,
+    );
   }
+  await nextTick();
+  const action = detailPanel.value?.querySelector<HTMLButtonElement>(
+    "#project-add-image:not(:disabled)",
+  );
+  (action ?? detailPanel.value)?.focus({ preventScroll: true });
+}
 
-  openProjectForEditing(target);
+async function editOsmWay(): Promise<void> {
+  const wayId = osmEditTarget.value;
+  if (typeof wayId !== "number") return;
+  const ownsNavigation = focusStore.beginNavigation();
+  if (!(await authStore.initialize()) || !ownsNavigation() || osmEditTarget.value !== wayId) return;
+  uiStore.openOsmEditor(wayId);
 }
 
 async function handleRetry(): Promise<void> {
   const projectId = focusStore.selectedProjectId;
-  const restoreFocus = document.activeElement?.closest(".project-detail-panel") !== null;
+  const restoreFocus = detailPanel.value?.contains(document.activeElement);
   await retry();
   await nextTick();
   if (
@@ -493,28 +608,39 @@ async function handleRetry(): Promise<void> {
     closeButton.value?.focus();
   }
 }
-
-// Back returns to the panel's tab list, closing whichever detail is open.
-function handleBack() {
-  useFocusStore().setSelectionTarget(null);
-}
 </script>
 
 <style scoped>
-.project-detail-panel {
-  background: var(--p-content-background);
-}
-
 .detail-scroll-area {
+  --title-height: var(--project-title-height, 0px);
+  --body-space: 2rem;
+  scroll-padding-top: clamp(0px, calc(100% - var(--body-space)), var(--title-height));
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--p-text-muted-color) 35%, transparent) transparent;
 }
 
-.map-image-scroll {
-  scrollbar-width: none;
+.detail-title {
+  --cover-space: 0px;
+  /* Keep part of the body scrollable when the title is taller than the available space. */
+  top: calc(min(0px, 100% - var(--title-height) - var(--body-space)) - var(--cover-space));
+  padding-top: var(--cover-space);
 }
 
-.map-image-scroll::-webkit-scrollbar {
-  display: none;
+.collapsing-cover {
+  --cover-space: 6rem;
+}
+
+.compact-cover {
+  --cover-space: 2.25rem;
+}
+
+.project-actions :deep(.p-button-outlined) {
+  background-color: var(--p-content-background);
+  border-color: color-mix(in srgb, var(--p-text-muted-color) 42%, var(--p-content-border-color));
+}
+
+.project-actions :deep(.p-button-outlined:enabled:hover) {
+  background-color: var(--p-content-hover-background);
+  border-color: var(--p-text-muted-color);
 }
 </style>

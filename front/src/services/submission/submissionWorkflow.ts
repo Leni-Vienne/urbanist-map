@@ -1,133 +1,81 @@
 import { useFocusStore } from "@/stores/focusStore";
-// Owns the confirmation workflow: prepare a target, review current drafts, submit or cancel.
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { computed } from "vue";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
-import { getStagedOverlayModifications } from "@/services/overlay/unsavedState";
-import { getEditModeDefaultCaption } from "@/services/overlay/defaultState";
-import { detectProjectChanges, submitDraft } from "./submissionService";
-import {
-  isOverlayChangeField,
-  isProjectChangeField,
-  type OverlayChangeField,
-  type ProjectFieldChange,
-  type RemovableChange,
-  type SubmissionDraft,
-  type SubmissionSummary,
-} from "./submissionTypes";
+import { getProjectImageEdits, isProjectUnsaved } from "@/services/overlay/unsavedState";
+import { getDraftDefaultCaption } from "@/services/overlay/defaultState";
+import { submitDraft, type SubmissionDraft } from "./submissionService";
 import { toastError, toastSuccess } from "@/services/core/toast";
 import { t } from "@/locales";
-import { buildSubmissionSummary } from "./submissionSummary";
+import { buildSubmissionSummary, type RemovableChange } from "./submissionSummary";
 import { deleteOverlayDirect } from "@/services/entity/entityRemoval";
 
 import type { OverlayObject, Project } from "@/types/index";
 
-function getSuccessMessage(outcome: { createdEntities: number; changeRequests: number }): string {
-  if (outcome.createdEntities > 0) return t("submission.submissionSuccessful");
-  if (outcome.changeRequests > 0) return t("submission.changeRequestSubmitted");
-  return t("submission.changesSaved");
-}
-
-function buildProjectDraft(
-  project: Project | null,
-  changes: ProjectFieldChange[],
-): ProjectFieldChange[] | undefined {
-  if (!project) return undefined;
-  if (project.status === null) return [];
-  if (changes.length === 0) return undefined;
-  return changes;
-}
-
-function buildSubmissionDraft(): SubmissionDraft | null {
-  const pending = useSubmissionStore().pendingSubmission;
-  if (!pending) return null;
-
-  const projectStore = useProjectStore();
-  const project = projectStore.getProjectById(pending.projectId);
-  const projectChanges =
-    project && projectStore.hasProjectDraft(pending.projectId) ? detectProjectChanges(project) : [];
-  const stagedRender = useSubmissionStore().getStagedRender(pending.projectId);
+function buildSubmissionDraft(projectId: string): SubmissionDraft {
   return {
-    projectId: pending.projectId,
-    entityName: pending.entityName,
-    projectChanges: buildProjectDraft(project, projectChanges),
-    overlayModifications: getStagedOverlayModifications(pending.projectId),
-    newOverlayIds: getNewOverlaysForProject(pending.projectId).map((overlay) => overlay.id),
-    pendingRender:
-      stagedRender && pending.renderId ? { ...stagedRender, id: pending.renderId } : undefined,
+    projectId,
+    edits: getProjectImageEdits(projectId),
+    pendingRender: useSubmissionStore().stagedRenders.get(projectId),
   };
 }
 
-function getSubmissionSummary(): SubmissionSummary | null {
-  const draft = buildSubmissionDraft();
-  if (!draft) return null;
-  return buildSubmissionSummary(
-    draft,
-    useProjectStore().getProjectById(draft.projectId),
-    useOverlayStore().liveOverlays,
-  );
-}
-
 export function useSubmissionSummary() {
-  return computed(getSubmissionSummary);
+  return computed(() => {
+    const pending = useSubmissionStore().pendingSubmission;
+    if (!pending) return null;
+    return buildSubmissionSummary(buildSubmissionDraft(pending.projectId), pending.entityName);
+  });
 }
 
-function getNewOverlaysForProject(projectId: string): OverlayObject[] {
-  return Object.values(useOverlayStore().liveOverlays).filter(
-    (overlay) => overlay.projectId === projectId && overlay.status === null,
-  );
-}
-
-// Single entry point for every submission. The dialog derives its rows from current draft stores.
-// `project` is null when an overlay is selected from the map and its project was never loaded as
-// a full entity: the submission then runs overlay-only, keyed by the overlay's projectId, with
-// `overlay` supplying the dialog's entity name.
 export function prepareSubmission(project: Project | null, overlay?: OverlayObject): void {
-  // An open editor owns uncommitted form/drawing state. Review starts once it is saved or cancelled.
-  if (useUiStore().editingTarget.type !== "none") return;
+  const ui = useUiStore();
+  if (ui.editor) return;
   if (useSubmissionStore().isSubmitting && useSubmissionStore().pendingSubmission) return;
   const projectId = project?.id ?? overlay?.projectId;
   if (!projectId) return;
 
   const projectStore = useProjectStore();
-  const submissionProject = projectStore.projects[projectId] ?? project;
-  const stagedRender = useSubmissionStore().getStagedRender(projectId);
+  const submissionProject = projectStore.getProjectById(projectId) ?? project;
 
   useSubmissionStore().pendingSubmission = {
     projectId,
     entityName: submissionProject?.name ?? overlay?.caption ?? t("submission.newOverlay"),
-    renderId: stagedRender ? crypto.randomUUID() : undefined,
   };
 }
 
-// Submit an overlay. Resolves its project from the store for the full project path; when it can't
-// (overlay selected from the map, project never loaded), prepareSubmission runs overlay-only off
-// the overlay's projectId.
-export function prepareOverlaySubmission(overlay: OverlayObject): void {
-  const resolved = overlay.projectId ? useProjectStore().projects[overlay.projectId] : null;
-  prepareSubmission(resolved ?? null, overlay);
-}
-
-export async function confirmSubmission(reason: string): Promise<void> {
+export async function confirmSubmission(): Promise<void> {
   const submissionStore = useSubmissionStore();
   const pending = submissionStore.pendingSubmission;
-  const draft = buildSubmissionDraft();
-  if (!draft || submissionStore.isSubmitting) return;
+  if (!pending || submissionStore.isSubmitting) return;
+  const draft = buildSubmissionDraft(pending.projectId);
 
   try {
-    const outcome = await submitDraft(draft, reason);
+    const outcome = await submitDraft(draft);
     if (submissionStore.pendingSubmission !== pending) return;
-    useFocusStore().setSelectionTarget(null);
-    toastSuccess(getSuccessMessage(outcome));
+    const ui = useUiStore();
+    const overlays = useOverlayStore();
+    const { projectId } = draft;
+    for (const id of ui.overlayEditors.keys()) {
+      if (overlays.getOverlayById(id)?.projectId === projectId) ui.closeOverlayEditor(id);
+    }
+    const focus = useFocusStore();
+    if (focus.selectedProjectId === projectId && focus.selectedOverlayId) {
+      const image = overlays.getOverlayById(focus.selectedOverlayId);
+      if (image?.projectId && image.status !== "approved") focus.selectProject(projectId);
+    }
+    const sentForReview = outcome.createdEntities > 0 || outcome.changeRequests > 0;
+    toastSuccess(t(sentForReview ? "submission.sentForReview" : "submission.changesSaved"));
     submissionStore.clearPendingSubmission();
   } catch (error: unknown) {
     console.error("Error submitting:", error);
     if (submissionStore.pendingSubmission !== pending) return;
+    const message = error instanceof Error ? error.message : undefined;
     toastError(
-      error instanceof Error ? error.message : t("errors.submissionFailed"),
       t("toast.submissionFailed"),
+      message === "submission.renderPendingReview" ? t(message) : message,
     );
   }
 }
@@ -135,41 +83,6 @@ export async function confirmSubmission(reason: string): Promise<void> {
 export function cancelSubmission(): void {
   if (useSubmissionStore().isSubmitting) return;
   useSubmissionStore().clearPendingSubmission();
-}
-
-async function handleRemoveOverlayChange(
-  overlayId: string,
-  field: OverlayChangeField,
-): Promise<void> {
-  const overlayObject = useOverlayStore().liveOverlays[overlayId];
-
-  // Handle removing a NEW overlay completely
-  if (field === "new_overlay") {
-    if (overlayObject) {
-      await deleteOverlayDirect(overlayId);
-    }
-
-    return;
-  }
-
-  if (overlayObject) {
-    if (field === "caption") {
-      useOverlayStore().updateOverlayDraft(overlayId, {
-        caption: getEditModeDefaultCaption(overlayObject),
-      });
-    } else {
-      useOverlayStore().resetHistoryBaseline(overlayId);
-    }
-  }
-}
-
-function hasSubmissionWork(draft: SubmissionDraft): boolean {
-  return Boolean(
-    draft.projectChanges !== undefined ||
-    draft.overlayModifications.length > 0 ||
-    draft.newOverlayIds.length > 0 ||
-    draft.pendingRender,
-  );
 }
 
 export async function handleRemoveChange(
@@ -182,15 +95,19 @@ export async function handleRemoveChange(
 
   if (field === "render") {
     useSubmissionStore().clearStagedRender(pending.projectId);
-  } else if (overlayId && isOverlayChangeField(field)) {
-    await handleRemoveOverlayChange(overlayId, field);
-  } else if (isProjectChangeField(field)) {
-    useProjectStore().resetProjectField(pending.projectId, field);
+  } else if (overlayId) {
+    const overlays = useOverlayStore();
+    const overlay = overlays.getOverlayById(overlayId);
+    if (overlay && field === "new_overlay") await deleteOverlayDirect(overlayId);
+    else if (overlay && field === "caption")
+      overlays.setCaption(overlayId, getDraftDefaultCaption(overlay));
+    else if (overlay) overlays.resetHistoryBaseline(overlayId);
   }
 
-  if (useSubmissionStore().pendingSubmission !== pending) return;
-  const draft = buildSubmissionDraft();
-  if (!draft || !hasSubmissionWork(draft)) {
+  if (
+    useSubmissionStore().pendingSubmission === pending &&
+    !isProjectUnsaved({ id: pending.projectId })
+  ) {
     useSubmissionStore().clearPendingSubmission();
   }
 }

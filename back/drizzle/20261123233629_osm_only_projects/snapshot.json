@@ -1,0 +1,724 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "7f1bd8de-6d0c-41b9-a5d4-a08e9083c325",
+  "prevIds": ["f3e8b75a-6ab1-4561-9145-ea5516f83c9a"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "archived_project_images"],
+      "writes": [
+        "s|tbl|public.archived_project_images",
+        "n|tbl|public.archived_project_images",
+        "e|tbl|public.archived_project_images",
+        "n|rel|public.archived_project_images",
+        "n|type|public.archived_project_images",
+        "n|rel|public.archived_project_images_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "drop_fk",
+      "statementTarget": ["table", "public", "overlays"],
+      "writes": [
+        "s|fk|public.overlays.overlays_project_id_projects_id_fk",
+        "n|fk|public.overlays.overlays_project_id_projects_id_fk",
+        "e|fk|public.overlays.overlays_project_id_projects_id_fk",
+        "n|con|public.overlays.overlays_project_id_projects_id_fk"
+      ],
+      "reads": ["n|tbl|public.overlays", "n|sch|public", "e|col|public.overlays.project_id"]
+    },
+    {
+      "statementType": "drop_fk",
+      "statementTarget": ["table", "public", "projects"],
+      "writes": [
+        "s|fk|public.projects.projects_owner_id_users_id_fk",
+        "n|fk|public.projects.projects_owner_id_users_id_fk",
+        "e|fk|public.projects.projects_owner_id_users_id_fk",
+        "n|con|public.projects.projects_owner_id_users_id_fk"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "e|col|public.projects.owner_id"]
+    },
+    {
+      "statementType": "drop_fk",
+      "statementTarget": ["table", "public", "projects"],
+      "writes": [
+        "s|fk|public.projects.projects_import_source_id_import_sources_id_fk",
+        "n|fk|public.projects.projects_import_source_id_import_sources_id_fk",
+        "e|fk|public.projects.projects_import_source_id_import_sources_id_fk",
+        "n|con|public.projects.projects_import_source_id_import_sources_id_fk"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "e|col|public.projects.import_source_id"]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_status"],
+      "writes": [
+        "s|idx|public.idx_projects_status",
+        "n|idx|public.idx_projects_status",
+        "e|idx|public.idx_projects_status",
+        "n|rel|public.idx_projects_status"
+      ],
+      "reads": ["e|tbl|public.projects", "n|sch|public", "e|col|public.projects.status"],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_owner_id"],
+      "writes": [
+        "s|idx|public.idx_projects_owner_id",
+        "n|idx|public.idx_projects_owner_id",
+        "e|idx|public.idx_projects_owner_id",
+        "n|rel|public.idx_projects_owner_id"
+      ],
+      "reads": ["e|tbl|public.projects", "n|sch|public", "e|col|public.projects.owner_id"],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_feed_imported_recency"],
+      "writes": [
+        "s|idx|public.idx_projects_feed_imported_recency",
+        "n|idx|public.idx_projects_feed_imported_recency",
+        "e|idx|public.idx_projects_feed_imported_recency",
+        "n|rel|public.idx_projects_feed_imported_recency"
+      ],
+      "reads": ["e|tbl|public.projects", "n|sch|public", "e|col|public.projects.id"],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_feed_direct_recency"],
+      "writes": [
+        "s|idx|public.idx_projects_feed_direct_recency",
+        "n|idx|public.idx_projects_feed_direct_recency",
+        "e|idx|public.idx_projects_feed_direct_recency",
+        "n|rel|public.idx_projects_feed_direct_recency"
+      ],
+      "reads": ["e|tbl|public.projects", "n|sch|public", "e|col|public.projects.id"],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "owner_id"],
+      "writes": [
+        "s|col|public.projects.owner_id",
+        "n|col|public.projects.owner_id",
+        "e|col|public.projects.owner_id"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "status"],
+      "writes": [
+        "s|col|public.projects.status",
+        "n|col|public.projects.status",
+        "e|col|public.projects.status"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "version"],
+      "writes": [
+        "s|col|public.projects.version",
+        "n|col|public.projects.version",
+        "e|col|public.projects.version"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "lat"],
+      "writes": [
+        "s|col|public.projects.lat",
+        "n|col|public.projects.lat",
+        "e|col|public.projects.lat"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "lng"],
+      "writes": [
+        "s|col|public.projects.lng",
+        "n|col|public.projects.lng",
+        "e|col|public.projects.lng"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "rejection_reason"],
+      "writes": [
+        "s|col|public.projects.rejection_reason",
+        "n|col|public.projects.rejection_reason",
+        "e|col|public.projects.rejection_reason"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "detached_at"],
+      "writes": [
+        "s|col|public.projects.detached_at",
+        "n|col|public.projects.detached_at",
+        "e|col|public.projects.detached_at"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "projects", "import_locked_at"],
+      "writes": [
+        "s|col|public.projects.import_locked_at",
+        "n|col|public.projects.import_locked_at",
+        "e|col|public.projects.import_locked_at"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public"]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": ["column", "public", "overlays", "project_id"],
+      "writes": ["s|colprop|public.overlays.project_id.notNull"],
+      "reads": ["n|tbl|public.overlays", "n|sch|public", "n|col|public.overlays.project_id"],
+      "sqlHash": "16c034295ee27f4a"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": ["column", "public", "projects", "center_coordinate"],
+      "writes": ["s|colprop|public.projects.center_coordinate.notNull"],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.center_coordinate"],
+      "sqlHash": "58a2872d5d2f7c5d"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": ["column", "public", "projects", "geometry"],
+      "writes": ["s|colprop|public.projects.geometry.notNull"],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.geometry"],
+      "sqlHash": "0f0ef15fc8bd3287"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": ["column", "public", "projects", "import_source_id"],
+      "writes": ["s|colprop|public.projects.import_source_id.notNull"],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.import_source_id"],
+      "sqlHash": "2038a9bd78713825"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": ["column", "public", "projects", "external_id"],
+      "writes": ["s|colprop|public.projects.external_id.notNull"],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.external_id"],
+      "sqlHash": "e056411bf23f8287"
+    },
+    {
+      "statementType": "recreate_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_geometry_100k"],
+      "writes": [
+        "s|idx|public.idx_projects_geometry_100k",
+        "n|idx|public.idx_projects_geometry_100k",
+        "e|idx|public.idx_projects_geometry_100k",
+        "n|rel|public.idx_projects_geometry_100k"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.geometry"],
+      "sharedWrites": [],
+      "sqlHash": "ef8ae69c8bc6f409"
+    },
+    {
+      "statementType": "recreate_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_geometry_50k"],
+      "writes": [
+        "s|idx|public.idx_projects_geometry_50k",
+        "n|idx|public.idx_projects_geometry_50k",
+        "e|idx|public.idx_projects_geometry_50k",
+        "n|rel|public.idx_projects_geometry_50k"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.geometry"],
+      "sharedWrites": [],
+      "sqlHash": "dfd7062a7aa9889d"
+    },
+    {
+      "statementType": "recreate_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_geometry_10k"],
+      "writes": [
+        "s|idx|public.idx_projects_geometry_10k",
+        "n|idx|public.idx_projects_geometry_10k",
+        "e|idx|public.idx_projects_geometry_10k",
+        "n|rel|public.idx_projects_geometry_10k"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.geometry"],
+      "sharedWrites": [],
+      "sqlHash": "8598e2eb9557c99a"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "archived_project_images",
+        "idx_archived_project_images_filename"
+      ],
+      "writes": [
+        "s|idx|public.idx_archived_project_images_filename",
+        "n|idx|public.idx_archived_project_images_filename",
+        "e|idx|public.idx_archived_project_images_filename",
+        "n|rel|public.idx_archived_project_images_filename"
+      ],
+      "reads": [
+        "n|tbl|public.archived_project_images",
+        "n|sch|public",
+        "n|col|public.archived_project_images.filename"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "projects", "idx_projects_feed_recency"],
+      "writes": [
+        "s|idx|public.idx_projects_feed_recency",
+        "n|idx|public.idx_projects_feed_recency",
+        "e|idx|public.idx_projects_feed_recency",
+        "n|rel|public.idx_projects_feed_recency"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.id"]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "archived_project_images"],
+      "writes": [
+        "s|fk|public.archived_project_images.archived_project_images_author_id_users_id_fkey",
+        "n|fk|public.archived_project_images.archived_project_images_author_id_users_id_fkey",
+        "e|fk|public.archived_project_images.archived_project_images_author_id_users_id_fkey",
+        "n|con|public.archived_project_images.archived_project_images_author_id_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.archived_project_images",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.archived_project_images.author_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "overlays"],
+      "writes": [
+        "s|fk|public.overlays.overlays_project_id_projects_id_fkey",
+        "n|fk|public.overlays.overlays_project_id_projects_id_fkey",
+        "e|fk|public.overlays.overlays_project_id_projects_id_fkey",
+        "n|con|public.overlays.overlays_project_id_projects_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.overlays",
+        "n|sch|public",
+        "n|tbl|public.projects",
+        "n|sch|public",
+        "n|col|public.overlays.project_id",
+        "n|col|public.projects.id",
+        "e|uniqueness|public.projects.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "projects"],
+      "writes": [
+        "s|fk|public.projects.projects_import_source_id_import_sources_id_fkey",
+        "n|fk|public.projects.projects_import_source_id_import_sources_id_fkey",
+        "e|fk|public.projects.projects_import_source_id_import_sources_id_fkey",
+        "n|con|public.projects.projects_import_source_id_import_sources_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.projects",
+        "n|sch|public",
+        "n|tbl|public.import_sources",
+        "n|sch|public",
+        "n|col|public.projects.import_source_id",
+        "n|col|public.import_sources.id",
+        "e|uniqueness|public.import_sources.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "projects"],
+      "writes": [
+        "s|ck|public.projects.projects_external_id_present",
+        "n|ck|public.projects.projects_external_id_present",
+        "e|ck|public.projects.projects_external_id_present",
+        "n|con|public.projects.projects_external_id_present"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.external_id"]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "projects"],
+      "writes": [
+        "s|ck|public.projects.projects_shape_present",
+        "n|ck|public.projects.projects_shape_present",
+        "e|ck|public.projects.projects_shape_present",
+        "n|con|public.projects.projects_shape_present"
+      ],
+      "reads": ["n|tbl|public.projects", "n|sch|public", "n|col|public.projects.geometry"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "archived_project_images",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "filename",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "author_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "original_project",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "image",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "archived_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "idx_archived_project_images_filename",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "filename",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "projects",
+        "name": "idx_projects_feed_recency",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "COALESCE(\"external_last_modified\", \"updated_at\")",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "archived_project_images_author_id_users_id_fkey",
+        "nameExplicit": false,
+        "columns": ["author_id"],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "overlays",
+        "name": "overlays_project_id_projects_id_fkey",
+        "nameExplicit": false,
+        "columns": ["project_id"],
+        "schemaTo": "public",
+        "tableTo": "projects",
+        "columnsTo": ["id"],
+        "onUpdate": "CASCADE",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "projects",
+        "name": "projects_import_source_id_import_sources_id_fkey",
+        "nameExplicit": false,
+        "columns": ["import_source_id"],
+        "schemaTo": "public",
+        "tableTo": "import_sources",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "archived_project_images",
+        "name": "archived_project_images_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "projects",
+        "name": "projects_external_id_present",
+        "value": "btrim(\"external_id\") <> ''",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "projects",
+        "name": "projects_shape_present",
+        "value": "NOT ST_IsEmpty(\"geometry\") AND ST_Dimension(\"geometry\") >= 1",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"owner_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"status\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"version\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"lat\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"lng\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"rejection_reason\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"detached_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"projects\",\"import_locked_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_projects_status\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_projects_owner_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_projects_feed_imported_recency\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_projects_feed_direct_recency\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"projects\",\"projects_owner_id_users_id_fk\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"overlays\",\"overlays_project_id_projects_id_fk\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"projects\",\"projects_import_source_id_import_sources_id_fk\"]"
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"overlays\",\"project_id\"]",
+      "set": {
+        "notNull": true
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"projects\",\"center_coordinate\"]",
+      "set": {
+        "notNull": true
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"projects\",\"geometry\"]",
+      "set": {
+        "notNull": true
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"projects\",\"import_source_id\"]",
+      "set": {
+        "notNull": true
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"projects\",\"external_id\"]",
+      "set": {
+        "notNull": true
+      }
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"idx_projects_geometry_100k\"]",
+      "set": {
+        "where": "\"geometry_size_m\" >= 100000"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"idx_projects_geometry_50k\"]",
+      "set": {
+        "where": "\"geometry_size_m\" >= 50000"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"idx_projects_geometry_10k\"]",
+      "set": {
+        "where": "\"geometry_size_m\" >= 10000"
+      }
+    }
+  ]
+}

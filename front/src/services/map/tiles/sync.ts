@@ -15,7 +15,6 @@ import { getMapOrNull } from "@/services/core/map";
 import { throttle } from "@/utils/throttle";
 import { useOverlayStore } from "@/stores/overlayStore";
 import type { TileOverlayData, TileProperties } from "@/types/index";
-import { calculateCentroidFromCorners } from "@shared/overlayValidation";
 import { matchesProjectFilters, type FilterableProject } from "@/services/core/filters";
 
 interface DecodedFootprint {
@@ -39,7 +38,6 @@ function decodeFootprint(feat: maplibregl.GeoJSONFeature): DecodedFootprint {
     name: readString(props.name),
     geometrySizeM: Number(props.geometry_size_m ?? 0),
     lastModifiedMs: Number(props.last_modified_s) * 1000,
-    hasImage: true,
   };
   const id = String(feat.id ?? props.id ?? "");
   const filename = readString(props.filename);
@@ -58,9 +56,8 @@ function decodeFootprint(feat: maplibregl.GeoJSONFeature): DecodedFootprint {
     return { overlay: null, project };
   }
 
-  /* oxlint-disable-next-line no-non-null-assertion */
-  const centroid = calculateCentroidFromCorners(corners)!;
   const caption = readString(props.caption);
+  const version = props.overlay_version;
   return {
     project,
     overlay: {
@@ -69,9 +66,9 @@ function decodeFootprint(feat: maplibregl.GeoJSONFeature): DecodedFootprint {
       caption,
       status: "approved",
       projectId: readString(props.project_id),
-      centroid,
       baselineCorners: corners,
       baselineCaption: caption,
+      ...(typeof version === "number" && { version }),
     },
   };
 }
@@ -104,7 +101,9 @@ export function syncOverlaysFromTiles(): void {
     const featureMap = new Map<string, TileOverlayData>();
     for (const feat of allFeatures) {
       const { overlay, project } = decodeFootprint(feat);
-      if (!overlay || featureMap.has(overlay.id) || !matchesProjectFilters(project)) continue;
+      if (!overlay || !matchesProjectFilters(project)) continue;
+      const current = featureMap.get(overlay.id);
+      if (current && (current.version ?? 0) >= (overlay.version ?? 0)) continue;
       featureMap.set(overlay.id, overlay);
     }
 

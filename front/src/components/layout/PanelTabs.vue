@@ -11,8 +11,8 @@
         "
         type="button"
         :class="[
-          'flex-1 py-2 text-sm border-b-2 bg-transparent font-medium cursor-pointer transition-all duration-150 text-center hover:bg-(--p-content-hover-background)',
-          variant === 'desktop' ? 'first:pl-4 first:text-left' : 'min-[360px]:px-0.5',
+          'flex-1 text-sm border-b-2 bg-transparent font-medium cursor-pointer transition-all duration-150 text-center hover:bg-(--p-content-hover-background)',
+          variant === 'desktop' ? 'py-2.5' : 'py-2 min-[360px]:px-0.5',
           variant === 'desktop' && (authStore.isModerator ? 'px-0.5' : 'px-1'),
           variant === 'mobile' && authStore.isModerator && 'max-[389px]:text-xs',
           isSelected(tab)
@@ -22,11 +22,15 @@
         :aria-current="isSelected(tab) ? 'true' : undefined"
         @click="selectTab(tab)"
       >
-        {{ $t(tab.labelKey) }}
+        {{ $t(variant === "desktop" ? (tab.desktopLabelKey ?? tab.labelKey) : tab.labelKey) }}
       </button>
     </template>
 
-    <div v-if="variant === 'desktop'" class="relative inline-flex shrink-0 items-center px-1">
+    <div
+      v-if="variant === 'desktop'"
+      class="relative inline-flex shrink-0 items-center pl-1"
+      :class="authStore.isModerator ? 'mr-1' : 'mr-3'"
+    >
       <span
         v-if="showFilterDot"
         class="absolute top-0.5 right-0.5 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-content-background pointer-events-none z-10"
@@ -36,6 +40,7 @@
         :label="authStore.isModerator ? undefined : $t('navigation.filter')"
         size="small"
         severity="secondary"
+        outlined
         :aria-label="$t('navigation.filter')"
         v-tooltip.top="authStore.isModerator ? $t('navigation.filter') : undefined"
         @click="toggleFilterPopover"
@@ -62,9 +67,11 @@ import { activeFilters } from "@/services/core/filters";
 import { filtersSeen } from "@/services/core/settings";
 import type { PanelTab } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
+import { useUiStore } from "@/stores/uiStore";
 import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
 
 const authStore = useAuthStore();
+const uiStore = useUiStore();
 const feedStore = useLatestContributionsStore();
 const filterPopover = useTemplateRef<PopoverMethods>("filterPopover");
 const filterPopoverHeight = ref(0);
@@ -75,13 +82,19 @@ const showFilterDot = computed(
 type Tab = {
   key: PanelTab;
   labelKey: string;
+  desktopLabelKey?: string;
   includesOsm?: boolean;
   mobileOnly?: boolean;
   requiresModerator?: boolean;
 };
 
 const TABS: Tab[] = [
-  { key: "explore", labelKey: "navigation.urbanistmap", includesOsm: false },
+  {
+    key: "explore",
+    labelKey: "navigation.urbanistmap",
+    desktopLabelKey: "project.images",
+    includesOsm: false,
+  },
   { key: "explore", labelKey: "project.osmSource", includesOsm: true },
   { key: "filter", labelKey: "navigation.filter", mobileOnly: true },
   { key: "contribute", labelKey: "navigation.contribute" },
@@ -94,7 +107,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  "update:activeTab": [tab: PanelTab];
+  select: [];
 }>();
 
 function isSelected(tab: Tab): boolean {
@@ -105,8 +118,9 @@ function isSelected(tab: Tab): boolean {
 }
 
 function selectTab(tab: Tab): void {
+  if (!uiStore.selectTab(tab.key)) return;
   if (tab.includesOsm !== undefined) feedStore.isOsmIncluded = tab.includesOsm;
-  emit("update:activeTab", tab.key);
+  emit("select");
 }
 
 function toggleFilterPopover(event: MouseEvent): void {

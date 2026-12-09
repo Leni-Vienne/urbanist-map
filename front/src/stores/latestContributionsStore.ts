@@ -4,9 +4,12 @@ import { trpc, type RouterInput, type RouterOutput } from "@/client";
 import { loadOrNull } from "@/services/core/errorHandling";
 import { useUiStore } from "@/stores/uiStore";
 import { feedFilterInput } from "@/services/core/filters";
-import type { LatestContribution } from "@/types/index";
 
-type FeedCursor = RouterOutput["feed"]["getLatestContributions"]["nextCursor"];
+type LoadedFeed = RouterOutput["feed"]["getLatestContributions"] & {
+  queryKey: string;
+  source: ContributionSource;
+};
+type FeedCursor = LoadedFeed["nextCursor"];
 
 type ContributionSource = "all" | "community";
 export type MapArea = NonNullable<RouterInput["feed"]["getLatestContributions"]["mapArea"]>;
@@ -18,8 +21,7 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   const uiStore = useUiStore();
 
   // Public feed state is shared within this application and survives panel remounts.
-  const contributions = shallowRef<LatestContribution[]>([]);
-  const cursor = ref<FeedCursor>(null);
+  const loadedFeed = shallowRef<LoadedFeed | null>(null);
   const hasLoadError = ref(false);
   const hasLoadMoreError = ref(false);
   const hasCountError = ref(false);
@@ -29,19 +31,22 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   const mapArea = ref<MapArea | null>(null);
 
   const source = computed<ContributionSource>(() => (isOsmIncluded.value ? "all" : "community"));
+  const visibleFeed = computed(() =>
+    loadedFeed.value?.source === source.value ? loadedFeed.value : null,
+  );
+  const contributions = computed(() => visibleFeed.value?.items ?? []);
   const projectCount = computed(selectedProjectCount);
   const countKey = computed(countQueryKey);
   const queryKey = computed(pageQueryKey);
-  const loadedKey = ref<string | null>(null);
   const loadedCountKey = ref<string | null>(null);
-  const isFeedStale = computed(() => loadedKey.value !== queryKey.value);
+  const isFeedStale = computed(() => visibleFeed.value?.queryKey !== queryKey.value);
 
   const pageRequest = shallowRef<{ controller: AbortController; more: boolean } | null>(null);
   let countRequest: AbortController | null = null;
   const isLoading = computed(() => pageRequest.value?.more === false);
   const isLoadingMore = computed(() => pageRequest.value?.more === true);
 
-  const hasMore = computed(() => cursor.value !== null);
+  const hasMore = computed(() => Boolean(visibleFeed.value?.nextCursor));
   // True while the tab hosting this feed is the one on screen, so a filter change with the tab closed
   // costs no request. Read from the shared tab state rather than the panel's own mount hooks: desktop
   // and mobile render separate panel components, and swapping one for the other across the viewport
@@ -128,35 +133,37 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   // Loads page one unless the live query is already shown or already on its way, so a query change, a
   // tab switch and a panel activation cannot each start the same request.
   async function activateLatestContributions(): Promise<void> {
-    const key = queryKey.value;
-    if (loadedKey.value === key || pageRequest.value) return;
+    if (!isFeedStale.value || pageRequest.value) return;
     await loadPage(null);
   }
 
   async function loadMoreLatestContributions(): Promise<void> {
-    const pageCursor = cursor.value;
+    const pageCursor = visibleFeed.value?.nextCursor;
     if (!pageCursor || pageRequest.value || isFeedStale.value) return;
     await loadPage(pageCursor);
   }
 
   async function loadPage(pageCursor: FeedCursor): Promise<void> {
     const key = queryKey.value;
+    const input = buildQueryInput(pageCursor);
     const request = { controller: new AbortController(), more: pageCursor !== null };
     const { signal } = request.controller;
     pageRequest.value = request;
     try {
       const result = await loadOrNull(
-        () => trpc.feed.getLatestContributions.query(buildQueryInput(pageCursor), { signal }),
+        () => trpc.feed.getLatestContributions.query(input, { signal }),
         { signal },
       );
       if (pageRequest.value !== request) return;
       if (request.more) hasLoadMoreError.value = !result;
       else hasLoadError.value = !result;
       if (!result) return;
-      // Keep the previous results until their replacement succeeds.
-      contributions.value = request.more ? [...contributions.value, ...result.items] : result.items;
-      cursor.value = result.nextCursor;
-      loadedKey.value = key;
+      loadedFeed.value = {
+        queryKey: key,
+        source: input.source,
+        items: request.more ? [...contributions.value, ...result.items] : result.items,
+        nextCursor: result.nextCursor,
+      };
     } finally {
       if (pageRequest.value === request) pageRequest.value = null;
     }
@@ -165,9 +172,7 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   function invalidateLatestContributions(): void {
     cancelPageRequest();
     cancelCountRequest();
-    contributions.value = [];
-    cursor.value = null;
-    loadedKey.value = null;
+    loadedFeed.value = null;
     loadedCountKey.value = null;
     counts.value = null;
   }
@@ -198,7 +203,7 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   }
 
   // Fetch immediately after a map gesture, even with the tab closed, so the results can be ready
-  // when the user opens it. Keep the previous results until the replacement succeeds.
+  // when the user opens it.
   function changeMapArea(bounds: MapArea | null): void {
     mapArea.value = bounds;
     void activateLatestContributions();
@@ -241,8 +246,8 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   onScopeDispose(invalidateLatestContributions);
 
   return {
+    loadedFeed,
     contributions,
-    cursor,
     isLoading,
     isLoadingMore,
     hasLoadMoreError,

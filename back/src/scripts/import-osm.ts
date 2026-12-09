@@ -1,6 +1,6 @@
 /**
  * Import worldwide proposed/construction features GeoJSON into the projects table.
- * Projects are auto-approved and linked to the "osm_world" import source.
+ * Projects are linked to the "osm_world" import source.
  * Existing projects are updated via upsert on (importSourceId, externalId).
  * Projects absent from the current sync are pruned unless inputs are empty, known incomplete,
  * or --no-prune is set. This is a worldwide sync, not a regional/partial import.
@@ -11,10 +11,9 @@
 
 import { drizzle } from "drizzle-orm/bun-sql";
 import { SQL } from "bun";
-import { projects, importSources, adminBoundaries } from "../db/schema";
-import { boundaryForGeometrySql, projectEffectiveGeometrySql } from "../db/boundaryAssignment";
+import { projects, importSources } from "../db/schema";
 import { geometrySizeMSql } from "../db/geometrySize";
-import { sql, eq, isNull } from "drizzle-orm";
+import { sql, eq } from "drizzle-orm";
 import { config } from "../config";
 
 // synchronous_commit=off lets commits return without waiting for the WAL fsync, which is the main
@@ -37,17 +36,18 @@ const db = drizzle({ client: sqlClient });
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import {
-  centroid,
-  deriveSourceUrl,
-  extractTags,
-  mapTimelineStatus,
-  parseOsmDate,
-} from "./osmDerive";
+import { centroid, osmProjectFields } from "./osmDerive";
 import { buildProjectSlug } from "../utils/projectSlug";
 import { refreshAllIndexable } from "../db/indexable";
 import { computeOsmFeatureRevision, shouldSkipOsmFeature } from "./osmRevision";
+import { selectOsmProjectImportRows, type OsmProjectImportRow } from "./osmImportRows";
+import {
+  hasPublishedWayWatermark,
+  incomingOsmRevisionIsCurrent,
+  osmSnapshotCanPrune,
+} from "./osmImportFreshness";
 import { logOsmEvent } from "./osmLog";
+import { liveOsmSourceSlug, osmProjectSource } from "../lib/osmServer";
 
 // Manual imports use the repository's worldwide extract from any working directory.
 // The updater supplies its prefix so extraction and import always use the same files.
@@ -60,15 +60,20 @@ const { values: options } = parseArgs({
     },
     full: { type: "boolean", default: false },
     "no-prune": { type: "boolean", default: false },
+    "source-timestamp": { type: "string" },
   },
 });
+const sourceTimestamp = options["source-timestamp"]
+  ? new Date(options["source-timestamp"].replaceAll("\\", ""))
+  : null;
+if (sourceTimestamp && !Number.isFinite(sourceTimestamp.getTime()))
+  throw new Error("Invalid OSM source timestamp");
 const GEOJSON_PATHS = [
   `${options["input-prefix"]}_linear.geojson`,
   `${options["input-prefix"]}_areal.geojson`,
 ];
 
-// A large batch cuts the commit (and thus fsync) count. Each row binds ~22 params, so 1000 rows =
-// ~22k params, well under Postgres' 65535 bind-parameter limit per statement.
+// Batch rows to limit both commits and the size of each JSON recordset.
 const UPSERT_BATCH_SIZE = 1000;
 
 // Set --full (or OSM_FULL_REIMPORT=1) to bypass the unchanged-row skip and re-derive every feature.
@@ -77,69 +82,10 @@ const UPSERT_BATCH_SIZE = 1000;
 const FULL_REIMPORT = options.full || process.env.OSM_FULL_REIMPORT === "1";
 
 // Import source configuration
-const IMPORT_SOURCE_SLUG = "osm_world";
-const IMPORT_SOURCE_CONFIG = {
-  slug: IMPORT_SOURCE_SLUG,
-  name: "OpenStreetMap",
-  type: "osm",
-  urlTemplate: "https://www.openstreetmap.org/{id}",
-  attribution: "© OpenStreetMap contributors",
-  enabled: true,
-};
+const IMPORT_SOURCE_SLUG = liveOsmSourceSlug;
+const IMPORT_SOURCE_CONFIG = osmProjectSource(false);
 
 const log = logOsmEvent.bind(null, "import_osm");
-
-const KNN_CHUNK_SIZE = 1_000;
-
-async function resolveCountryCodes(
-  points: Array<{ lat: number; lng: number } | null>,
-): Promise<Array<string | null>> {
-  const results: Array<string | null> = Array.from({ length: points.length }, () => null);
-
-  // Collect indices of points that actually have coordinates
-  const validIndices: number[] = [];
-  const lats: number[] = [];
-  const lngs: number[] = [];
-  for (let i = 0; i < points.length; i++) {
-    const pt = points[i];
-    if (pt != null) {
-      validIndices.push(i);
-      lats.push(pt.lat);
-      lngs.push(pt.lng);
-    }
-  }
-
-  // Process in chunks to avoid excessive memory in a single query
-  for (let offset = 0; offset < validIndices.length; offset += KNN_CHUNK_SIZE) {
-    const chunkLats = lats.slice(offset, offset + KNN_CHUNK_SIZE);
-    const chunkLngs = lngs.slice(offset, offset + KNN_CHUNK_SIZE);
-
-    const pointsSql = sql.join(
-      chunkLats.map((lat, i) => sql`(${validIndices[offset + i]}::int, ${lat}, ${chunkLngs[i]})`),
-      sql`, `,
-    );
-    const rows = (await db.execute(
-      sql`
-      SELECT input.input_index, c.country_code
-      FROM (VALUES ${pointsSql}) AS input(input_index, lat, lng)
-      LEFT JOIN LATERAL (
-        SELECT country_code
-        FROM admin_boundaries
-        WHERE country_code IS NOT NULL
-        ORDER BY geom <-> ST_SetSRID(ST_MakePoint(input.lng::float8, input.lat::float8), 4326)
-        LIMIT 1
-      ) c ON true
-    `,
-    )) as Array<{ input_index: number; country_code: string | null }>;
-
-    for (const row of rows) {
-      results[row.input_index] = row.country_code;
-    }
-  }
-
-  return results;
-}
-
 const TRANSIENT_PG_CODES = new Set(["57P03", "08006", "08001", "08004"]);
 
 function postgresError(err: unknown): SQL.PostgresError | undefined {
@@ -182,129 +128,77 @@ async function waitForDb(): Promise<void> {
 // Flush a batch of rows to the database via a single multi-row upsert.
 // Falls back to individual inserts if the batch fails (e.g. bad geometry on one row).
 // Retries the whole batch if a transient connection error is detected.
-// eslint-disable-next-line no-explicit-any
-async function flushBatch(batch: any[]): Promise<{ ok: number; skipped: number }> {
+async function flushBatch(batch: OsmProjectImportRow[]): Promise<{ ok: number; skipped: number }> {
   if (batch.length === 0) return { ok: 0, skipped: 0 };
-  // Rows with import_locked_at set carry a moderator-approved user edit; the upsert skips them
-  // (setWhere below) so OSM can't overwrite that edit. The prune likewise leaves them alone.
   const conflictSet = {
     name: sql`EXCLUDED.name`,
-    description: sql`EXCLUDED.description`,
-    countryCode: sql`EXCLUDED.country_code`,
+    slug: sql`COALESCE(projects.slug, EXCLUDED.slug)`,
+    inProjectIndex: sql`TRUE`,
     timelineStatus: sql`EXCLUDED.timeline_status`,
     externalProperties: sql`EXCLUDED.external_properties`,
     externalLastModified: sql`EXCLUDED.external_last_modified`,
     externalRevision: sql`EXCLUDED.external_revision`,
     lastImportedAt: sql`EXCLUDED.last_imported_at`,
     tags: sql`EXCLUDED.tags`,
-    sourceUrl: sql`EXCLUDED.source_url`,
-    startDate: sql`EXCLUDED.start_date`,
-    startDatePrecision: sql`EXCLUDED.start_date_precision`,
-    endDate: sql`EXCLUDED.end_date`,
-    endDatePrecision: sql`EXCLUDED.end_date_precision`,
     geometry: sql`EXCLUDED.geometry`,
-    // lat/lng/center_coordinate carry the JS arithmetic centroid here. When geometry is unchanged
-    // we keep the existing value, which the post-import pass already corrected to ST_PointOnSurface;
-    // overwriting it would flip the anchor back to the arithmetic centroid every run. When geometry
-    // changes we take the new arithmetic centroid, then the post-import pass corrects it.
-    lat: sql`CASE WHEN projects.geometry IS DISTINCT FROM EXCLUDED.geometry THEN EXCLUDED.lat ELSE projects.lat END`,
-    lng: sql`CASE WHEN projects.geometry IS DISTINCT FROM EXCLUDED.geometry THEN EXCLUDED.lng ELSE projects.lng END`,
-    centerCoordinate: sql`CASE WHEN projects.geometry IS DISTINCT FROM EXCLUDED.geometry THEN EXCLUDED.center_coordinate ELSE projects.center_coordinate END`,
-    // Reset geometry_size_m to NULL when geometry changes so it gets recomputed below.
-    // Keeps the existing value when geometry is unchanged to avoid redundant PostGIS work.
+    // Keep an unchanged anchor on incremental imports. Full imports recalculate it with size.
+    centerCoordinate: FULL_REIMPORT
+      ? sql`EXCLUDED.center_coordinate`
+      : sql`CASE WHEN projects.geometry IS DISTINCT FROM EXCLUDED.geometry OR projects.geometry_size_m IS NULL
+        THEN EXCLUDED.center_coordinate ELSE projects.center_coordinate END`,
     geometrySizeM: FULL_REIMPORT
-      ? sql`NULL`
-      : sql`CASE WHEN projects.geometry IS DISTINCT FROM EXCLUDED.geometry THEN NULL ELSE projects.geometry_size_m END`,
+      ? sql`EXCLUDED.geometry_size_m`
+      : sql`CASE WHEN projects.geometry IS DISTINCT FROM EXCLUDED.geometry THEN EXCLUDED.geometry_size_m
+        ELSE COALESCE(projects.geometry_size_m, EXCLUDED.geometry_size_m) END`,
     // Override Drizzle's $onUpdate auto-bump so updated_at only moves when a meaningful field
     // actually changed. Without this, every daily run would touch updated_at on every row.
     // external_revision and last_imported_at are importer bookkeeping and intentionally excluded.
     updatedAt: sql`CASE WHEN (
-      projects.name, projects.description, projects.country_code,
+      projects.name,
       projects.timeline_status, projects.external_properties,
-      projects.external_last_modified, projects.tags, projects.source_url,
-      projects.start_date, projects.start_date_precision,
-      projects.end_date, projects.end_date_precision,
-      projects.geometry
+      projects.external_last_modified, projects.tags,
+      projects.geometry, projects.in_project_index
     ) IS DISTINCT FROM (
-      EXCLUDED.name, EXCLUDED.description, EXCLUDED.country_code,
+      EXCLUDED.name,
       EXCLUDED.timeline_status, EXCLUDED.external_properties,
-      EXCLUDED.external_last_modified, EXCLUDED.tags, EXCLUDED.source_url,
-      EXCLUDED.start_date, EXCLUDED.start_date_precision,
-      EXCLUDED.end_date, EXCLUDED.end_date_precision,
-      EXCLUDED.geometry
+      EXCLUDED.external_last_modified, EXCLUDED.tags,
+      EXCLUDED.geometry, TRUE
     ) THEN NOW() ELSE projects.updated_at END`,
   };
-  let skipped = 0;
-  try {
-    // Detached projects keep their URLs. Skip new rows claiming an occupied slug, but allow
-    // existing OSM projects to update: their stored slug is frozen and may differ from this one.
-    const candidates = sql.join(
-      batch.map(
-        (row, index) =>
-          sql`(${index}::int, ${row.importSourceId}::uuid, ${row.externalId}::text, ${row.slug}::text)`,
-      ),
-      sql`, `,
-    );
-    const collisions = await db.execute<{ row_index: number }>(sql`
-      SELECT input.row_index
-      FROM (VALUES ${candidates}) AS input(row_index, source_id, external_id, slug)
-      JOIN projects occupied ON occupied.slug = input.slug
-      WHERE NOT EXISTS (
-        SELECT 1 FROM projects existing
-        WHERE existing.import_source_id = input.source_id AND existing.external_id = input.external_id
-      )
-    `);
-    const blocked = new Set(collisions.map((row) => row.row_index));
-    batch = batch.filter((row, index) => {
-      if (!blocked.has(index)) return true;
-      log("slug_collision_skipped", { external_id: row.externalId, slug: row.slug });
-      return false;
-    });
-    skipped = blocked.size;
-    if (batch.length === 0) return { ok: 0, skipped };
-
-    await db
+  const conflict = {
+    target: [projects.importSourceId, projects.externalId],
+    setWhere: incomingOsmRevisionIsCurrent(),
+    set: conflictSet,
+  };
+  function writeRows(rows: OsmProjectImportRow[]) {
+    return db
       .insert(projects)
-      .values(batch)
-      .onConflictDoUpdate({
-        target: [projects.importSourceId, projects.externalId],
-        set: conflictSet,
-        setWhere: isNull(projects.importLockedAt),
-      });
-    return { ok: batch.length, skipped };
+      .select(selectOsmProjectImportRows(rows))
+      .onConflictDoUpdate(conflict);
+  }
+
+  try {
+    await writeRows(batch);
+    return { ok: batch.length, skipped: 0 };
   } catch (batchErr) {
     if (isTransient(batchErr)) {
       log("batch_retry", { rows: batch.length, error: batchErr }, "warning");
       await waitForDb();
-      const retried = await flushBatch(batch);
-      return { ok: retried.ok, skipped: skipped + retried.skipped };
+      return flushBatch(batch);
     }
     // Batch failed, fall back to individual inserts so one bad row doesn't discard the rest
     let ok = 0;
+    let skipped = 0;
     for (const row of batch) {
       try {
-        await db
-          .insert(projects)
-          .values(row)
-          .onConflictDoUpdate({
-            target: [projects.importSourceId, projects.externalId],
-            set: conflictSet,
-            setWhere: isNull(projects.importLockedAt),
-          });
+        await writeRows([row]);
         ok++;
       } catch (rowErr) {
         if (isTransient(rowErr)) {
           log("row_retry", { external_id: row.externalId, error: rowErr }, "warning");
           await waitForDb();
           try {
-            await db
-              .insert(projects)
-              .values(row)
-              .onConflictDoUpdate({
-                target: [projects.importSourceId, projects.externalId],
-                set: conflictSet,
-                setWhere: isNull(projects.importLockedAt),
-              });
+            await writeRows([row]);
             ok++;
           } catch (retryErr) {
             const collision = isSlugCollision(retryErr);
@@ -348,17 +242,17 @@ async function main() {
     full_reimport: FULL_REIMPORT,
     input_prefix: options["input-prefix"],
   });
-  let importSource = await db
-    .select()
-    .from(importSources)
-    .where(eq(importSources.slug, IMPORT_SOURCE_SLUG))
-    .limit(1)
-    .then((rows) => rows[0]);
+  const findImportSource = () =>
+    db.select().from(importSources).where(eq(importSources.slug, IMPORT_SOURCE_SLUG)).limit(1);
+  let [importSource] = await findImportSource();
 
   if (!importSource) {
     log("source_creating", { source: IMPORT_SOURCE_SLUG });
-    const created = await db.insert(importSources).values(IMPORT_SOURCE_CONFIG).returning();
-    importSource = created[0];
+    await db
+      .insert(importSources)
+      .values(IMPORT_SOURCE_CONFIG)
+      .onConflictDoNothing({ target: importSources.slug });
+    [importSource] = await findImportSource();
   }
 
   if (!importSource) {
@@ -367,55 +261,23 @@ async function main() {
 
   log("source_resolved", { source: IMPORT_SOURCE_SLUG, source_id: importSource.id });
 
-  // Country codes come from the admin boundaries, which are also what the nearest-boundary lookup
-  // searches. With none loaded, every feature would fail to resolve a country, and failing to
-  // resolve drops the feature from this sync entirely: the run would delete the whole OSM corpus.
-  // Refuse to proceed instead.
-  const validCountryCodes = new Set(
-    (
-      await db
-        .selectDistinct({ code: adminBoundaries.countryCode })
-        .from(adminBoundaries)
-        .where(sql`${adminBoundaries.countryCode} IS NOT NULL`)
-    )
-      .map((r) => r.code)
-      .filter((code): code is string => code !== null),
-  );
-  if (validCountryCodes.size === 0) {
-    throw new Error(
-      "No admin boundaries carry a country code. Run import-boundaries before importing OSM features.",
-    );
-  }
-  log("countries_loaded", { countries: validCountryCodes.size });
-
-  // Preload externalId -> countryCode for rows already resolved in a prior run. A nearest-boundary
-  // KNN is the dominant per-run cost, so we only resolve new features below and reuse this for the
-  // rest. Tradeoff: a feature whose geometry drifts across a border keeps its old country until
-  // something forces re-resolution; acceptable since the country is already an approximation.
-  const existingCountryByExternalId = new Map<string, string>();
   const existingRevisionByExternalId = new Map<string, string>();
   try {
     const existing = await db
       .select({
         externalId: projects.externalId,
-        countryCode: projects.countryCode,
         externalRevision: projects.externalRevision,
       })
       .from(projects)
-      .where(
-        sql`${projects.importSourceId} = ${importSource.id} AND ${projects.externalId} IS NOT NULL`,
-      );
+      .where(eq(projects.importSourceId, importSource.id));
     for (const row of existing) {
-      if (!row.externalId) continue;
-      if (row.countryCode) existingCountryByExternalId.set(row.externalId, row.countryCode);
       if (row.externalRevision)
         existingRevisionByExternalId.set(row.externalId, row.externalRevision);
     }
   } catch (err) {
-    log("preload_failed", { error: err, fallback: "resolve_and_upsert_all" }, "warning");
+    log("preload_failed", { error: err, fallback: "upsert_all" }, "warning");
   }
   log("projects_preloaded", {
-    country_codes: existingCountryByExternalId.size,
     revisions: existingRevisionByExternalId.size,
   });
 
@@ -457,13 +319,11 @@ async function main() {
     log("file_started", { file, features: geojson.features.length });
 
     const allStatuses = new Map<string, number>();
-    let noName = 0,
-      noEndDate = 0,
-      noStartDate = 0,
-      noTags = 0;
+    let noName = 0;
+    let noTags = 0;
+    const externalIds = geojson.features.map((feature) => String(feature.id ?? "").trim());
     const revisions = geojson.features.map(computeOsmFeatureRevision);
-    const unchangedFeatures = geojson.features.map((feature, index) => {
-      const externalId = feature.id ? String(feature.id) : null;
+    const unchangedFeatures = externalIds.map((externalId, index) => {
       return Boolean(
         externalId &&
         shouldSkipOsmFeature(
@@ -477,79 +337,37 @@ async function main() {
     let inserted = 0;
     let skipped = 0;
     let unchanged = 0;
-    // Features left un-upserted because no country could be resolved, sampled so a run that starts
-    // discarding real data names the features instead of only counting them.
-    let skippedUnresolvedCountry = 0;
-    const skippedCountrySamples: string[] = [];
+    const reportEvery = Math.max(UPSERT_BATCH_SIZE, Math.ceil(geojson.features.length / 16));
+    let nextReport = reportEvery;
+    const pendingRows: OsmProjectImportRow[] = [];
 
-    // Resolve countryCode for each feature before the upsert loop. Reuse the preloaded value when the
-    // feature already exists, and only feed the misses (new features) into the KNN lookup.
-    const countryCodes: Array<string | null> = new Array(geojson.features.length).fill(null);
-    const centroidsToResolve: Array<{ lat: number; lng: number } | null> = new Array(
-      geojson.features.length,
-    ).fill(null);
-    let reusedCount = 0;
-    let knnCount = 0;
     for (let i = 0; i < geojson.features.length; i++) {
-      const f = geojson.features[i]!;
-      if (unchangedFeatures[i]) continue;
-      const externalId = f.id ? String(f.id) : null;
-      const cached = externalId ? existingCountryByExternalId.get(externalId) : undefined;
-      if (cached) {
-        countryCodes[i] = cached;
-        reusedCount++;
-        continue;
+      if (i >= nextReport) {
+        log("file_progress", { file, processed: i, features: geojson.features.length });
+        nextReport += reportEvery;
       }
-      const geom = f.geometry as GeoJSON.Geometry | null;
-      centroidsToResolve[i] = geom ? centroid(geom) : null;
-      knnCount++;
-    }
-    const resolved = await resolveCountryCodes(centroidsToResolve);
-    for (let i = 0; i < resolved.length; i++) {
-      if (countryCodes[i] == null) countryCodes[i] = resolved[i] ?? null;
-    }
-    log("countries_resolved", {
-      file,
-      reused: reusedCount,
-      checked: knnCount,
-      unchanged: unchangedFeatures.filter(Boolean).length,
-    });
-
-    // Build rows and flush in batches.
-    // geometrySizeM is intentionally omitted here, it is computed in a single bulk UPDATE after all
-    // files are processed, which avoids parsing geometryJson twice per row and lets PostGIS pipeline
-    // the geography computations across all rows in one pass.
-    // any[] because SQL<unknown> expressions for geometry/centerCoordinate are valid at runtime
-    // but not assignable to the strict $inferInsert column types
-    // eslint-disable-next-line no-explicit-any
-    const pendingRows: any[] = [];
-
-    for (let i = 0; i < geojson.features.length; i++) {
       const feature = geojson.features[i]!;
       const featureProps = feature.properties ?? {};
-      const externalId = feature.id ? String(feature.id) : null;
-      const encounteredInRun = externalId !== null && encounteredExternalIds.has(externalId);
-      if (externalId !== null) {
+      const externalId = externalIds[i]!;
+      const encounteredInRun = encounteredExternalIds.has(externalId);
+      if (externalId) {
         if (encounteredInRun) duplicateExternalIds.add(externalId);
         encounteredExternalIds.add(externalId);
       } else {
         pruneAllowed = false;
+        log("row_skipped", { file, feature_index: i, reason: "missing_external_id" }, "warning");
+        skipped++;
+        continue;
       }
 
       // Count every input feature, including revision matches. Reuse these
       // derivations below instead of computing them again for changed rows.
       const props = featureProps;
-      const name = (props["display_name"] as string | undefined)?.trim() || null;
-      const tags = extractTags(props);
-      const endParsed = parseOsmDate(props["opening_date"]) ?? parseOsmDate(props["end_date"]);
-      const startParsed =
-        parseOsmDate(props["start_date"]) ?? parseOsmDate(props["construction_start_expected"]);
+      const fields = osmProjectFields(props);
       const status = String(props["project_status"] ?? "missing");
       allStatuses.set(status, (allStatuses.get(status) ?? 0) + 1);
-      if (!name) noName++;
-      if (!endParsed) noEndDate++;
-      if (!startParsed) noStartDate++;
-      if (tags.length === 0) noTags++;
+      if (!fields.name) noName++;
+      if (!fields.tags) noTags++;
 
       if (unchangedFeatures[i]) {
         unchanged++;
@@ -564,76 +382,30 @@ async function main() {
       }
 
       try {
-        const description = (props["description"] as string | undefined)?.trim() || null;
-        const countryCode = countryCodes[i] ?? null;
-        if (!countryCode) {
-          // Counted as seen so the prune leaves any existing row alone: the feature is present in
-          // this extract, only its country is underivable, and dropping the row would lose data the
-          // previous run resolved.
-          skippedUnresolvedCountry++;
-          if (skippedCountrySamples.length < 10 && externalId) {
-            skippedCountrySamples.push(externalId);
-          }
+        const geom = feature.geometry;
+        if (!geom || !centroid(geom)) {
+          log(
+            "row_skipped",
+            { file, external_id: externalId, reason: "missing_geometry" },
+            "warning",
+          );
           skipped++;
           continue;
         }
-
-        // Map OSM project_status to our timeline status
-        const timelineStatus = mapTimelineStatus(props["project_status"] as string | undefined);
-
-        // Store all OSM properties as JSON, stripping any image URL that isn't http/https
-        const rawImage = (props["image"] as string | undefined)?.trim() ?? "";
-        const externalProperties =
-          rawImage && /^https?:\/\//.test(rawImage) ? props : { ...props, image: undefined };
-
-        // website is always preserved in externalProperties, so both are accessible downstream.
-        const sourceUrl = deriveSourceUrl(props);
-
-        const startDate = startParsed?.date ?? null;
-        const startDatePrecision = startParsed?.precision ?? null;
-
-        const endDate = endParsed?.date ?? null;
-        const endDatePrecision = endParsed?.precision ?? null;
-
-        // Centroid for lat/lng and center_coordinate
-        const geom = feature.geometry as GeoJSON.Geometry | null;
-        const center = centroidsToResolve[i] ?? (geom ? centroid(geom) : null);
-        const geometry: GeoJSON.GeometryCollection | null = geom
-          ? { type: "GeometryCollection", geometries: [geom] }
-          : null;
-
-        const geometryJson = geometry ? JSON.stringify(geometry) : null;
+        const geometry: GeoJSON.GeometryCollection = {
+          type: "GeometryCollection",
+          geometries: [geom],
+        };
 
         pendingRows.push({
-          name,
-          // Permanent, id-derived slug. Excluded from conflictSet below so it is frozen on first
-          // insert and never recomputed (even after detach nulls externalId). Left null for the rare
-          // id-less feature (no stable natural key to derive a unique, reproducible suffix from).
-          slug: externalId ? buildProjectSlug({ name, externalId, id: null }) : null,
-          description,
-          countryCode,
-          status: "approved" as const,
-          timelineStatus,
+          ...fields,
+          slug: buildProjectSlug({ name: fields.name, externalId, id: null }),
           importSourceId: importSource.id,
           externalId,
-          externalProperties,
           externalLastModified: osmLastModified,
           externalRevision: revisions[i]!,
           lastImportedAt: syncStartTime,
-          tags: tags.length > 0 ? tags : null,
-          sourceUrl,
-          startDate,
-          startDatePrecision,
-          endDate,
-          endDatePrecision,
-          lat: center?.lat ?? null,
-          lng: center?.lng ?? null,
-          geometry: geometryJson
-            ? sql`ST_SetSRID(ST_GeomFromGeoJSON(${geometryJson}), 4326)`
-            : null,
-          centerCoordinate: center
-            ? sql`ST_SetSRID(ST_MakePoint(${center.lng}, ${center.lat}), 4326)`
-            : null,
+          geometry,
         });
       } catch (rowErr) {
         log(
@@ -672,22 +444,8 @@ async function main() {
       duration_seconds: (performance.now() - fileStarted) / 1000,
       project_status: Object.fromEntries(allStatuses),
       missing_name: noName,
-      missing_end_date: noEndDate,
-      missing_start_date: noStartDate,
       missing_tags: noTags,
     });
-
-    if (skippedUnresolvedCountry > 0) {
-      log(
-        "country_unresolved",
-        {
-          file,
-          skipped: skippedUnresolvedCountry,
-          sample_ids: skippedCountrySamples,
-        },
-        "warning",
-      );
-    }
   }
 
   if (duplicateExternalIds.size > 0) {
@@ -701,55 +459,42 @@ async function main() {
     );
   }
 
-  // NULL size is unfinished derived work, including work left by an interrupted earlier run.
-  // Size, anchor and boundary are written by one statement so none can mark the others complete.
-  // Unchanged source revisions may skip upsert without skipping this recovery pass.
+  // Recover geometry metadata left unfinished by imports from before it was written on upsert.
   log("geometry_started");
   const changedRows = await db.execute<{ id: string }>(sql`
     SELECT id FROM projects
     WHERE import_source_id = ${importSource.id}
-      AND import_locked_at IS NULL
-      AND geometry IS NOT NULL AND geometry_size_m IS NULL
+      AND geometry_size_m IS NULL
     ORDER BY id
   `);
   log("geometry_rows", { rows: changedRows.length });
 
   const DERIVATION_BATCH_SIZE = 2000;
+  const reportEvery = Math.max(DERIVATION_BATCH_SIZE, Math.ceil(changedRows.length / 16));
+  let nextReport = reportEvery;
   for (let offset = 0; offset < changedRows.length; offset += DERIVATION_BATCH_SIZE) {
+    if (offset >= nextReport) {
+      log("geometry_progress", { processed: offset, rows: changedRows.length });
+      nextReport += reportEvery;
+    }
     const idList = sql.join(
       changedRows.slice(offset, offset + DERIVATION_BATCH_SIZE).map(({ id }) => sql`${id}::uuid`),
       sql`, `,
     );
     await db.execute(sql`
       UPDATE projects pr
-      SET geometry_size_m = derived.size,
-          lat = ST_Y(derived.anchor),
-          lng = ST_X(derived.anchor),
-          center_coordinate = derived.anchor,
-          admin_boundary_id = (
-            SELECT (${boundaryForGeometrySql("eff.geom")})
-            FROM (SELECT ${sql.raw(projectEffectiveGeometrySql("pr"))} AS geom OFFSET 0) eff
-          )
+      SET geometry_size_m = derived.size, center_coordinate = derived.anchor
       FROM (
         SELECT id, ST_PointOnSurface(geometry) AS anchor,
           ${sql.raw(geometrySizeMSql("geometry", "env.e"))} AS size
         FROM projects, LATERAL (SELECT ST_Envelope(geometry) AS e) env
         WHERE id IN (${idList})
       ) derived
-      WHERE pr.id = derived.id AND pr.import_locked_at IS NULL
-        AND pr.geometry_size_m IS NULL
+      WHERE pr.id = derived.id AND pr.geometry_size_m IS NULL
     `);
   }
   log("geometry_completed", { rows: changedRows.length });
 
-  // Prune OSM projects absent from this sync (their external_id is not in this run's seen-id set).
-  // Projects with overlays are soft-detached: the OSM link (import source + external id) is severed,
-  // but geometry and external_properties are kept so the project keeps its shape and its osm_ids stay
-  // available for later re-linking to a redrawn OSM feature. The frontend gates OSM attribution on
-  // import_source_id, so a severed project shows no stale OSM link despite retaining the raw properties.
-  // Projects without overlays are hard-deleted.
-  // import_locked_at rows are exempt (staleCondition requires import_locked_at IS NULL): they hold an
-  // approved user edit and must never be deleted or detached by the sync.
   log("prune_started");
 
   // Presence is tracked by a temp table of this run's seen external_ids rather than a per-row
@@ -782,63 +527,87 @@ async function main() {
     log("prune_skipped", { reason: "incomplete_inputs_or_no_prune" }, "warning");
   }
 
-  const staleCondition = sql`import_source_id = ${importSource.id} AND import_locked_at IS NULL AND external_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM seen_external_ids s WHERE s.external_id = projects.external_id)`;
-  const hasOverlays = sql`EXISTS (SELECT 1 FROM overlays WHERE project_id = projects.id)`;
-
   if (pruneSafe) {
-    try {
-      // Preserve every public /project/:slug link before deletion: return 410 and let the SPA
-      // center on its last known location. Indexability is a current SEO decision, not a history
-      // of which URLs were public or shared, so it must not gate link preservation. Only approved
-      // projects get a public fallback. A feature leaving the extract most often got built,
-      // so retain the existing 'completed' default. ON CONFLICT refreshes a recurring slug.
-      await db.execute(sql`
-        INSERT INTO deleted_projects (slug, lat, lng, status, deleted_at)
-        SELECT slug, lat, lng, 'completed', NOW()
-        FROM projects
-        WHERE ${staleCondition} AND NOT (${hasOverlays}) AND slug IS NOT NULL AND status = 'approved'
+    const { removed, archived, retained } = await db.transaction(async (tx) => {
+      await tx.execute(sql`
+        CREATE TEMP TABLE pruned_project_ids ON COMMIT DROP AS
+        SELECT p.id FROM projects p
+        WHERE p.import_source_id = ${importSource.id}
+          AND ${osmSnapshotCanPrune(sourceTimestamp)}
+          AND (p.in_project_index OR (
+            NOT ${hasPublishedWayWatermark()}
+            AND NOT EXISTS (
+              SELECT 1 FROM overlays o WHERE o.project_id = p.id AND o.status = 'approved'
+            )
+          ))
+          AND NOT EXISTS (SELECT 1 FROM seen_external_ids s WHERE s.external_id = p.external_id)
+        ORDER BY p.id
+        FOR UPDATE OF p
+      `);
+      const [retained] = await tx.execute<{ count: number }>(sql`
+        WITH retained AS (
+          UPDATE projects p SET in_project_index = false, indexable = false, external_revision = NULL
+          FROM pruned_project_ids stale
+          WHERE p.id = stale.id AND EXISTS (
+            SELECT 1 FROM overlays o WHERE o.project_id = p.id AND o.status = 'approved'
+          )
+          RETURNING p.id
+        ), kept AS (
+          DELETE FROM pruned_project_ids stale USING retained WHERE stale.id = retained.id
+          RETURNING 1
+        )
+        SELECT count(*)::int FROM kept
+      `);
+      const [counts] = await tx.execute<{ count: number }>(sql`
+        WITH images AS (
+          DELETE FROM overlays o
+          USING projects p, pruned_project_ids stale
+          WHERE p.id = stale.id AND o.project_id = p.id
+          RETURNING o.id, o.filename, o.author_id,
+            to_jsonb(o) - ARRAY['id', 'filename', 'author_id', 'project_id'] AS image,
+            jsonb_build_object('id', p.id, 'name', p.name, 'slug', p.slug,
+              'external_id', p.external_id, 'import_source_id', p.import_source_id,
+              'external_properties', p.external_properties) AS original_project
+        ), archived AS (
+          INSERT INTO archived_project_images (id, filename, author_id, image, original_project)
+          SELECT id, filename, author_id, image, original_project FROM images
+          RETURNING 1
+        )
+        SELECT count(*)::int FROM archived
+      `);
+      await tx.execute(sql`
+        INSERT INTO deleted_projects (slug, lat, lng, status)
+        SELECT p.slug, ST_Y(p.center_coordinate), ST_X(p.center_coordinate), 'completed'
+        FROM projects p JOIN pruned_project_ids stale ON stale.id = p.id
+        WHERE p.slug IS NOT NULL
         ON CONFLICT (slug) DO UPDATE
           SET lat = EXCLUDED.lat, lng = EXCLUDED.lng, status = EXCLUDED.status, deleted_at = NOW()
       `);
-
-      const hardDeleted = await db
-        .delete(projects)
-        .where(sql`${staleCondition} AND NOT (${hasOverlays})`)
-        .returning({ id: projects.id });
-      log("cleanup_completed", { action: "hard_deleted", projects: hardDeleted.length });
-    } catch (err) {
-      log("cleanup_failed", { action: "hard_deleted", error: err }, "warning");
-    }
-
-    try {
-      const softDetached = await db
-        .update(projects)
-        .set({
-          detachedAt: new Date(),
-          importSourceId: null,
-          externalId: null,
-          externalLastModified: null,
-          externalRevision: null,
-        })
-        .where(sql`${staleCondition} AND detached_at IS NULL AND (${hasOverlays})`)
-        .returning({ id: projects.id });
-      log("cleanup_completed", { action: "soft_detached", projects: softDetached.length });
-    } catch (err) {
-      log("cleanup_failed", { action: "soft_detached", error: err }, "warning");
-    }
+      const deleted = await tx.execute<{ count: number }>(sql`
+        WITH deleted AS (
+          DELETE FROM projects p USING pruned_project_ids stale WHERE p.id = stale.id RETURNING 1
+        ) SELECT count(*)::int FROM deleted
+      `);
+      return { removed: deleted[0]!.count, archived: counts!.count, retained: retained!.count };
+    });
+    log("cleanup_completed", {
+      projects: removed,
+      archived_images: archived,
+      retained_projects: retained,
+    });
 
     // Drop tombstones whose slug is live again: a reappearing OSM feature regenerates the same
     // deterministic slug, so the live row now wins and the stale tombstone would only mislead.
     try {
       await db.execute(
-        sql`DELETE FROM deleted_projects WHERE slug IN (SELECT slug FROM projects WHERE slug IS NOT NULL)`,
+        sql`DELETE FROM deleted_projects WHERE slug IN (SELECT slug FROM projects WHERE in_project_index)`,
       );
     } catch (err) {
       log("cleanup_failed", { action: "resurrected_tombstones", error: err }, "warning");
     }
   }
 
-  // Recompute the SEO indexable flag across all rows now that inserts, detaches and prunes are done.
+  // Recompute the SEO indexable flag across all rows now that inserts and prunes are done.
   log("indexable_started");
   await refreshAllIndexable(db);
   log("indexable_completed");
@@ -870,8 +639,6 @@ async function main() {
     skipped: globalSkipped,
     duration_seconds: (performance.now() - started) / 1000,
   });
-  // Importing boundaryAssignment transitively constructs the app's main + tile pools (database.ts),
-  // which this script never queries. Exit explicitly so an idle pool can't keep the process alive.
   process.exit(0);
 }
 

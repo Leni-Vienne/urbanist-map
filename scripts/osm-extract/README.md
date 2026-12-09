@@ -9,6 +9,7 @@ Must be run inside WSL (Windows Subsystem for Linux) or a native Linux environme
 **System tools**
 
 - `osmium`, [osmium-tool](https://osmcode.org/osmium-tool/): `sudo apt install osmium-tool`
+- Bun, used for areal eligibility and the database import.
 
 **Python packages**
 

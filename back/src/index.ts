@@ -1,118 +1,20 @@
-import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { serveStatic } from "@hono/bun";
-import { cors } from "hono/cors";
-import { trpcServer } from "@hono/trpc-server";
-import { secureHeaders } from "hono/secure-headers";
-import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
-import { appRouter } from "./routes";
-import { tilesApp, warmLowZoomTileCache } from "./routes/tiles";
-import { seoApp } from "./routes/seo";
-import { authApp } from "./routes/auth";
-import { uploadsApp } from "./routes/uploads";
-import { isAllowedCorsOrigin } from "./lib/corsConfig";
-import type { AppEnv } from "./lib/types";
-import { config as appConfig } from "./config";
+import app from "./app";
+import { config } from "./config";
+import { osmApi, osmSandbox } from "./lib/osmServer";
 import { generateMissingThumbnails } from "./lib/startup";
-import { resolveSessionUser } from "./lib/currentUser";
-import { requestLogger } from "./middleware/requestLogger";
-import { logger } from "./services/logger";
+import { warmLowZoomTileCache } from "./routes/tiles";
 import { startCleanupJob } from "./services/cleanupService";
+import { logger } from "./services/logger";
 
-const app = new Hono<AppEnv>();
-
-app.use(
-  "*",
-  cors({
-    origin: (origin) => {
-      if (!origin) return null;
-
-      if (process.env.NODE_ENV === "development") {
-        return origin; // Allow all origins in development
-      }
-
-      return isAllowedCorsOrigin(origin) ? origin : null;
-    },
-    credentials: true,
-  }),
+logger.info(
+  {
+    event: "server_startup",
+    env: process.env.COMPOSE_PROJECT_NAME ?? "source",
+    osmSandbox,
+    osmApi,
+  },
+  osmSandbox ? "OpenStreetMap sandbox mode" : "OpenStreetMap live mode",
 );
-
-// Secure headers (Helmet equivalent)
-// Adds CSP, HSTS, X-Frame-Options, etc.
-// Exclude /uploads/* path from secureHeaders to allow cross-origin resource loading
-const applySecureHeaders: MiddlewareHandler<AppEnv> = secureHeaders();
-app.use("*", (c: Context<AppEnv, string>, next) => {
-  if (c.req.path.startsWith("/uploads/")) {
-    // Skip secureHeaders for uploads to allow custom CORS/CORP headers
-    return next();
-  }
-  return applySecureHeaders(c, next);
-});
-
-// Keep health checks outside request logging; they have their own heartbeat log.
-app.get("/api/health", (c) => {
-  const timestamp = new Date().toISOString();
-
-  // Log health check at info level for Grafana heartbeat monitoring
-  // Caddy polls every 30s - these logs are used to detect service downtime
-  logger.info(
-    {
-      method: "GET",
-      path: "/api/health",
-      status: 200,
-      timestamp,
-    },
-    "Health check",
-  );
-
-  return c.json({ status: "ok", timestamp });
-});
-
-// Request logging for everything past the health check, including the cookie-free tile and SEO
-// routes below. Authenticated routes attach the current user for logging.
-app.use("*", requestLogger);
-
-// Public tile endpoints do not resolve authentication.
-app.route("/api/tiles", tilesApp);
-
-// Public SEO endpoints (project metadata + sitemap) do not resolve authentication.
-app.route("/", seoApp);
-
-app.route("/", authApp);
-
-// tRPC routes
-app.use(
-  "/trpc/*",
-  trpcServer({
-    router: appRouter,
-    async createContext(_opts: FetchCreateContextFnOptions, c: Context<AppEnv>) {
-      return {
-        user: await resolveSessionUser(c),
-        hono: c,
-      };
-    },
-  }),
-);
-
-// Image routes resolve authentication only when an operation needs it.
-app.route("/", uploadsApp);
-
-// Only serve frontend files in development mode
-if (process.env.NODE_ENV === "development") {
-  // Static file serving for frontend
-  app.use("*", serveStatic({ root: "./front/dist" }));
-
-  // SPA fallback - serve index.html for client-side routing
-  app.notFound(async (c) => {
-    try {
-      const indexFile = Bun.file("./front/dist/index.html");
-      const content = await indexFile.text();
-      return c.html(content);
-    } catch (error) {
-      console.error("Error loading index.html:", error);
-      return c.html("<h1>404 Not Found</h1>", 404);
-    }
-  });
-}
 
 // Generate missing thumbnails on startup
 // This runs asynchronously and doesn't block server startup
@@ -120,7 +22,7 @@ generateMissingThumbnails().catch((error: unknown) => {
   console.error("Failed to generate missing thumbnails:", error);
 });
 
-// Pre-warm the z0-z6 tile cache so zoom-out/pan from afar is always a memory hit.
+// Pre-warm the z4-z6 tile cache at startup.
 // Runs on any deployed env (preview + production). Skipped in local dev by default (hot reloads
 // would re-run it on every reload); enable with WARM_TILE_CACHE=true to test locally.
 if (process.env.NODE_ENV !== "development" || process.env.WARM_TILE_CACHE === "true") {
@@ -134,7 +36,7 @@ startCleanupJob();
 export type { AppRouter } from "./routes";
 
 export default {
-  port: appConfig.PORT,
+  port: config.PORT,
   idleTimeout: 60, // because tile generation for low zoom level on server start can be very slow
   fetch: app.fetch,
 };

@@ -26,20 +26,19 @@ afterEach(() => {
 
 function project(id: string): LatestContribution {
   return {
-    type: "standalone",
+    type: "project",
     id,
+    projectId: id,
     name: id,
     filename: null,
     updatedAt: new Date("2026-01-01T00:00:00Z"),
     city: null,
     state: null,
     country: null,
-    countryCode: "FRA",
     tags: [],
-    shape: null,
     lat: 48,
     lng: 2,
-    geometryBbox: null,
+    bounds: [2, 48, 3, 49],
   };
 }
 
@@ -161,6 +160,40 @@ describe("latest contribution loading", () => {
     expect(feed.isFeedStale).toBeFalse();
     expect(feed.contributions).toEqual([]);
   });
+
+  test.each([false, true])(
+    "hides the previous tab's rows on returning from Contribute (OSM initially included: %s)",
+    async (wasOsmIncluded) => {
+      const feed = useLatestContributionsStore();
+      const ui = useUiStore();
+      const previous = project("previous");
+      const next = project("next");
+      const nextCursor = { date: previous.updatedAt.toISOString(), projectId: previous.id };
+      feed.isOsmIncluded = wasOsmIncluded;
+      respondToPages(async () => pageResponse([previous], nextCursor));
+      ui.selectTab("explore");
+      await feed.activateLatestContributions();
+      expect(feed.contributions).toEqual([previous]);
+      expect(feed.hasMore).toBeTrue();
+
+      ui.selectTab("contribute");
+      const pending = Promise.withResolvers<Response>();
+      respondToPages(() => pending.promise);
+      ui.selectTab("explore");
+      feed.isOsmIncluded = !wasOsmIncluded;
+      expect(feed.contributions).toEqual([]);
+      expect(feed.hasMore).toBeFalse();
+      expect(feed.isFeedStale).toBeTrue();
+
+      const request = feed.activateLatestContributions();
+      expect(feed.isLoading).toBeTrue();
+      expect(feed.contributions).toEqual([]);
+      pending.resolve(pageResponse([next]));
+      await request;
+      expect(feed.contributions).toEqual([next]);
+      expect(feed.isFeedStale).toBeFalse();
+    },
+  );
 
   test("retains previous results during a filter refresh and after failure, replacing them on retry", async () => {
     const feed = useLatestContributionsStore();

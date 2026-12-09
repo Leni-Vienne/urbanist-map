@@ -1,32 +1,8 @@
+import { canModerateImages, type AuthUser } from "@shared/types/auth";
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { ref, computed } from "vue";
 import { authClient, throwAuthError } from "@/services/auth/client";
 import { getApiUrl } from "@/utils/apiUrl";
-import type { AuthUser } from "@shared/types/auth";
-
-type LastUsedMethod = "email" | "google" | "osm";
-type LastUsed = { method: LastUsedMethod; email: string | null };
-
-// Single global record of the most recent sign-in, powering the "last used" hint in
-// the auth modal. Global rather than per-email so redirect providers like OSM (which
-// expose no typed email) share one timeline and exactly one method is ever marked.
-function getLastUsedMethod(): LastUsed | null {
-  try {
-    const raw = localStorage.getItem("lastUsedMethod");
-    // oxlint-disable-next-line no-unsafe-type-assertion
-    return raw ? (JSON.parse(raw) as LastUsed) : null;
-  } catch {
-    return null;
-  }
-}
-
-function setLastUsedMethod(method: LastUsedMethod, email: string | null = null) {
-  try {
-    localStorage.setItem("lastUsedMethod", JSON.stringify({ method, email }));
-  } catch {
-    // localStorage unavailable (private mode); the hint is non-critical
-  }
-}
 
 type AuthResult = { success: boolean; error: string | null };
 
@@ -37,72 +13,59 @@ function failed(error: unknown): AuthResult {
   };
 }
 
-async function signUp(
-  email: string,
-  password: string,
-  username: string,
-  captchaToken?: string,
-): Promise<AuthResult> {
+async function requestOsmSignIn(osmSandbox: boolean, returnTo: URL) {
   try {
-    const result = await authClient.signUp.email({
-      email,
-      password,
-      name: username,
-      fetchOptions: { headers: { "x-captcha-response": captchaToken ?? "" } },
-    });
-    throwAuthError(result.error);
-    return { success: true, error: null };
-  } catch (error) {
-    return failed(error);
-  }
-}
-
-async function requestPasswordReset(email: string): Promise<AuthResult> {
-  try {
-    const result = await authClient.requestPasswordReset({
-      email,
-      redirectTo: `${globalThis.location.origin}/reset-password`,
-    });
-    throwAuthError(result.error);
-    return { success: true, error: null };
-  } catch (error) {
-    return failed(error);
-  }
-}
-
-async function signInWithOAuth(provider: "google" | "osm"): Promise<AuthResult> {
-  try {
+    returnTo.searchParams.delete("error");
+    returnTo.searchParams.delete("error_description");
     const result = await authClient.signIn.social({
-      provider,
-      callbackURL: `${globalThis.location.origin}/?auth=success&provider=${provider}`,
-      errorCallbackURL: `${globalThis.location.origin}/`,
+      provider: osmSandbox ? "osm-sandbox" : "osm",
+      callbackURL: returnTo.href,
+      errorCallbackURL: returnTo.href,
     });
-    throwAuthError(result.error);
-    return { success: true, error: null };
-  } catch (error) {
-    return failed(error);
+    if (result.error?.status === 429) return "rateLimited";
+    return result.data?.url && result.data.redirect ? "redirecting" : "failed";
+  } catch {
+    return "failed";
   }
 }
 
 export const useAuthStore = defineStore("auth", () => {
   const user = ref<AuthUser | null>(null);
   const infoMessage = ref<string | null>(null);
+  const osmSandbox = ref(false);
   const version = computed(() =>
     infoMessage.value && /^v\d+\.\d+\.\d+$/.test(infoMessage.value.trim())
       ? infoMessage.value.trim()
       : null,
   );
   const isAuthenticated = computed(() => Boolean(user.value));
-  const isModerator = computed(
-    () => user.value?.role === "admin" || (user.value?.moderatedCountries?.length ?? 0) > 0,
-  );
+  const isAdmin = computed(() => user.value?.role === "admin");
+  const isModerator = computed(() => canModerateImages(user.value?.role));
 
   let sessionEpoch = 0;
-  let initPromise: Promise<void> | null = null;
+  let sessionController = new AbortController();
+  let initPromise: Promise<boolean> | null = null;
   let mutation: Promise<AuthResult> | null = null;
 
-  function getSessionEpoch() {
+  // Every account change retires the previous session: its epoch stops matching and its signal
+  // aborts, so in-flight work can be cancelled instead of only being ignored after the fact.
+  function beginSessionChange(): number {
+    sessionEpoch += 1;
+    sessionController.abort();
+    sessionController = new AbortController();
     return sessionEpoch;
+  }
+
+  function currentSession() {
+    const epoch = sessionEpoch;
+    const userId = user.value?.id;
+    const controller = sessionController;
+    return {
+      userId,
+      signal: controller.signal,
+      isCurrent: () =>
+        epoch === sessionEpoch && userId === user.value?.id && !controller.signal.aborted,
+    };
   }
 
   async function loadSession(epoch: number) {
@@ -111,47 +74,59 @@ export const useAuthStore = defineStore("auth", () => {
       if (!response.ok) throw new Error("Session check failed");
       // The application-owned session endpoint returns the shared AuthUser contract.
       // oxlint-disable-next-line typescript/no-unsafe-assignment
-      const result: { user: AuthUser | null; infoMessage: string | null } = await response.json();
-      if (epoch !== sessionEpoch) return;
+      const result: { user: AuthUser | null; infoMessage: string | null; osmSandbox: boolean } =
+        await response.json();
+      if (epoch !== sessionEpoch) return false;
+      if (typeof result.osmSandbox !== "boolean") throw new Error("Missing OpenStreetMap mode");
+      osmSandbox.value = result.osmSandbox;
       user.value = result.user;
       infoMessage.value = result.infoMessage;
+      return true;
     } catch (error) {
-      if (epoch !== sessionEpoch) return;
+      if (epoch !== sessionEpoch) return false;
       console.error("Error initializing auth:", error);
       user.value = null;
       infoMessage.value = null;
       initPromise = null;
+      return false;
     }
   }
 
-  async function initialize(): Promise<void> {
+  async function initialize(): Promise<boolean> {
     if (mutation) {
       await mutation;
       return initialize();
     }
     const epoch = sessionEpoch;
     initPromise ??= loadSession(epoch);
-    await initPromise;
-    if (epoch !== sessionEpoch) await initialize();
+    const loaded = await initPromise;
+    return epoch === sessionEpoch ? loaded : initialize();
+  }
+
+  async function signInWithOpenStreetMap(returnTo: URL) {
+    if (!(await initialize())) return "failed";
+    return requestOsmSignIn(osmSandbox.value, returnTo);
   }
 
   // Keep auth changes ordered and invalidate user-scoped async work immediately.
   // Provider protocol, token verification, and cookies belong to Better Auth.
   async function changeSession(operation: () => Promise<void>): Promise<AuthResult> {
-    const epoch = ++sessionEpoch;
+    const epoch = beginSessionChange();
     initPromise = null;
     const previous = mutation;
     const request = (async () => {
       if (previous) await previous;
+      let result: AuthResult;
       try {
         await operation();
-        if (epoch !== sessionEpoch) return { success: false, error: "Authentication superseded" };
-        initPromise = loadSession(epoch);
-        await initPromise;
-        return { success: true, error: null };
+        result = { success: true, error: null };
       } catch (error) {
-        return failed(error);
+        result = failed(error);
       }
+      if (epoch !== sessionEpoch) return { success: false, error: "Authentication superseded" };
+      initPromise = loadSession(epoch);
+      await initPromise;
+      return result;
     })();
     mutation = request;
     try {
@@ -159,29 +134,6 @@ export const useAuthStore = defineStore("auth", () => {
     } finally {
       if (mutation === request) mutation = null;
     }
-  }
-
-  function signIn(email: string, password: string) {
-    return changeSession(async () => {
-      const result = await authClient.signIn.email({ email, password });
-      throwAuthError(result.error);
-      setLastUsedMethod("email", email);
-    });
-  }
-
-  function verifyEmail(token: string) {
-    return changeSession(async () => {
-      const result = await authClient.verifyEmail({ query: { token } });
-      throwAuthError(result.error);
-    });
-  }
-
-  function resetPassword(token: string, password: string) {
-    return changeSession(async () => {
-      const result = await authClient.resetPassword({ token, newPassword: password });
-      throwAuthError(result.error);
-      user.value = null;
-    });
   }
 
   function signOut() {
@@ -195,20 +147,15 @@ export const useAuthStore = defineStore("auth", () => {
   return {
     user,
     infoMessage,
+    osmSandbox,
     version,
     isAuthenticated,
+    isAdmin,
     isModerator,
-    getSessionEpoch,
+    currentSession,
     initialize,
-    signUp,
-    signIn,
-    signInWithOAuth,
+    signInWithOpenStreetMap,
     signOut,
-    verifyEmail,
-    requestPasswordReset,
-    resetPassword,
-    getLastUsedMethod,
-    setLastUsedMethod,
   };
 });
 

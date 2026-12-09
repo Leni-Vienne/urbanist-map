@@ -5,7 +5,13 @@ import * as rateLimit from "../lib/rateLimit";
 import { getClientIp } from "../utils/ip";
 import { loggedInProcedure, router } from "../trpc";
 import { db } from "../database";
-import { users, projects, overlays, changeRequests, oauthAccounts } from "../db/schema";
+import {
+  users,
+  overlays,
+  archivedProjectImages,
+  changeRequests,
+  oauthAccounts,
+} from "../db/schema";
 
 export const accountRouter = router({
   // GDPR Right of Access - Export all user data
@@ -50,10 +56,10 @@ export const accountRouter = router({
       }
 
       // GDPR requires ALL statuses (approved, pending, rejected). Independent queries, fan out.
-      const [userProjects, userOverlays, userChangeRequests, userOAuthAccounts] = await Promise.all(
-        [
-          db.select().from(projects).where(eq(projects.ownerId, userId)),
+      const [userOverlays, archivedImages, userChangeRequests, userOAuthAccounts] =
+        await Promise.all([
           db.select().from(overlays).where(eq(overlays.authorId, userId)),
+          db.select().from(archivedProjectImages).where(eq(archivedProjectImages.authorId, userId)),
           db.select().from(changeRequests).where(eq(changeRequests.requestedBy, userId)),
           db
             .select({
@@ -63,8 +69,7 @@ export const accountRouter = router({
             })
             .from(oauthAccounts)
             .where(and(eq(oauthAccounts.userId, userId), ne(oauthAccounts.provider, "credential"))),
-        ],
-      );
+        ]);
 
       // Audit log: Record data export for compliance
       console.log(`[GDPR] Data export requested by user ${userId} (${user.email}) from IP ${ip}`);
@@ -72,8 +77,8 @@ export const accountRouter = router({
       // Return complete data export
       return {
         account: user,
-        projects: userProjects,
         overlays: userOverlays,
+        archivedImages,
         changeRequests: userChangeRequests,
         oauthAccounts: userOAuthAccounts,
         exportedAt: new Date(),
@@ -155,10 +160,6 @@ export const accountRouter = router({
 
         // Use transaction to ensure atomic operation
         await db.transaction(async (tx) => {
-          // Anonymize user contributions (set ownerId/authorId/requestedBy to NULL)
-          // This preserves public contributions while removing personal data linkage
-          await tx.update(projects).set({ ownerId: null }).where(eq(projects.ownerId, userId));
-
           await tx.update(overlays).set({ authorId: null }).where(eq(overlays.authorId, userId));
 
           await tx
