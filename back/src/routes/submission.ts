@@ -200,36 +200,6 @@ async function writeImage(
   if (existing && existing.projectId !== projectId) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Image belongs to another project" });
   }
-  // A submission replay retains the file already stored for that image ID.
-  const filename = existing?.filename ?? image.filename;
-  // Cleanup takes this same lock before checking references and removing files. A legacy
-  // image may lack attribution, but only its existing owner may retain that same filename.
-  const [upload] = await tx
-    .select({ uploaderId: uploadedFiles.uploaderId })
-    .from(uploadedFiles)
-    .where(eq(uploadedFiles.filename, filename))
-    .for("update");
-  const filesExist = await Promise.all(
-    [filename, getThumbnailFilename(filename)].map((name) =>
-      Bun.file(localUploadPath(name)).exists(),
-    ),
-  );
-  if ((upload ? upload.uploaderId !== user.id : !existing) || !filesExist.every(Boolean)) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Image upload is missing or expired. Submit again to upload the image.",
-    });
-  }
-  const [claim] = await tx.execute<{ claimed: boolean }>(sql`
-    SELECT EXISTS (SELECT 1 FROM ${overlays}
-                   WHERE ${overlays.filename} = ${filename} AND ${overlays.id} <> ${image.id})
-        OR EXISTS (SELECT 1 FROM ${archivedProjectImages}
-                   WHERE ${archivedProjectImages.filename} = ${filename}
-                      OR ${archivedProjectImages.id} = ${image.id}) AS claimed
-  `);
-  if (claim?.claimed) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "validation.filenameInvalid" });
-  }
   const { position, location } = await imagePlacement(tx, image, projectId);
   const values = {
     projectId,
@@ -262,6 +232,33 @@ async function writeImage(
       });
     }
   } else {
+    const { filename } = image;
+    // Cleanup takes the same lock before removing unclaimed uploads.
+    const [upload] = await tx
+      .select({ uploaderId: uploadedFiles.uploaderId })
+      .from(uploadedFiles)
+      .where(eq(uploadedFiles.filename, filename))
+      .for("update");
+    const filesExist = await Promise.all(
+      [filename, getThumbnailFilename(filename)].map((name) =>
+        Bun.file(localUploadPath(name)).exists(),
+      ),
+    );
+    if (upload?.uploaderId !== user.id || !filesExist.every(Boolean)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Image upload is missing or expired. Submit again to upload the image.",
+      });
+    }
+    const [claim] = await tx.execute<{ claimed: boolean }>(sql`
+      SELECT EXISTS (SELECT 1 FROM ${overlays} WHERE ${overlays.filename} = ${filename})
+          OR EXISTS (SELECT 1 FROM ${archivedProjectImages}
+                     WHERE ${archivedProjectImages.filename} = ${filename}
+                        OR ${archivedProjectImages.id} = ${image.id}) AS claimed
+    `);
+    if (claim?.claimed) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "validation.filenameInvalid" });
+    }
     await tx.insert(overlays).values({ id: image.id, filename, ...values });
     notifications.push({
       kind: "overlay",
