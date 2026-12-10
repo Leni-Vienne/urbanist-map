@@ -7,7 +7,7 @@ import { useUiStore } from "@/stores/uiStore";
 import type { Map as MaplibreMap } from "maplibre-gl";
 import { mapRotationEnabled } from "@/services/core/settings";
 import { useContributionStore } from "@/stores/contributionStore";
-import { useMapSessionStore } from "@/stores/mapSessionStore";
+import { useModerationStore } from "@/stores/moderationStore";
 import { startBasemap } from "@/services/map/tiles/basemap";
 import { initVectorTileSync } from "@/services/map/tiles/sync";
 import {
@@ -77,7 +77,7 @@ export function startMapRuntime(target: MaplibreMap): () => void {
       watch(
         [() => uiStore.mapMode, () => uiStore.contributionTabActive, () => authStore.user?.id],
         ([mode, , userId], [previousMode, previousContributionTabActive, previousUserId]) => {
-          if (mode !== "moderation") useMapSessionStore().clearAllState();
+          if (mode !== "moderation") useModerationStore().clearMapSession();
           if (mode !== previousMode) syncModeVectorFilters();
           if (mode !== "contributions") return;
           const contributions = useContributionStore();

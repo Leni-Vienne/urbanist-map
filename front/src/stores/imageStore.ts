@@ -22,14 +22,16 @@ type ServerOverlay = Omit<
   > & {
     kind: "map";
     status: BackendOverlayData["status"];
-    placement:
-      | { kind: "summary"; corners?: never }
-      | { kind: "tile" | "gallery" | "detail"; corners: RuntimeOverlayData["baselineCorners"] };
+    // Two monotonic facts instead of a ranked source: a read can add corners or detail, never
+    // remove them.
+    placement: { corners: RuntimeOverlayData["baselineCorners"]; detail: boolean };
   };
 type ServerImage = ServerOverlay | ProjectRender;
-const coverage = { summary: 0, tile: 1, gallery: 2, detail: 3 } as const;
-// At equal versions a thinner read can refresh these fields and leaves the image content intact.
-const summaryFields = [
+
+// Fields that can change without a version bump. Everything else is content, and only a new
+// version may change it.
+const mutableAtEqualVersion = [
+  "status",
   "authorId",
   "authorUsername",
   "authorApprovedCount",
@@ -93,30 +95,40 @@ export const useImageStore = defineStore("images", () => {
     const version = image.version ?? 0;
     const previousVersion = current.version ?? 0;
     if (version < previousVersion || current.kind !== image.kind) return;
-    if (version > previousVersion) {
-      records.set(image.id, {
-        authorId: current.authorId,
-        updatedAt: current.updatedAt,
-        ...(current.kind === "map" && { createdAt: current.createdAt }),
-        ...image,
-      });
-      return;
-    }
     if (current.kind === "map" && image.kind === "map") {
-      const currentCoverage = coverage[current.placement.kind];
-      if (image.placement.kind === "tile" && currentCoverage >= coverage.tile) return;
-      if (coverage[image.placement.kind] < currentCoverage) {
-        if (image.placement.kind !== "summary") return;
-        const merged = { ...current };
-        for (const field of summaryFields) {
+      if (version > previousVersion) {
+        // A new version is a new truth: its placement replaces the old one, detail included.
+        records.set(image.id, {
+          authorId: current.authorId,
+          updatedAt: current.updatedAt,
+          createdAt: current.createdAt,
+          ...image,
+        });
+        return;
+      }
+      // Equal version means the same row, so content is frozen: only review and ownership
+      // metadata can move, and only from a read that is not older. Those fields change without a
+      // version bump (account deletion, replacement links), so an in-flight response cannot be
+      // told apart from a fresh one by identity, only by its updatedAt.
+      const merged: ServerOverlay = { ...current };
+      const incomingUpdated = image.updatedAt;
+      const currentUpdated = current.updatedAt;
+      if (!incomingUpdated || !currentUpdated || incomingUpdated >= currentUpdated) {
+        for (const field of mutableAtEqualVersion) {
           const value = image[field];
           if (value !== undefined) Object.assign(merged, { [field]: value });
         }
-        records.set(image.id, merged);
-        return;
       }
+      merged.placement = {
+        corners: image.placement.corners ?? current.placement.corners,
+        detail: current.placement.detail || image.placement.detail,
+      };
+      records.set(image.id, merged);
+      return;
     }
-    records.set(image.id, { ...current, ...image });
+    if (current.kind === "render" && image.kind === "render") {
+      records.set(image.id, { ...current, ...image, projectId: current.projectId });
+    }
   }
 
   function getOwnRequestsForImage(id: string): PendingChangeRequest[] | undefined {

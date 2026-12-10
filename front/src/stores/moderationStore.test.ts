@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import superjson from "superjson";
 import { useAuthStore } from "./authStore";
 import { useUiStore } from "./uiStore";
-import { useMapSessionStore } from "./mapSessionStore";
+
 import { useModerationStore } from "./moderationStore";
 
 test("leaving moderation invalidates its pending queue request before re-entry", async () => {
@@ -33,12 +33,12 @@ test("leaving moderation invalidates its pending queue request before re-entry",
   try {
     const request = store.fetchPendingSubmissions();
     await started.promise;
-    useMapSessionStore().snapshot = {
+    useModerationStore().mapSession = {
       mode: "moderation",
       overlayIds: [],
     };
     useUiStore().selectTab("contribute");
-    expect(useMapSessionStore().snapshot).toBeNull();
+    expect(useModerationStore().mapSession).toBeNull();
     useUiStore().selectTab("moderation");
     delayed.resolve(
       Response.json([
@@ -56,7 +56,7 @@ test("leaving moderation invalidates its pending queue request before re-entry",
     );
     await request;
     expect(store.isLoading).toBeFalse();
-    expect(useMapSessionStore().snapshot).toBeNull();
+    expect(useModerationStore().mapSession).toBeNull();
   } finally {
     fetchSpy.mockRestore();
   }

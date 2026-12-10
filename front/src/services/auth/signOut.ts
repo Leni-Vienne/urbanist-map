@@ -7,7 +7,6 @@ import { useFocusStore } from "@/stores/focusStore";
 import { useModerationStore } from "@/stores/moderationStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useMapSessionStore } from "@/stores/mapSessionStore";
 
 // Orchestrates sign-out: authStore handles the auth session itself, then all
 // user-scoped state is cleared here to prevent data leakage between accounts.
@@ -24,8 +23,6 @@ export function signOut() {
   useModerationStore().clearAllState();
   useContributionStore().clearAllState();
   useFocusStore().clearAllState();
-
-  useMapSessionStore().clearAllState();
 
   return signOutRequest;
 }

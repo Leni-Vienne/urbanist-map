@@ -1,5 +1,5 @@
 import { useContributionStore } from "@/stores/contributionStore";
-import { useMapSessionStore } from "@/stores/mapSessionStore";
+import { useModerationStore } from "@/stores/moderationStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { OverlayObject } from "@/types/index";
 
@@ -13,7 +13,7 @@ export function readMapContextIds(): { background: Set<string>; editors: Set<str
   if (ui.mapMode === "contributions") {
     for (const id of useContributionStore().mapOverlayIds) background.add(id);
   } else if (ui.mapMode === "moderation") {
-    for (const id of useMapSessionStore().snapshot?.overlayIds ?? []) background.add(id);
+    for (const id of useModerationStore().mapSession?.overlayIds ?? []) background.add(id);
   }
   return { background, editors: new Set(ui.overlayEditors.keys()) };
 }

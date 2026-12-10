@@ -53,24 +53,12 @@ export const useOverlayStore = defineStore("overlay", () => {
 
   const overlayIds = computed(() => new Set([...draftIds.value, ...images.mapImageIds]));
 
-  // Keep the projection stable until this image's source, draft, or proposal changes.
-  const views = new WeakMap<
-    object,
-    {
-      draft: OverlayDraft | undefined;
-      view: OverlayObject;
-    }
-  >();
-
   function getOverlayById(id: string): OverlayObject | null {
     const draft = drafts.get(id);
     const upload = draft?.kind === "upload" ? draft.source : undefined;
     const base = images.getServerOverlay(id) ?? upload;
     if (!base) return null;
     const ownProposal = images.getOwnProposal(id);
-    const cached = views.get(base);
-    if (cached && cached.draft === draft && cached.view.ownProposal === ownProposal)
-      return cached.view;
     const { baselineCaption, baselineCorners } =
       "placement" in base
         ? { baselineCaption: base.caption, baselineCorners: base.placement.corners ?? null }
@@ -94,7 +82,6 @@ export const useOverlayStore = defineStore("overlay", () => {
           ? base.filename
           : buildImageUrl(base.filename, base.status === "pending")),
     };
-    views.set(base, { draft, view });
     return view;
   }
 
@@ -127,7 +114,6 @@ export const useOverlayStore = defineStore("overlay", () => {
   ): Promise<OverlayObject | null> {
     const session = authStore.currentSession();
     const order = images.beginOwnRequestRead();
-    const original = images.getServerOverlay(overlayId);
     const {
       ownRequests: requests,
       projectName: _projectName,
@@ -138,14 +124,6 @@ export const useOverlayStore = defineStore("overlay", () => {
     // A render is project-level: it has no footprint and no overlay editor.
     if (kind === "render") return null;
     images.applyOwnRequests(overlayId, changeRequestsFromWire(requests), order);
-    const current = images.getServerOverlay(overlayId);
-    if (
-      current !== original &&
-      current?.placement.kind === "detail" &&
-      current.version === result.version
-    ) {
-      return getOverlayById(overlayId);
-    }
     return ingestBackendOverlay(overlayWireToData(result));
   }
 
@@ -153,7 +131,7 @@ export const useOverlayStore = defineStore("overlay", () => {
     const image = images.getImage(overlayId);
     if (image === null || image?.kind === "render") return null;
     if (force) detailRequests.cancel(overlayId);
-    if ((!force && image?.placement.kind === "detail") || drafts.get(overlayId)?.kind === "upload")
+    if ((!force && image?.placement.detail) || drafts.get(overlayId)?.kind === "upload")
       return getOverlayById(overlayId);
     return detailRequests.share(overlayId, (signal) => fetchOverlay(overlayId, signal));
   }
@@ -165,7 +143,7 @@ export const useOverlayStore = defineStore("overlay", () => {
       baselineCorners: corners,
       ...image
     } = data;
-    images.ingest({ ...image, kind: "map", placement: { kind: "detail", corners } });
+    images.ingest({ ...image, kind: "map", placement: { corners, detail: true } });
     return getOverlayById(data.id);
   }
 
@@ -174,7 +152,7 @@ export const useOverlayStore = defineStore("overlay", () => {
     baselineCaption: _caption,
     ...image
   }: TileOverlayData): void {
-    images.ingest({ ...image, kind: "map", placement: { kind: "tile", corners } });
+    images.ingest({ ...image, kind: "map", placement: { corners, detail: false } });
   }
 
   function replaceTileOverlays(overlays: ReadonlyMap<string, TileOverlayData>): void {

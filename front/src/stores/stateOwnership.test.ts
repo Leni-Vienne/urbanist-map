@@ -7,7 +7,7 @@ import * as map from "@/services/core/map";
 import { createPinia, setActivePinia } from "pinia";
 import type { LocationQuery } from "vue-router";
 import { useSubmissionStore } from "./submissionStore";
-import { useMapSessionStore } from "./mapSessionStore";
+
 import { useOverlayStore } from "./overlayStore";
 import { useProjectStore } from "./projectStore";
 import { useFocusStore } from "./focusStore";
@@ -178,6 +178,22 @@ test("a newer tile replaces an older detail without keeping detail fields from t
   }
 });
 
+test("an equal-version tile does not discard a detail refresh", async () => {
+  const store = useOverlayStore();
+  const baseline = { ...makeBackendOverlay("Published"), replacesOverlayId: "stale-link" };
+  store.ingestBackendOverlay(baseline);
+  // Equal version, less complete: keeps the detail flag but replaces the cached object.
+  store.ingestPlacement({ ...makeTileOverlay(baseline.id), version: baseline.version });
+  const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValueOnce(overlayResponse("Published"));
+  try {
+    const overlay = await store.loadOverlay(baseline.id, true);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(overlay?.replacesOverlayId).toBeNull();
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
 test("an overlay detail refresh in Explore updates only that image's own requests", async () => {
   authenticateTestUser();
   const request = {
@@ -208,7 +224,7 @@ test("an overlay detail refresh in Explore updates only that image's own request
     expect((await store.loadOverlay(request.entityId, true))?.caption).toBe("Published");
     expect(useImageStore().getOwnRequestsForImage(request.entityId)).toEqual([]);
     expect(useImageStore().getOwnRequestsForImage(other.entityId)).toEqual([other]);
-    expect(useMapSessionStore().snapshot).toBeNull();
+    expect(useModerationStore().mapSession).toBeNull();
   } finally {
     fetchSpy.mockRestore();
   }
@@ -431,7 +447,9 @@ test("editing a caption keeps other overlays and their history snapshots stable"
   store.addLocalOverlay(second);
   const untouched = store.getOverlayById(second.id);
   store.setCaption(first.id, "Edited");
-  expect(store.getOverlayById(second.id)).toBe(untouched);
+  const after = store.getOverlayById(second.id);
+  expect(after?.caption).toBe(untouched?.caption);
+  expect(after?.history).toBe(untouched?.history);
   expect(store.getOverlayById(first.id)?.caption).toBe("Edited");
 });
 
@@ -493,13 +511,13 @@ function overlayDraftTest() {
   const store = useOverlayStore();
   store.ingestBackendOverlay(makeBackendOverlay("Server caption"));
   store.setCaption("overlay-1", "Draft caption");
-  store.ingestBackendOverlay(makeBackendOverlay("Fresh server caption"));
+  store.ingestBackendOverlay({ ...makeBackendOverlay("Fresh server caption"), version: 2 });
 
   expect(useImageStore().getServerOverlay("overlay-1")?.caption).toBe("Fresh server caption");
   expect(store.getOverlayById("overlay-1")?.caption).toBe("Draft caption");
 
   store.discardDraft("overlay-1");
-  store.ingestBackendOverlay(makeBackendOverlay("Submitted caption"));
+  store.ingestBackendOverlay({ ...makeBackendOverlay("Submitted caption"), version: 3 });
   expect(store.draftIds).not.toContain("overlay-1");
   expect(store.getOverlayById("overlay-1")?.caption).toBe("Submitted caption");
 }
@@ -1111,7 +1129,7 @@ test("one contribution read feeds the sidebar, map placement and editor proposal
     expect(contributions.value.pending).toMatchObject([{ id: overlay.id, projectId: project.id }]);
     expect(useImageStore().getOwnRequestsForImage(overlay.id)).toEqual([validChange]);
     expect(useContributionStore().mapOverlayIds).toEqual([overlay.id]);
-    expect(useMapSessionStore().snapshot).toBeNull();
+    expect(useModerationStore().mapSession).toBeNull();
     expect(useProjectStore().getProjectById(project.id)?.boundaryPath).toEqual(
       project.boundaryPath,
     );

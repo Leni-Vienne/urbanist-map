@@ -25,7 +25,7 @@ function overlay(id: string, version: number, caption: string) {
   return {
     id,
     kind: "map" as const,
-    placement: { kind: "summary" as const },
+    placement: { corners: null, detail: false },
     version,
     filename: `${id}.webp`,
     caption,
@@ -90,11 +90,11 @@ describe("server record merge", () => {
     });
   });
 
-  test("a same-version summary refreshes metadata and preserves detail", () => {
+  test("a same-version summary refreshes its fields and preserves detail", () => {
     const store = useImageStore();
     const detail = {
       ...overlay("a", 2, "Detailed caption"),
-      placement: { kind: "detail" as const, corners },
+      placement: { corners, detail: true },
       authorUsername: "Author",
       authorApprovedCount: 1,
       replacesOverlayId: "removed-image",
@@ -145,6 +145,21 @@ describe("server record merge", () => {
     store.removeImage(render.id, true);
     store.ingest({ ...render, version: 3 });
     expect(store.getRender(render.id)).toBeUndefined();
+  });
+
+  test("an equal-version read clears an author id deleted on the server", () => {
+    const store = useImageStore();
+    store.ingest(overlay("a", 1, "v1"));
+    store.ingest({ ...overlay("a", 1, "v1"), authorId: null, updatedAt: new Date(1) });
+    expect(store.getServerOverlay("a")?.authorId).toBeNull();
+  });
+
+  test("an older equal-version read cannot revive stale metadata", () => {
+    const store = useImageStore();
+    store.ingest({ ...overlay("a", 1, "new"), replacesOverlayId: null, updatedAt: new Date(2) });
+    store.ingest({ ...overlay("a", 1, "old"), replacesOverlayId: "stale", updatedAt: new Date(1) });
+    expect(store.getServerOverlay("a")?.replacesOverlayId).toBeNull();
+    expect(store.getServerOverlay("a")?.caption).toBe("new");
   });
 
   test("removing an unconfirmed record frees the id", () => {

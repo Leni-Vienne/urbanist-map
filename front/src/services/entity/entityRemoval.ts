@@ -1,6 +1,6 @@
 import { useContributionStore } from "@/stores/contributionStore";
 import { useAuthStore } from "@/stores/authStore";
-import { useMapSessionStore } from "@/stores/mapSessionStore";
+import { useModerationStore } from "@/stores/moderationStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
@@ -23,7 +23,7 @@ export function removeOverlayFromState(overlayId: string, deleted = false) {
 
   overlayStore.removeOverlay(overlayId, deleted);
 
-  useMapSessionStore().removeMapSessionOverlay(overlayId);
+  useModerationStore().removeMapSessionOverlay(overlayId);
 }
 
 /**

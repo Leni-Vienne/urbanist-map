@@ -93,7 +93,7 @@ export const useProjectStore = defineStore("project", () => {
       images.ingest({
         ...image,
         kind: "map",
-        placement: { kind: "gallery", corners },
+        placement: { corners, detail: false },
         projectId: wire.id,
         status: "approved",
       });

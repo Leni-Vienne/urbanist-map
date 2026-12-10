@@ -69,11 +69,11 @@ export const useContributionStore = defineStore("contribution", () => {
             ...metadata,
             centroid,
             createdAt,
-            placement: { kind: "detail", corners },
+            placement: { corners, detail: true },
           });
           ownPending = placement.ownPending;
         } else {
-          images.ingest({ ...metadata, placement: { kind: "summary" } });
+          images.ingest({ ...metadata, placement: { corners: null, detail: false } });
         }
         images.applyOwnRequests(id, changeRequestsFromWire(requests), order);
       } else {
