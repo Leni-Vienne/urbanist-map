@@ -39,6 +39,7 @@ const empty: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
 type Footprint = GeoJSON.Polygon;
 type OsmOutline = { base: { id: number }; ring: OsmCoordinate[] };
 export type OsmWayLookup = { point: OsmCoordinate; footprint?: OsmBounds; corner?: OsmCoordinate };
+export type OsmMapLookup = OsmWayLookup | { projectId: string };
 
 function lookupAt({ lngLat }: MapMouseEvent, geometry?: Footprint): OsmWayLookup {
   const { lng, lat } = lngLat.wrap();
@@ -81,9 +82,7 @@ export function attachOsmEditorMap(
   onCandidate: (id: number) => void,
   lookup: {
     available: () => boolean;
-    projectAvailable: () => boolean;
-    onClick: (input: OsmWayLookup) => void;
-    onProjectClick: (projectId: string) => void;
+    onClick: (input: OsmMapLookup) => void;
   },
 ) {
   let polygon: Pick<OsmPolygonDraft, "current" | "place" | "finish" | "move" | "cancel"> | null =
@@ -107,7 +106,7 @@ export function attachOsmEditorMap(
     );
 
   function candidateAt({ point }: MapMouseEvent): number | undefined {
-    if (polygon || !map.getLayer(fill)) return undefined;
+    if (!map.getLayer(fill)) return undefined;
     const id = map.queryRenderedFeatures(point, { layers: [fill] })[0]?.id;
     return typeof id === "number" ? id : undefined;
   }
@@ -127,12 +126,10 @@ export function attachOsmEditorMap(
   }
 
   function targetAt(event: MapMouseEvent) {
-    const available = lookup.available();
-    const id = available ? candidateAt(event) : undefined;
-    const project =
-      id === undefined && lookup.projectAvailable() ? queryProjectTile(event, map) : null;
-    const geometry = id === undefined && !project && available ? footprintAt(event) : undefined;
-    return { id, project, geometry, available };
+    const id = candidateAt(event);
+    const project = id === undefined ? queryProjectTile(event, map) : null;
+    const geometry = id === undefined && !project ? footprintAt(event) : undefined;
+    return { id, project, geometry };
   }
 
   function pick(event: MapMouseEvent): void {
@@ -144,12 +141,11 @@ export function attachOsmEditorMap(
       }
       return;
     }
-    if (map.isMoving()) return;
-    const { id, project, geometry, available } = targetAt(event);
+    if (map.isMoving() || !lookup.available()) return;
+    const { id, project, geometry } = targetAt(event);
     stopHover();
     if (id !== undefined) onCandidate(id);
-    else if (project) lookup.onProjectClick(project.id);
-    else if (available) lookup.onClick(lookupAt(event, geometry));
+    else lookup.onClick(project ? { projectId: project.id } : lookupAt(event, geometry));
   }
 
   function setHoveredCandidate(id?: number): void {
@@ -174,7 +170,7 @@ export function attachOsmEditorMap(
       paintDraft(atClosingCorner(event.point) ? first : vertexAt(event.lngLat));
       return;
     }
-    if (polygon || map.isMoving()) {
+    if (polygon || map.isMoving() || !lookup.available()) {
       stopHover();
       return;
     }
@@ -401,7 +397,11 @@ export function attachOsmEditorMap(
     return marker;
   }
 
-  function showDraft(next: typeof polygon, way?: OsmOutline): void {
+  function showDraft(
+    next: typeof polygon,
+    way: OsmOutline | undefined,
+    showWayOutline: boolean,
+  ): void {
     polygon = next;
     stopHover();
     if (way?.base.id !== selectedWayId) {
@@ -422,7 +422,7 @@ export function attachOsmEditorMap(
     if (polygon) paintDraft();
     else
       void map.getSource<GeoJSONSource>(reference)?.setData(
-        way
+        way && showWayOutline
           ? {
               type: "Feature",
               geometry: {

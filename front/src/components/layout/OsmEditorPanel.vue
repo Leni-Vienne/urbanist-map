@@ -2,14 +2,14 @@
   <OsmEditorFrame
     :target="target"
     :copy-language="copyLanguage"
-    :has-base="Boolean(draft?.base)"
+    :has-base="showDraft && Boolean(draft?.base)"
     :creating="newWayDraft"
     :loading="initializing"
     :publishing="publishing"
-    :review-action="Boolean(draft) && !initializing && !signInRequired && !uncertainPublication"
+    :review-action="showDraft"
     :review-disabled="!reviewInput || publishing"
     :error-message="showReview ? '' : errorMessage"
-    :back="areaEditorAvailable && draft ? returnToPicker : undefined"
+    :back="backAction"
     @review="openReview"
   >
     <OsmSignInButton
@@ -33,13 +33,9 @@
         {{ t("ui.changeset") }}
       </a>
     </div>
-    <template v-else-if="areaEditorAvailable">
-      <p
-        v-if="!errorMessage && (choosingWay || lookupPending || nearbyWays)"
-        class="mb-3 text-sm"
-        role="status"
-      >
-        {{ lookupStatus }}
+    <template v-else-if="editorAvailable">
+      <p v-if="!errorMessage && (choosingWay || nearbyWays)" class="mb-3 text-sm" role="status">
+        {{ t(nearbyWays ? "ui.selectHint" : "ui.chooseEditArea") }}
       </p>
       <ul v-if="nearbyWays?.length" class="mb-3 flex flex-wrap gap-2">
         <li v-for="way in nearbyWays" :key="way.base.id">
@@ -53,24 +49,24 @@
                 id: way.base.id,
               })
             "
-            :disabled="busy || draft?.base?.base.id === way.base.id"
+            :disabled="pickerBusy || draft?.base?.base.id === way.base.id"
             @click="selectCandidate(way.base.id)"
           />
         </li>
       </ul>
       <Button
-        v-if="choosingWay"
+        v-if="choosingWay && !openedFromProject"
         size="small"
         severity="secondary"
         outlined
         :label="t('ui.draw')"
         icon="pi pi-plus"
-        :disabled="busy || !editor"
+        :disabled="pickerBusy || !editor"
         @click="startNew"
       />
     </template>
     <a
-      v-if="draft?.base && !signInRequired && !uncertainPublication"
+      v-if="showDraft && draft?.base"
       :href="`${osmWebsite}/way/${draft.base.base.id}`"
       target="_blank"
       rel="noopener"
@@ -78,11 +74,7 @@
     >
       {{ t(auth.osmSandbox ? "ui.sandboxObject" : "ui.osmObject", { id: draft.base.base.id }) }}
     </a>
-    <form
-      v-if="draft && !signInRequired && !uncertainPublication"
-      class="flex flex-col gap-3"
-      @submit.prevent="openReview"
-    >
+    <form v-if="showDraft && draft" class="flex flex-col gap-3" @submit.prevent="openReview">
       <p v-if="editor" class="text-sm text-muted-color">
         {{ drawing ? t("ui.drawHint") : newWayDraft ? t("ui.dragHint") : t("ui.geometryReadOnly") }}
       </p>
@@ -93,7 +85,7 @@
         text
         class="self-start"
         :label="t('ui.retryArea')"
-        :disabled="busy || !editor"
+        :disabled="publishing || !editor"
         @click="tileLoader.retry()"
       />
       <p v-if="newWayDraft && !errorMessage" class="text-sm text-muted-color" role="status">
@@ -127,7 +119,7 @@
             pcFilter: { root: { lang: featureTypeSearchField.lang } },
             option: optionLanguage,
           }"
-          :disabled="busy"
+          :disabled="publishing"
           class="w-full"
           :placeholder="featureTypeField.label"
           @update:model-value="changePreset"
@@ -156,7 +148,7 @@
         <select
           id="osm-construction"
           :value="draft.tags.get('construction') ?? ''"
-          :disabled="busy"
+          :disabled="publishing"
           :class="inputClass"
           @change="changeGuidedTag('construction', $event)"
         >
@@ -178,7 +170,7 @@
           :label="field.label"
           :label-language="field.lang"
           :language="copyLanguage"
-          :disabled="busy"
+          :disabled="publishing"
           :error="fieldErrors[field.key]"
           @update:model-value="setGuidedTag(field.key, $event)"
         />
@@ -194,7 +186,7 @@
             v-if="field.key === 'description'"
             :id="`osm-${field.key}`"
             :value="draft.tags.get(field.key) ?? ''"
-            :disabled="busy"
+            :disabled="publishing"
             :aria-describedby="fieldErrors.description ? 'osm-help-description' : undefined"
             :aria-invalid="Boolean(fieldErrors[field.key])"
             rows="2"
@@ -206,7 +198,7 @@
             v-else
             :id="`osm-${field.key}`"
             :value="draft.tags.get(field.key) ?? ''"
-            :disabled="busy"
+            :disabled="publishing"
             :inputmode="field.key === 'website' ? 'url' : 'text'"
             :aria-describedby="
               field.hint || fieldErrors[field.key] ? `osm-help-${field.key}` : undefined
@@ -235,7 +227,7 @@
         v-model:new-key="draft.newTagKey"
         :tags="wayTags"
         :errors="tagErrors"
-        :disabled="busy"
+        :disabled="publishing"
         @set="setRawTag"
       />
       <p v-if="tagTypeError" class="text-sm text-(--p-form-field-invalid-placeholder-color)">
@@ -311,7 +303,7 @@ import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore, type OsmEditorTarget } from "@/stores/uiStore";
 import { getProjectTagColor } from "@/constants/projectTags";
-import { attachOsmEditorMap, type OsmWayLookup } from "@/services/shape/osmEditorMap";
+import { attachOsmEditorMap, type OsmMapLookup } from "@/services/shape/osmEditorMap";
 import { createOsmEditorTileLoader, type OsmTileView } from "@/services/shape/osmEditorTileLoader";
 import { OsmPolygonDraft } from "@/services/shape/osmPolygonDraft";
 import {
@@ -322,7 +314,7 @@ import {
 import { refreshProjectTiles } from "@/services/map/tiles/layers";
 import { getOsmEditTarget } from "@/services/project/osmEditTarget";
 import { onMapReady, onStyleSwitch, type StyleSwitchPhase } from "@/services/core/map";
-import { toastSuccess, toastWarn } from "@/services/core/toast";
+import { toastInfo, toastSuccess, toastWarn } from "@/services/core/toast";
 import {
   getMobileDrawerOcclusionPx,
   MOBILE_CONTENT_TOP_INSET,
@@ -402,12 +394,19 @@ type Draft = {
   removedConstruction?: { preset: string; value: string };
   source: string;
 };
+type ProjectLookupRejection = {
+  reason:
+    | Exclude<ReturnType<typeof getOsmEditTarget>, number>
+    | "project.editUnavailable.sandbox"
+    | "project.unavailable"
+    | "project.loadError";
+};
 
 const auth = useAuthStore();
 const ui = useUiStore();
 const props = defineProps<{ target: OsmEditorTarget }>();
-const editingExistingWay = computed(() => props.target.wayId !== null);
-const { locale } = useI18n({ useScope: "global" });
+const openedFromProject = computed(() => props.target.wayId !== null);
+const { locale, t: tApp } = useI18n({ useScope: "global" });
 const language = ref(loadOsmEditorLocale());
 const appLanguage = computed(() => (locale.value === "fr" ? "fr" : "en"));
 const fieldLanguage = computed(
@@ -435,7 +434,6 @@ const visibleTiles = computed(() => tileView.value.data);
 const snapWays = computed(() => visibleTiles.value.flat());
 const nearbyWays = shallowRef<WayCandidate[] | null>(null);
 const lookupRequest = shallowRef<AbortController | null>(null);
-const lookupPending = computed(() => lookupRequest.value !== null);
 let frameOnAttach: OsmCoordinate[] | null = null;
 let stopWaitingForMap: (() => void) | undefined;
 let stopStyleWatch: (() => void) | undefined;
@@ -457,30 +455,30 @@ const showReview = computed(
   () =>
     reviewing.value && Boolean(draft.value) && !signInRequired.value && !uncertainPublication.value,
 );
-const areaEditorAvailable = computed(
-  () =>
-    !editingExistingWay.value &&
-    !initializing.value &&
-    !signInRequired.value &&
-    !uncertainPublication.value,
+const editorAvailable = computed(
+  () => !initializing.value && !signInRequired.value && !uncertainPublication.value,
 );
-const choosingWay = computed(() => areaEditorAvailable.value && !draft.value);
-const newWayDraft = computed(() => areaEditorAvailable.value && draft.value?.base === null);
+const showDraft = computed(
+  () => editorAvailable.value && draft.value !== null && nearbyWays.value === null,
+);
+const choosingWay = computed(() => editorAvailable.value && !draft.value && !nearbyWays.value);
+const backAction = computed(() => {
+  if (editorAvailable.value && nearbyWays.value) return closeCandidates;
+  return editorAvailable.value && !openedFromProject.value && draft.value
+    ? returnToPicker
+    : undefined;
+});
+const newWayDraft = computed(() => editorAvailable.value && draft.value?.base === null);
 const tileLoader = createOsmEditorTileLoader<OsmAreaWay[]>(
   (tile, signal) => trpc.osmEditor.snappingTile.query(tile, { ...requestOptions, signal }),
   (view) => {
     tileView.value = view;
   },
 );
-const busy = computed(() => publishing.value || lookupPending.value);
+const pickerBusy = computed(() => publishing.value || lookupRequest.value !== null);
 const canLookupWay = computed(
-  () => areaEditorAvailable.value && !newWayDraft.value && !busy.value && !showReview.value,
+  () => editorAvailable.value && !newWayDraft.value && !publishing.value && !showReview.value,
 );
-const lookupStatus = computed(() => {
-  if (!editor.value || lookupPending.value) return t("ui.loading");
-  if (nearbyWays.value === null) return t("ui.chooseEditArea");
-  return t(nearbyWays.value.length > 0 ? "ui.selectHint" : "ui.noWaysHere");
-});
 const areaStatus = computed(readAreaStatus);
 const geometry = computed(() => draft.value?.polygon?.current);
 const drawing = computed(() => geometry.value?.closed === false);
@@ -737,7 +735,6 @@ function readReviewInput(): RouterInput["osmEditor"]["publish"] | null {
   const current = draft.value;
   if (
     !current ||
-    lookupPending.value ||
     initializing.value ||
     signInRequired.value ||
     !featureKind.value ||
@@ -759,14 +756,16 @@ function readReviewInput(): RouterInput["osmEditor"]["publish"] | null {
 }
 
 function openReview(): void {
-  if (reviewInput.value && !publishing.value && !editor.value?.isDragging()) reviewing.value = true;
+  if (!reviewInput.value || publishing.value || editor.value?.isDragging()) return;
+  cancelLookup();
+  reviewing.value = true;
 }
 
 function setError(key: OsmEditorMessageKey | null, detail = ""): void {
   editorError.value = key ? { key, detail } : null;
 }
 
-function report(error: unknown): void {
+function report(error: unknown, display: (key: OsmEditorMessageKey) => void = setError): void {
   if (error instanceof TRPCClientError && error.data?.code === "UNAUTHORIZED") {
     needsAuthorization.value = true;
     return;
@@ -776,11 +775,11 @@ function report(error: unknown): void {
     const key = message.slice("osmEditor.".length);
     if (isOsmEditorMessageKey(key)) {
       if (key === "authorize") needsAuthorization.value = true;
-      else setError(key);
+      else display(key);
       return;
     }
   }
-  setError("apiError");
+  display("apiError");
 }
 
 function updateViewport(): void {
@@ -823,7 +822,7 @@ function handleGeometryShortcut(event: KeyboardEvent): boolean {
   const polygon = draft.value?.polygon;
   if (
     !polygon ||
-    busy.value ||
+    publishing.value ||
     showReview.value ||
     signInRequired.value ||
     publication.value ||
@@ -864,6 +863,11 @@ function returnToPicker(): void {
   setError(null);
 }
 
+function closeCandidates(): void {
+  cancelLookup();
+  nearbyWays.value = null;
+}
+
 function frameWay(coordinates: OsmCoordinate[]): void {
   const bounds = new LngLatBounds();
   for (const point of coordinates) bounds.extend(point);
@@ -874,7 +878,7 @@ function frameWay(coordinates: OsmCoordinate[]): void {
   });
 }
 
-function setWay(feature: OpenOsmWay): void {
+function setWay(feature: OpenOsmWay, locate = false): void {
   setError(null);
   publication.value = null;
   draft.value = {
@@ -885,71 +889,94 @@ function setWay(feature: OpenOsmWay): void {
     newTagKey: "",
     source: "",
   };
-  if (!editingExistingWay.value || !props.target.locateOnOpen) return;
+  if (!locate) return;
   if (editor.value) frameWay(feature.ring);
   else frameOnAttach = feature.ring;
 }
 
-function openCandidate(way: OpenOsmWay, projectId: string | null): void {
+function openCandidate(way: WayCandidate): void {
   if (draft.value?.base?.base.id !== way.base.id) {
     if (!mayDiscard()) return;
     setWay(way);
+    const focus = useFocusStore();
+    if (way.projectId) focus.selectProject(way.projectId);
+    else focus.setSelectionTarget(null);
   }
-  const focus = useFocusStore();
-  if (projectId) focus.selectProject(projectId);
-  else focus.setSelectionTarget(null);
+  nearbyWays.value = null;
 }
 
 function selectCandidate(id: number): void {
   if (!canLookupWay.value) return;
   const way = nearbyWays.value?.find(({ base }) => base.id === id);
-  if (way) openCandidate(way, way.projectId);
+  if (way) {
+    cancelLookup();
+    openCandidate(way);
+  }
 }
 
-function handleProjectClick(projectId: string): void {
-  const focus = useFocusStore();
-  if (areaEditorAvailable.value) void lookupWayAt({ projectId });
-  else if (focus.selectedProjectId !== projectId && ui.closeOsmEditor())
-    focus.selectProject(projectId);
+async function lookupProjectWay(
+  projectId: string,
+  options: typeof requestOptions,
+  isCurrent: () => boolean,
+): Promise<RouterOutput["osmEditor"]["lookup"] | ProjectLookupRejection | null> {
+  const projects = useProjectStore();
+  const project = await projects.loadProjectDetail(projectId);
+  if (!isCurrent()) return null;
+  if (!project) {
+    return {
+      reason:
+        projects.details.get(projectId)?.status === "unavailable"
+          ? "project.unavailable"
+          : "project.loadError",
+    };
+  }
+  const wayId = getOsmEditTarget(project, auth.osmSandbox);
+  if (typeof wayId !== "number") {
+    return {
+      reason:
+        wayId === "project.editUnavailable.source" && auth.osmSandbox
+          ? "project.editUnavailable.sandbox"
+          : wayId,
+    };
+  }
+  const currentWay = draft.value?.base;
+  const way =
+    currentWay?.base.id === wayId
+      ? currentWay
+      : await trpc.osmEditor.way.query({ id: wayId }, options).catch((error: unknown) => {
+          if (
+            error instanceof TRPCClientError &&
+            (error.message === "osmEditor.missing" || error.message === "osmEditor.unsupported")
+          )
+            return null;
+          throw error;
+        });
+  return way
+    ? { way: { ...way, projectId }, candidates: [] }
+    : { reason: "project.editUnavailable.way" };
 }
 
-async function lookupWayAt(input: OsmWayLookup | { projectId: string }): Promise<void> {
+async function lookupWayAt(input: OsmMapLookup): Promise<void> {
   cancelLookup();
   const request = new AbortController();
   lookupRequest.value = request;
-  const focus = useFocusStore();
-  let ownsNavigation = focus.beginNavigation();
+  const ownsNavigation = useFocusStore().beginNavigation();
   const isCurrent = () => !request.signal.aborted && ownsNavigation();
   const options = { ...requestOptions, signal: request.signal };
-  nearbyWays.value = null;
-  setError(null);
+  if (!draft.value) setError(null);
   try {
-    if ("projectId" in input) {
-      const { projectId } = input;
-      const project = await useProjectStore().loadProjectDetail(projectId);
-      if (!isCurrent()) return;
-      const wayId = project && getOsmEditTarget(project, auth.osmSandbox);
-      if (typeof wayId !== "number") {
-        if (ui.closeOsmEditor()) focus.selectProject(projectId);
-        return;
-      }
-      const alreadyEditingWay = draft.value?.base?.base.id === wayId;
-      if (!alreadyEditingWay && !mayDiscard()) return;
-      focus.selectProject(projectId);
-      if (alreadyEditingWay) return;
-      ownsNavigation = focus.beginNavigation();
-      draft.value = null;
-      publication.value = null;
-      const way = await trpc.osmEditor.way.query({ id: wayId }, options);
-      if (isCurrent()) setWay(way);
-      return;
-    }
-    const result = await trpc.osmEditor.lookup.query(input, options);
-    if (!isCurrent()) return;
-    if (result.way) openCandidate(result.way, result.way.projectId);
-    else nearbyWays.value = result.candidates;
+    const result =
+      "projectId" in input
+        ? await lookupProjectWay(input.projectId, options, isCurrent)
+        : await trpc.osmEditor.lookup.query(input, options);
+    if (!result || !isCurrent()) return;
+    if ("reason" in result) toastInfo(tApp(result.reason));
+    else if (result.way) openCandidate(result.way);
+    else if (result.candidates.length > 0) nearbyWays.value = result.candidates;
+    else if ("footprint" in input)
+      toastInfo(t(auth.osmSandbox ? "ui.noSandboxMatch" : "ui.noEditableMatch"));
   } catch (error) {
-    if (isCurrent()) report(error);
+    if (isCurrent()) report(error, (key) => toastWarn(t(`ui.${key}`)));
   } finally {
     if (lookupRequest.value === request) lookupRequest.value = null;
   }
@@ -1104,7 +1131,7 @@ async function initialize(): Promise<void> {
       const id = props.target.wayId;
       if (authorized && !restored && id !== null && !lifecycle.signal.aborted) {
         const way = await trpc.osmEditor.way.query({ id }, requestOptions);
-        if (!lifecycle.signal.aborted) setWay(way);
+        if (!lifecycle.signal.aborted) setWay(way, props.target.locateOnOpen);
       }
     } catch (error) {
       if (!lifecycle.signal.aborted) report(error);
@@ -1118,11 +1145,7 @@ function attach(): void {
   try {
     const mapEditor = attachOsmEditorMap(map, selectCandidate, {
       available: () => canLookupWay.value,
-      projectAvailable: () => !publishing.value && !showReview.value && !uncertainPublication.value,
-      onClick: (input) => {
-        void lookupWayAt(input);
-      },
-      onProjectClick: handleProjectClick,
+      onClick: lookupWayAt,
     });
     editor.value = mapEditor;
     if (frameOnAttach) {
@@ -1196,11 +1219,12 @@ onMounted(mount);
 onBeforeUnmount(destroy);
 onBeforeRouteLeave(mayClose);
 watch(
-  [editor, draft, geometry, uncertainPublication],
-  ([mapEditor, current, , uncertain]) => {
+  [editor, draft, geometry, uncertainPublication, showDraft],
+  ([mapEditor, current, , uncertain, draftVisible]) => {
     mapEditor?.showDraft(
       uncertain ? null : (current?.polygon ?? null),
       uncertain ? undefined : (current?.base ?? undefined),
+      draftVisible,
     );
   },
   { flush: "sync" },

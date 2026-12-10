@@ -48,11 +48,12 @@
     "editOsmData": "Edit OSM data",
     "osmEditUnavailable": "OSM editing unavailable",
     "editUnavailable": {
-      "group": "This project combines multiple OSM ways.",
+      "group": "Projects that combine multiple OSM ways can’t be edited here.",
       "relation": "OSM relations can’t be edited here.",
       "line": "Line features can’t be edited here.",
       "type": "Only buildings and construction areas can be edited here.",
       "source": "This project is from another OpenStreetMap server.",
+      "sandbox": "Only sandbox projects can be edited here.",
       "way": "This project isn’t linked to an editable OSM way."
     },
     "detailsTitle": "Project details",

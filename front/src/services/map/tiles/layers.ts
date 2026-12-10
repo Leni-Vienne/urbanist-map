@@ -679,7 +679,10 @@ function setCursorHoverState(
 // Tracked under its own "selected" key so it survives mousemove/mouseout independent of the cursor.
 function setSelectedHoverState(mlMap: MaplibreMap): void {
   const focusStore = useFocusStore();
-  const selectedProjectIds = idSet(focusStore.highlightedProjectId);
+  // The OSM editor draws its own outline. Keep the focus selection for project navigation.
+  const selectedProjectIds = idSet(
+    useUiStore().osmEditorOpen ? null : focusStore.highlightedProjectId,
+  );
 
   const overlayIds = idSet(focusStore.highlightedOverlayId);
   for (const hidden of getHiddenOverlayIds()) overlayIds.delete(hidden);
@@ -746,11 +749,13 @@ function handlePointFeatureClick(pointFeature: MapGeoJSONFeature): void {
 
 function watchSelectedHoverState(): () => void {
   const focusStore = useFocusStore();
+  const uiStore = useUiStore();
   return watch(
     [
       () => focusStore.highlightedProjectId,
       () => focusStore.highlightedOverlayId,
       () => focusStore.selection,
+      () => uiStore.osmEditorOpen,
     ],
     syncTileLayerState,
   );

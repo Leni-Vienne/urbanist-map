@@ -12,13 +12,12 @@
 ## Find an existing way on the map
 
 - Open **Edit OpenStreetMap** from the desktop sidebar header or from the **Images** header in the mobile **Contribute** drawer. Start here to edit a building or construction site that has no Urbanist Map project.
-- At **Select a building or construction site on the map**, pan to the location and click or tap. Hover highlights project shapes and basemap footprints. Click a project to open its linked way, or click elsewhere to search OpenStreetMap at that location. Moving the map cancels a search in progress.
+- At **Select a building or construction site on the map**, pan to the location and click or tap. Hover highlights project shapes and basemap footprints. Click a project to open its linked way or click elsewhere to search OpenStreetMap at that location. A project with no editable linked way shows a toast and keeps any draft open. Moving the map cancels a search in progress.
 - **One way under the click.** Open its editor immediately, with its existing details and a reference outline. Keep the map camera in place.
 - **Overlapping ways or only nearby matches.** Show **Select a highlighted feature on the map to edit it** and give the contributor two ways to choose:
   - **On the map.** Highlight candidate outlines so contributors can choose by location. Click or tap the polygon to open its editor.
   - **In the editor panel.** Let contributors choose a specific way even when its outline is obscured by another. Today, the buttons below the prompt show the name or a label such as **Building #123456** or **Construction site #123456** with the OSM way number. Each button opens that way's editor.
-  - After selection, make it clear which way is being edited and keep the alternatives available. Selecting another candidate or searching a new spot lets the contributor switch. Ask before replacing a draft with unpublished changes.
-- **No editable ways nearby.** Show **No editable way found here. Select another spot on the map.** Click or tap another location, or choose **Draw a new polygon** below the prompt if a new way is needed.
+  - The chooser takes the place of the form and hides its reference outline. **Back** restores the previous draft and its outline, or returns to the picker. Ask before replacing a draft with unpublished changes when a candidate is selected.
 - **Back** from a draft opened through the picker returns to picking. **Back** from the picker closes the editor.
 
 ## Sign in and authorize editing
@@ -45,7 +44,7 @@
 - Open **All tags** to add, change, or remove tags directly. The guided fields reflect those edits. An existing building or construction area keeps its category.
 - Enter a date using **Year**, **Month**, and **Day**. Leave month or day blank when only part of the date is known. If an existing OSM date cannot be shown in those fields, display the original value alongside **Clear date**.
 - **Editor language** offers **Automatic** to follow the site, **Whole editor** translations, and **Field labels only** translations.
-- **Back** returns to the project card when the editor was opened with **Edit OSM data**. Ask before discarding unpublished changes.
+- **Back** closes the editor when it was opened with **Edit OSM data**. Ask before discarding unpublished changes.
 
 ## Publish
 

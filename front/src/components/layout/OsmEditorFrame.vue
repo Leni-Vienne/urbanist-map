@@ -13,7 +13,7 @@
         @click="goBack"
       />
       <h2 class="me-auto text-lg font-semibold">
-        {{ editingExistingWay || hasBase ? copy.edit : creating ? copy.add : copy.editMap }}
+        {{ hasBase ? copy.edit : creating ? copy.add : copy.editMap }}
       </h2>
       <span v-if="auth.osmSandbox" class="text-end text-xs text-muted-color">{{
         copy.sandbox
@@ -64,7 +64,12 @@ const props = withDefaults(
     errorMessage?: string;
     back?: () => void;
   }>(),
-  { copyLanguage: undefined, loading: true, errorMessage: "", back: undefined },
+  {
+    copyLanguage: undefined,
+    loading: true,
+    errorMessage: "",
+    back: undefined,
+  },
 );
 const emit = defineEmits<{ review: [] }>();
 
