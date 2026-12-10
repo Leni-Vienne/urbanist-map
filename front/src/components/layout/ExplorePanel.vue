@@ -118,7 +118,7 @@
                   />
                   <span class="truncate">{{ row.tagLabel }}</span>
                 </span>
-                |
+                <span v-if="row.tag && row.subtitle" aria-hidden="true">|</span>
                 <span v-if="row.subtitle" class="min-w-0 truncate">{{ row.subtitle }}</span>
               </p>
             </div>
@@ -337,10 +337,6 @@ function filterLabel(filter: ActiveFilter): string {
       return filter.min > 0
         ? `${t("map.controls.lastModifiedFrom")} ${formatFilterDate(filter.min)}`
         : `${t("map.controls.lastModifiedTo")} ${formatFilterDate(filter.max)}`;
-    case "images":
-      return t("map.controls.onlyWithImages");
-    default:
-      return "";
   }
 }
 

@@ -40,30 +40,20 @@
         :label="authStore.isModerator ? undefined : $t('navigation.filter')"
         size="small"
         severity="secondary"
-        outlined
+        :outlined="!filtersOpen"
         :aria-label="$t('navigation.filter')"
+        :aria-expanded="filtersOpen"
+        :aria-controls="filtersOpen ? 'desktop-filters' : undefined"
         v-tooltip.top="authStore.isModerator ? $t('navigation.filter') : undefined"
-        @click="toggleFilterPopover"
+        @click="emit('toggle-filters', $event)"
       />
-      <Popover ref="filterPopover" appendTo="body" :pt="{ root: { class: 'filter-popover' } }">
-        <div
-          class="min-w-55 max-w-75 overflow-y-auto overflow-x-hidden scroll-pt-9 pr-1"
-          :style="{
-            maxHeight: `calc(${filterPopoverHeight}px - 2 * var(--p-popover-content-padding) - 2px)`,
-          }"
-        >
-          <FilterPanelContent />
-        </div>
-      </Popover>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from "vue";
-import type { PopoverMethods } from "primevue/popover";
-import FilterPanelContent from "@/components/map/FilterPanelContent.vue";
-import { activeFilters } from "@/services/core/filters";
+import { computed } from "vue";
+import { activeFilterCount } from "@/services/core/filters";
 import { filtersSeen } from "@/services/core/settings";
 import type { PanelTab } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
@@ -73,10 +63,8 @@ import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
 const authStore = useAuthStore();
 const uiStore = useUiStore();
 const feedStore = useLatestContributionsStore();
-const filterPopover = useTemplateRef<PopoverMethods>("filterPopover");
-const filterPopoverHeight = ref(0);
 const showFilterDot = computed(
-  () => activeFilters.value.length > 0 || feedStore.mapArea !== null || !filtersSeen.value,
+  () => activeFilterCount.value > 0 || feedStore.mapArea !== null || !filtersSeen.value,
 );
 
 type Tab = {
@@ -104,10 +92,12 @@ const TABS: Tab[] = [
 const props = defineProps<{
   activeTab: PanelTab | null;
   variant?: "desktop" | "mobile";
+  filtersOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
   select: [];
+  "toggle-filters": [event: MouseEvent];
 }>();
 
 function isSelected(tab: Tab): boolean {
@@ -121,19 +111,5 @@ function selectTab(tab: Tab): void {
   if (!uiStore.selectTab(tab.key)) return;
   if (tab.includesOsm !== undefined) feedStore.isOsmIncluded = tab.includesOsm;
   emit("select");
-}
-
-function toggleFilterPopover(event: MouseEvent): void {
-  if (!(event.currentTarget instanceof HTMLElement)) return;
-  const { top, bottom } = event.currentTarget.getBoundingClientRect();
-  const viewportHeight = window.innerHeight;
-  const below = viewportHeight - bottom;
-  const maxHeight = Math.min(600, viewportHeight * 0.7);
-  const edgeClearance = 14; // 10px popover gutter and 4px viewport clearance.
-  const aboveHeight = Math.min(maxHeight, top - edgeClearance);
-  // PrimeVue flips only when the popover's box, excluding its gutter, cannot fit below.
-  filterPopoverHeight.value =
-    aboveHeight > below + 1 ? aboveHeight : Math.min(maxHeight, below - edgeClearance);
-  filterPopover.value?.toggle(event);
 }
 </script>

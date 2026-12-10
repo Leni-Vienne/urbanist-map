@@ -103,11 +103,6 @@ html .maplibregl-map {
   /* Ensure popovers appear above other elements like drawers */
 }
 
-/* Remove right padding from the filter popover content so the scrollbar sits flush with the edge */
-.filter-popover .p-popover-content {
-  padding-right: 0;
-}
-
 /* Tighten the settings popover content so the menu rows sit close to the edge */
 .settings-popover .p-popover-content {
   padding: 0.5rem;

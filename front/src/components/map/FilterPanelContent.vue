@@ -9,6 +9,7 @@
       <span v-if="showHeading && projectCountLabel" class="me-1" aria-hidden="true">·</span
       >{{ projectCountLabel }}
     </p>
+    <slot name="heading-actions" />
   </div>
 
   <div class="flex flex-col gap-2 mb-4">
@@ -31,7 +32,7 @@
       <Checkbox
         :model-value="showOnlyWithImages"
         :binary="true"
-        @update:model-value="toggleShowOnlyWithImages"
+        @update:model-value="isOsmIncluded = !$event"
       />
       {{ $t("map.controls.onlyWithImages") }}
     </label>
@@ -72,7 +73,7 @@
     <div
       v-show="group.key !== 'building' || buildingTagsOpen"
       :id="group.key === 'building' ? buildingTagsId : undefined"
-      class="flex flex-wrap gap-1.5 mb-3"
+      class="flex flex-wrap gap-2 mb-3"
     >
       <button
         v-for="tag in group.tags"
@@ -84,9 +85,9 @@
         @click="toggleProjectTagFilter(tag.slug)"
         @dblclick.stop
       >
-        <span class="grid size-3 shrink-0 place-items-center" aria-hidden="true">
-          <Check v-if="selectedProjectTags.includes(tag.slug)" :size="12" />
-          <span v-else class="size-2 rounded-full bg-(--tag-color)" />
+        <span class="grid size-4 shrink-0 place-items-center" aria-hidden="true">
+          <Check v-if="selectedProjectTags.includes(tag.slug)" :size="16" />
+          <ProjectTagIcon v-else :tag="tag.slug" class="size-4 text-(--tag-color) text-base!" />
         </span>
         {{ $te(`tags.${tag.slug}`) ? $t(`tags.${tag.slug}`) : tag.slug }}
       </button>
@@ -206,7 +207,6 @@ import {
   selectedNameFilter,
   toggleNameFilter,
   showOnlyWithImages,
-  toggleShowOnlyWithImages,
   formatSizeM,
   sizeSliderPositions,
   dateSliderPositions,
@@ -218,9 +218,10 @@ import type { TimelineStatus } from "@shared/types/project";
 import { PROJECT_TAGS, PROJECT_TAG_MAP, AREAL_PROJECT_TAGS } from "@/constants/projectTags";
 import { markFiltersSeen } from "@/services/core/settings";
 import LinePreview from "@/components/common/LinePreview.vue";
+import ProjectTagIcon from "@/components/common/ProjectTagIcon.vue";
 
 const feedStore = useLatestContributionsStore();
-const { mapArea, projectCount, hasCountError } = storeToRefs(feedStore);
+const { mapArea, projectCount, hasCountError, isOsmIncluded } = storeToRefs(feedStore);
 const { clearMapArea, setMapArea } = feedStore;
 
 withDefaults(defineProps<{ showHeading?: boolean }>(), { showHeading: true });
@@ -326,15 +327,15 @@ function revealSelectedBuildings(selected: boolean): void {
 .filter-tag {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  min-height: 2rem;
-  padding: 0.25rem 0.375rem;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
   border: 1px solid var(--p-content-border-color);
   border-radius: 9999px;
   background: var(--p-content-background);
   color: var(--p-text-color);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 500;
+  line-height: 1.25rem;
   cursor: pointer;
 }
 

@@ -12,7 +12,7 @@
       <OsmEditorPanel :target="editor" />
     </Teleport>
 
-    <div class="grow flex flex-col relative">
+    <div class="grow min-w-0 flex flex-col relative">
       <Message
         v-if="authStore.infoMessage && !authStore.version && !infoBannerDismissed"
         severity="info"
@@ -37,6 +37,11 @@
 
       <div class="flex-1 relative overflow-hidden">
         <MapView />
+        <div
+          v-if="!isMobile"
+          id="map-filter-dock"
+          class="pointer-events-none absolute start-0 top-16 bottom-28 z-950 w-96"
+        />
       </div>
 
       <!-- Hover preview card, always mounted so it can show before any detail panel is opened -->

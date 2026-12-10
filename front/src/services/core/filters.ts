@@ -19,11 +19,9 @@ export const UNTAGGED_PROJECT_FILTER = "__untagged__";
 
 export const selectedNameFilter = ref<"named" | "unnamed" | null>(null);
 
-export const showOnlyWithImages = ref(false);
-
-export function toggleShowOnlyWithImages(): void {
-  showOnlyWithImages.value = !showOnlyWithImages.value;
-}
+// The initial Images feed previews contributions before the user chooses a project scope.
+export const selectedProjectFeed = ref<"community" | "all" | null>(null);
+export const showOnlyWithImages = computed(() => selectedProjectFeed.value === "community");
 
 export function toggleNameFilter(value: "named" | "unnamed"): void {
   selectedNameFilter.value = selectedNameFilter.value === value ? null : value;
@@ -197,8 +195,7 @@ export type ActiveFilter =
   | { kind: "status"; status: TimelineStatus }
   | { kind: "name"; value: "named" | "unnamed" }
   | { kind: "size"; min: number; max: number }
-  | { kind: "date"; min: number; max: number }
-  | { kind: "images" };
+  | { kind: "date"; min: number; max: number };
 
 export const activeFilters = computed<ActiveFilter[]>(() => {
   const out: ActiveFilter[] = [];
@@ -217,13 +214,12 @@ export const activeFilters = computed<ActiveFilter[]>(() => {
   if (minDate > 0 || Number.isFinite(maxDate)) {
     out.push({ kind: "date", min: minDate, max: maxDate });
   }
-  if (showOnlyWithImages.value) {
-    out.push({ kind: "images" });
-  }
   return out;
 });
 
-export const activeFilterCount = computed(() => activeFilters.value.length);
+export const activeFilterCount = computed(
+  () => activeFilters.value.length + Number(showOnlyWithImages.value),
+);
 
 function resetSizeFilter(): void {
   sizeSliderPositions.value = [0, 100];
@@ -252,11 +248,6 @@ export function clearActiveFilter(filter: ActiveFilter): void {
       return;
     case "date":
       resetDateFilter();
-      return;
-    case "images":
-      showOnlyWithImages.value = false;
-      break;
-    default:
   }
 }
 

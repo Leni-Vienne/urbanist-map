@@ -3,7 +3,14 @@ import { createPinia, setActivePinia } from "pinia";
 import superjson from "superjson";
 import { effectScope, nextTick, watch } from "vue";
 import type { RouterOutput } from "@/client";
-import { selectedProjectTags } from "@/services/core/filters";
+import {
+  activeFilterCount,
+  activeFilters,
+  feedFilterInput,
+  selectedProjectFeed,
+  selectedProjectTags,
+  showOnlyWithImages,
+} from "@/services/core/filters";
 import { useUiStore } from "@/stores/uiStore";
 import type { LatestContribution } from "@/types/index";
 import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
@@ -20,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useLatestContributionsStore().$dispose();
+  selectedProjectFeed.value = null;
   selectedProjectTags.value = [];
   globalThis.fetch = originalFetch;
 });
@@ -68,7 +76,29 @@ function respondToPages(
 }
 
 describe("latest contribution loading", () => {
-  test("loads the count only while observed and reuses it across source changes", async function () {
+  test("the first filter opens OpenStreetMap and an explicit Images choice persists", () => {
+    const feed = useLatestContributionsStore();
+    expect(feed.isOsmIncluded).toBeFalse();
+    expect(showOnlyWithImages.value).toBeFalse();
+
+    selectedProjectTags.value = ["rail"];
+    expect(feed.isOsmIncluded).toBeTrue();
+
+    feed.isOsmIncluded = false;
+    expect(showOnlyWithImages.value).toBeTrue();
+    expect(feedFilterInput.value.onlyWithImages).toBeTrue();
+    selectedProjectTags.value = ["tram"];
+    expect(feed.isOsmIncluded).toBeFalse();
+    expect(activeFilters.value).toEqual([{ kind: "tag", slug: "tram" }]);
+    expect(activeFilterCount.value).toBe(2);
+
+    feed.isOsmIncluded = true;
+    expect(feed.isOsmIncluded).toBeTrue();
+    expect(showOnlyWithImages.value).toBeFalse();
+    expect(feedFilterInput.value.onlyWithImages).toBeUndefined();
+  });
+
+  test("loads the total count while observed and reuses it when leaving the initial Images feed", async function () {
     const feed = useLatestContributionsStore();
     const filters = effectScope();
     const pendingCount = Promise.withResolvers<Response>();
@@ -96,7 +126,7 @@ describe("latest contribution loading", () => {
       },
       function captureCount(count) {
         if (count === 123) countReady.resolve(count);
-        if (count === 3) filteredCountReady.resolve(count);
+        if (count === 12) filteredCountReady.resolve(count);
       },
     );
     try {
@@ -108,23 +138,20 @@ describe("latest contribution loading", () => {
       expect(countRequests).toBe(0);
 
       filters.run(feed.observeContributionCount);
+      expect(feed.projectCount).toBeNull();
+      pendingCount.resolve(countResponse(123, 7));
+      expect(await countReady.promise).toBe(123);
       feed.isOsmIncluded = true;
       await feed.activateLatestContributions();
       expect(pageRequests).toBe(2);
       expect(countRequests).toBe(1);
-      expect(feed.projectCount).toBeNull();
-      pendingCount.resolve(countResponse(123, 7));
-      expect(await countReady.promise).toBe(123);
-      feed.isOsmIncluded = false;
-      expect(feed.projectCount).toBe(7);
-      expect(countRequests).toBe(1);
-
+      expect(feed.projectCount).toBe(123);
       selectedProjectTags.value = ["rail"];
-      expect(feed.projectCount).toBe(7);
+      expect(feed.projectCount).toBe(123);
       await filteredCountStarted.promise;
-      expect(feed.projectCount).toBe(7);
+      expect(feed.projectCount).toBe(123);
       pendingFilteredCount.resolve(countResponse(12, 3));
-      expect(await filteredCountReady.promise).toBe(3);
+      expect(await filteredCountReady.promise).toBe(12);
       expect(countRequests).toBe(2);
 
       selectedProjectTags.value = [];
@@ -197,6 +224,7 @@ describe("latest contribution loading", () => {
 
   test("retains previous results during a filter refresh and after failure, replacing them on retry", async () => {
     const feed = useLatestContributionsStore();
+    feed.isOsmIncluded = true;
     const previous = project("previous");
     respondToPages(async () => pageResponse([previous]));
     await feed.activateLatestContributions();
@@ -236,6 +264,7 @@ describe("latest contribution loading", () => {
 
   test("a late filtered response cannot replace cached results after the filter is removed", async () => {
     const feed = useLatestContributionsStore();
+    feed.isOsmIncluded = true;
     const previous = project("previous");
     respondToPages(async () => pageResponse([previous]));
     await feed.activateLatestContributions();
@@ -357,6 +386,8 @@ describe("latest contribution loading", () => {
 
 test("disposing the feed cancels its scheduled filter refresh", async () => {
   const feed = useLatestContributionsStore();
+  feed.isOsmIncluded = true;
+  await nextTick();
   const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected request"));
   useUiStore().activeTab = "explore";
   selectedProjectTags.value = ["rail"];

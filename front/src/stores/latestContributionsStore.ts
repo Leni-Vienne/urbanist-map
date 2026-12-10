@@ -3,7 +3,7 @@ import { defineStore } from "pinia";
 import { trpc, type RouterInput, type RouterOutput } from "@/client";
 import { loadOrNull } from "@/services/core/errorHandling";
 import { useUiStore } from "@/stores/uiStore";
-import { feedFilterInput } from "@/services/core/filters";
+import { activeFilterCount, feedFilterInput, selectedProjectFeed } from "@/services/core/filters";
 
 type LoadedFeed = RouterOutput["feed"]["getLatestContributions"] & {
   queryKey: string;
@@ -25,17 +25,21 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   const hasLoadError = ref(false);
   const hasLoadMoreError = ref(false);
   const hasCountError = ref(false);
-  const counts = shallowRef<RouterOutput["feed"]["getContributionCount"] | null>(null);
+  const projectCount = ref<number | null>(null);
 
-  const isOsmIncluded = ref(false);
   const mapArea = ref<MapArea | null>(null);
 
-  const source = computed<ContributionSource>(() => (isOsmIncluded.value ? "all" : "community"));
+  const source = computed<ContributionSource>(() => selectedProjectFeed.value ?? "community");
+  const isOsmIncluded = computed({
+    get: () => source.value === "all",
+    set: (included: boolean) => {
+      selectedProjectFeed.value = included ? "all" : "community";
+    },
+  });
   const visibleFeed = computed(() =>
     loadedFeed.value?.source === source.value ? loadedFeed.value : null,
   );
   const contributions = computed(() => visibleFeed.value?.items ?? []);
-  const projectCount = computed(selectedProjectCount);
   const countKey = computed(countQueryKey);
   const queryKey = computed(pageQueryKey);
   const loadedCountKey = ref<string | null>(null);
@@ -52,11 +56,6 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   // and mobile render separate panel components, and swapping one for the other across the viewport
   // breakpoint tears a panel down and builds another without the tab ever changing.
   const isFeedActive = computed(() => uiStore.activeTab === "explore");
-
-  function selectedProjectCount(): number | null {
-    if (!counts.value) return null;
-    return isOsmIncluded.value ? counts.value.count : counts.value.community;
-  }
 
   function countQueryKey(): string {
     return JSON.stringify(buildFilterQueryInput());
@@ -104,7 +103,7 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
         hasCountError.value = true;
         return;
       }
-      counts.value = result;
+      projectCount.value = result.count;
       loadedCountKey.value = key;
     } finally {
       if (countRequest === request) countRequest = null;
@@ -174,7 +173,7 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
     cancelCountRequest();
     loadedFeed.value = null;
     loadedCountKey.value = null;
-    counts.value = null;
+    projectCount.value = null;
   }
 
   function cancelPageRequest(): void {
@@ -190,9 +189,7 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
     hasCountError.value = false;
   }
 
-  // Bounding the feed to a viewport asks what is in that place, so include OSM projects too.
   function setMapArea(bounds: MapArea): void {
-    isOsmIncluded.value = true;
     if (sameMapArea(mapArea.value, bounds)) return;
     changeMapArea(bounds);
   }
@@ -218,6 +215,14 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
       left.north === right.north
     );
   }
+
+  watch(
+    [activeFilterCount, mapArea],
+    ([count, area]) => {
+      if (selectedProjectFeed.value === null && (count > 0 || area)) isOsmIncluded.value = true;
+    },
+    { flush: "sync", immediate: true },
+  );
 
   // Cancel synchronously so active requests always belong to the live query, even after away/back.
   watch(queryKey, cancelPageRequest, { flush: "sync" });

@@ -5,7 +5,7 @@ import Building from "@lucide/vue/dist/esm/icons/building.mjs";
 import Bus from "@lucide/vue/dist/esm/icons/bus.mjs";
 import CableCar from "@lucide/vue/dist/esm/icons/cable-car.mjs";
 import Factory from "@lucide/vue/dist/esm/icons/factory.mjs";
-import Footprints from "@lucide/vue/dist/esm/icons/footprints.mjs";
+import Person from "@lucide/vue/dist/esm/icons/person.mjs";
 import HardHat from "@lucide/vue/dist/esm/icons/hard-hat.mjs";
 import House from "@lucide/vue/dist/esm/icons/house.mjs";
 import Plane from "@lucide/vue/dist/esm/icons/plane.mjs";
@@ -43,7 +43,7 @@ export const PROJECT_TAGS: ProjectTag[] = [
   { slug: "park", color: "#22c55e", textColor: "#ffffff", icon: Trees },
   { slug: "road", color: "#dc2626", textColor: "#ffffff", icon: "pi pi-car" },
   { slug: "subway", color: "#4c4cfc", textColor: "#ffffff", icon: SquareM },
-  { slug: "pedestrian", color: "#d8a82e", textColor: "#ffffff", icon: Footprints },
+  { slug: "pedestrian", color: "#d8a82e", textColor: "#ffffff", icon: Person },
   { slug: "bus", color: "#ce4444", textColor: "#ffffff", icon: Bus },
   { slug: "cable_car", color: "#8b5cf6", textColor: "#ffffff", icon: CableCar },
   { slug: "airport", color: "#64748b", textColor: "#ffffff", icon: Plane },
