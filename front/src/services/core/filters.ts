@@ -20,8 +20,12 @@ export const UNTAGGED_PROJECT_FILTER = "__untagged__";
 export const selectedNameFilter = ref<"named" | "unnamed" | null>(null);
 
 // The initial Images feed previews contributions before the user chooses a project scope.
-export const selectedProjectFeed = ref<"community" | "all" | null>(null);
-export const showOnlyWithImages = computed(() => selectedProjectFeed.value === "community");
+export const selectedProjectFeed = ref<"community" | "all" | "images-only" | null>(null);
+export const showOnlyWithImages = computed(() => selectedProjectFeed.value === "images-only");
+
+export function setOnlyWithImages(enabled: boolean): void {
+  selectedProjectFeed.value = enabled ? "images-only" : "all";
+}
 
 export function toggleNameFilter(value: "named" | "unnamed"): void {
   selectedNameFilter.value = selectedNameFilter.value === value ? null : value;

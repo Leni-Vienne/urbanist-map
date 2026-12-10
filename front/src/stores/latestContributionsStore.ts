@@ -29,11 +29,14 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
 
   const mapArea = ref<MapArea | null>(null);
 
-  const source = computed<ContributionSource>(() => selectedProjectFeed.value ?? "community");
+  const source = computed<ContributionSource>(() =>
+    selectedProjectFeed.value === "all" ? "all" : "community",
+  );
   const isOsmIncluded = computed({
     get: () => source.value === "all",
     set: (included: boolean) => {
-      selectedProjectFeed.value = included ? "all" : "community";
+      if (included) selectedProjectFeed.value = "all";
+      else if (selectedProjectFeed.value !== "images-only") selectedProjectFeed.value = "community";
     },
   });
   const visibleFeed = computed(() =>

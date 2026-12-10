@@ -9,6 +9,7 @@ import {
   feedFilterInput,
   selectedProjectFeed,
   selectedProjectTags,
+  setOnlyWithImages,
   showOnlyWithImages,
 } from "@/services/core/filters";
 import { useUiStore } from "@/stores/uiStore";
@@ -76,7 +77,7 @@ function respondToPages(
 }
 
 describe("latest contribution loading", () => {
-  test("the first filter opens OpenStreetMap and an explicit Images choice persists", () => {
+  test("opens OpenStreetMap on the first filter and narrows image scope only via the checkbox", () => {
     const feed = useLatestContributionsStore();
     expect(feed.isOsmIncluded).toBeFalse();
     expect(showOnlyWithImages.value).toBeFalse();
@@ -85,6 +86,13 @@ describe("latest contribution loading", () => {
     expect(feed.isOsmIncluded).toBeTrue();
 
     feed.isOsmIncluded = false;
+    expect(feed.isOsmIncluded).toBeFalse();
+    expect(showOnlyWithImages.value).toBeFalse();
+    expect(feedFilterInput.value.onlyWithImages).toBeUndefined();
+
+    feed.isOsmIncluded = true;
+    setOnlyWithImages(true);
+    expect(feed.isOsmIncluded).toBeFalse();
     expect(showOnlyWithImages.value).toBeTrue();
     expect(feedFilterInput.value.onlyWithImages).toBeTrue();
     selectedProjectTags.value = ["tram"];
@@ -92,13 +100,19 @@ describe("latest contribution loading", () => {
     expect(activeFilters.value).toEqual([{ kind: "tag", slug: "tram" }]);
     expect(activeFilterCount.value).toBe(2);
 
+    feed.isOsmIncluded = false;
+    expect(showOnlyWithImages.value).toBeTrue();
     feed.isOsmIncluded = true;
+    expect(showOnlyWithImages.value).toBeFalse();
+
+    setOnlyWithImages(true);
+    setOnlyWithImages(false);
     expect(feed.isOsmIncluded).toBeTrue();
     expect(showOnlyWithImages.value).toBeFalse();
     expect(feedFilterInput.value.onlyWithImages).toBeUndefined();
   });
 
-  test("loads the total count while observed and reuses it when leaving the initial Images feed", async function () {
+  test("loads the total count while observed and reuses it across tab changes", async function () {
     const feed = useLatestContributionsStore();
     const filters = effectScope();
     const pendingCount = Promise.withResolvers<Response>();
@@ -144,6 +158,11 @@ describe("latest contribution loading", () => {
       feed.isOsmIncluded = true;
       await feed.activateLatestContributions();
       expect(pageRequests).toBe(2);
+      expect(countRequests).toBe(1);
+      expect(feed.projectCount).toBe(123);
+      feed.isOsmIncluded = false;
+      await feed.activateLatestContributions();
+      expect(pageRequests).toBe(3);
       expect(countRequests).toBe(1);
       expect(feed.projectCount).toBe(123);
       selectedProjectTags.value = ["rail"];

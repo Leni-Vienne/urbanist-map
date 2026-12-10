@@ -32,7 +32,7 @@
       <Checkbox
         :model-value="showOnlyWithImages"
         :binary="true"
-        @update:model-value="isOsmIncluded = !$event"
+        @update:model-value="setOnlyWithImages"
       />
       {{ $t("map.controls.onlyWithImages") }}
     </label>
@@ -207,6 +207,7 @@ import {
   selectedNameFilter,
   toggleNameFilter,
   showOnlyWithImages,
+  setOnlyWithImages,
   formatSizeM,
   sizeSliderPositions,
   dateSliderPositions,
@@ -221,7 +222,7 @@ import LinePreview from "@/components/common/LinePreview.vue";
 import ProjectTagIcon from "@/components/common/ProjectTagIcon.vue";
 
 const feedStore = useLatestContributionsStore();
-const { mapArea, projectCount, hasCountError, isOsmIncluded } = storeToRefs(feedStore);
+const { mapArea, projectCount, hasCountError } = storeToRefs(feedStore);
 const { clearMapArea, setMapArea } = feedStore;
 
 withDefaults(defineProps<{ showHeading?: boolean }>(), { showHeading: true });
