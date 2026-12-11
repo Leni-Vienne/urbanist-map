@@ -199,7 +199,11 @@ function imageCandidates(input: FeedPageInput) {
     .selectDistinctOn([overlays.projectId], {
       projectId: projects.id,
       overlayId: sql<string | null>`${overlays.id}`.as("overlayId"),
-      updatedAt: sql<Date>`GREATEST(${overlays.updatedAt}, ${projects.updatedAt})`.as("updatedAt"),
+      // Newer of the image date and the OSM edit date. projects.updated_at is a row-write
+      // timestamp that bulk OSM imports bump, which would float every image project to the top.
+      updatedAt: sql<Date>`GREATEST(${projects.externalLastModified}, ${overlays.updatedAt})`.as(
+        "updatedAt",
+      ),
     })
     .from(overlays)
     .innerJoin(projects, eq(overlays.projectId, projects.id))
