@@ -328,8 +328,8 @@ const displayedProject = computed(() => {
   return loadStatus.value === "unavailable" || awaitingGallery ? undefined : project.value;
 });
 
-// The SEO shell renders a summary for clients that do not run JS. Drop it only once this panel
-// can show the same project, so a failed deep-link fetch keeps the server-rendered fallback.
+// Remove the server-rendered SEO summary once this panel can show the same project. CSS hides
+// it as soon as the app runs, so this is only DOM cleanup.
 function replaceProjectSummary(): void {
   if (detailPanel.value && displayedProject.value) {
     document.getElementById("project-summary")?.remove();

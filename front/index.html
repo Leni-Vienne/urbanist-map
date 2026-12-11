@@ -37,8 +37,7 @@
       rel="stylesheet"
     />
 
-    <link rel="dns-prefetch" href="https://unpkg.com" />
-    <link rel="preconnect" href="https://unpkg.com" crossorigin />
+    <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
 
     <style>
       html,
@@ -51,7 +50,12 @@
         unicode-bidi: plaintext;
       }
 
-      body:has(> #project-summary) {
+      /* Server-rendered SEO summary: a no-JS fallback that must not paint once the app runs. */
+      html.js #project-summary {
+        display: none;
+      }
+
+      html:not(.js) body:has(> #project-summary) {
         overflow: auto;
       }
 
@@ -83,6 +87,11 @@
         text-decoration: underline;
       }
     </style>
+
+    <script>
+      // Mark a JS-capable client before <body> parses so the SEO fallback never flashes.
+      document.documentElement.classList.add("js");
+    </script>
   </head>
 
   <body>
