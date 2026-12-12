@@ -15,11 +15,12 @@ export function projectFixture(data: Partial<Project> = {}): Project {
     externalLastModified: data.externalLastModified ?? null,
     lat: data.lat ?? 0,
     lng: data.lng ?? 0,
-    geometry: data.geometry ?? { type: "GeometryCollection", geometries: [] },
+    bounds: data.bounds ?? null,
+    hasLines: data.hasLines ?? false,
     geometrySizeM: data.geometrySizeM ?? null,
     tags: data.tags ?? [],
-    boundaryPath: data.boundaryPath,
-    slug: data.slug,
-    importSource: data.importSource,
+    boundaryPath: data.boundaryPath ?? [],
+    slug: data.slug ?? null,
+    importSource: data.importSource ?? { name: "OpenStreetMap", urlTemplate: null },
   };
 }

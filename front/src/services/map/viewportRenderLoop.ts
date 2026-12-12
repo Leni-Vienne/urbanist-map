@@ -1,15 +1,19 @@
 import { computed, watch } from "vue";
-import type { LngLatBounds, Map as MaplibreMap } from "maplibre-gl";
+import type { GeoJSONSource, LngLatBounds, Map as MaplibreMap } from "maplibre-gl";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useAuthStore } from "@/stores/authStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useFocusStore } from "@/stores/focusStore";
-import { readMapContextIds } from "@/services/overlay/mapContext";
 import { getMapOrNull } from "@/services/core/map";
-import { isOverlayVisible, matchesMapFilters } from "@/services/overlay/visibility";
-import type { MapImage } from "@/types/index";
+import type { MapImage, Project, ProjectPreview } from "@/types/index";
 import { createOverlayMarker, updateMarkerPosition } from "@/services/overlay/markers";
-import { resolveOverlayCorners } from "@/services/overlay/data";
+import { usePublishedStore } from "@/stores/publishedStore";
+import { useContributionStore } from "@/stores/contributionStore";
+import { useModerationStore } from "@/stores/moderationStore";
+import { useProjectStore } from "@/stores/projectStore";
+import { activeFilterCount, matchesProjectFilters } from "@/services/core/filters";
+import { FOOTPRINTS_SOURCE } from "./tiles/queryLayers";
+import { polygonFromCorners } from "@shared/geometry";
+import { displayedMapImage, resolveOverlayCorners } from "@/services/overlay/data";
 import type { Quad } from "@/services/overlay/transform";
 import * as registry from "@/services/overlay/mapLayers";
 import { cornersIntersectBounds } from "@/utils/cornersBounds";
@@ -19,46 +23,87 @@ interface OverlayPlacement {
   overlay: MapImage;
   imageUrl: string;
   corners: Quad;
-  checkBounds: boolean;
+  pinned: boolean;
+  footprint?: GeoJSON.Feature;
   showMarker: boolean;
+}
+
+function projectForImage(overlay: MapImage) {
+  const { projectId } = overlay;
+  if ("project" in overlay) return overlay.project;
+  if (useUiStore().mapMode === "moderation") return useModerationStore().projectsById[projectId];
+  return useContributionStore().projects[projectId] ?? useProjectStore().getProjectById(projectId);
+}
+
+function matchesFilters(project: ProjectPreview | Project | null | undefined) {
+  if (!project) return activeFilterCount.value === 0;
+  if ("lastModifiedMs" in project) return matchesProjectFilters(project);
+  return matchesProjectFilters({
+    ...project,
+    lastModifiedMs: (project.externalLastModified ?? project.updatedAt).getTime(),
+  });
+}
+
+function buildFootprint(
+  image: MapImage,
+  corners: Quad,
+  project: ProjectPreview | Project,
+): GeoJSON.Feature | undefined {
+  const ui = useUiStore();
+  if (ui.editingOverlayId === image.id && !useOverlayStore().showsApproved(image.id))
+    return undefined;
+  // A suggested moderation raster is compared against the published border.
+  const compare = ui.mapMode === "moderation" && image.status === "approved";
+  const border = compare ? image.corners : corners;
+  if (!border) return undefined;
+  return {
+    type: "Feature",
+    geometry: polygonFromCorners(border),
+    properties: {
+      id: image.id,
+      project_id: image.projectId,
+      sourceLayer: FOOTPRINTS_SOURCE,
+      pending: image.status !== "approved" || border !== image.corners,
+      name: project.name,
+      construction: project.externalProperties?.construction,
+      timeline_status: project.timelineStatus,
+      tags: JSON.stringify(project.tags ?? []),
+      first_tag: project.tags?.[0] ?? null,
+    },
+  };
 }
 
 export function getMapOverlayPlacements(): Map<string, OverlayPlacement> {
   const overlays = useOverlayStore();
   const ui = useUiStore();
-  const mode = ui.mapMode;
-  const userId = useAuthStore().user?.id;
-  const { background, editors } = readMapContextIds();
-  const selected = useFocusStore().selectedOverlayId;
-  if (selected) background.add(selected);
-  if (mode === "contributions") {
-    for (const id of overlays.draftIds) background.add(id);
-  }
-  const ids = new Set([...overlays.tileOverlayIds, ...background, ...editors]);
-
   const placements = new Map<string, OverlayPlacement>();
+  const ids = new Set<string>();
+  for (const image of usePublishedStore().byId.values())
+    if (image.kind === "map") ids.add(image.id);
+  if (ui.mapMode === "contributions") {
+    for (const image of useContributionStore().entries) {
+      if (image.kind === "map" && image.status === "pending") ids.add(image.id);
+    }
+    for (const id of overlays.draftIds) ids.add(id);
+  }
+  if (ui.mapMode === "moderation") for (const id of useModerationStore().mapOverlayIds) ids.add(id);
+  for (const id of ui.overlayEditors) if (ui.hasOpenOverlayEditor(id)) ids.add(id);
+
   for (const id of ids) {
-    const overlay = overlays.getMapImage(id);
+    const overlay = displayedMapImage(id);
     if (!overlay) continue;
+    const project = projectForImage(overlay);
+    const open = ui.hasOpenOverlayEditor(id);
+    if (!open && !matchesFilters(project)) continue;
     const corners = resolveOverlayCorners(overlay);
     if (!corners) continue;
-    const open = ui.hasOpenOverlayEditor(id);
-    const inTiles = overlays.tileOverlayIds.has(id) && overlay.status === "approved";
-    // An open editor shows its image under the contributions rule whatever the current mode.
-    const pinned = inTiles || (open && isOverlayVisible(overlay, "contributions", userId));
-    if (
-      !pinned &&
-      (!background.has(id) ||
-        !isOverlayVisible(overlay, mode, userId) ||
-        !matchesMapFilters(overlay))
-    )
-      continue;
     placements.set(id, {
       overlay,
-      imageUrl: overlays.imageUrl(overlay),
       corners,
-      checkBounds: !pinned,
-      showMarker: mode !== "view" || open,
+      pinned: open,
+      imageUrl: overlays.imageUrl(overlay),
+      showMarker: ui.mapMode !== "view" || open,
+      footprint: project ? buildFootprint(overlay, corners, project) : undefined,
     });
   }
   return placements;
@@ -70,6 +115,14 @@ export function createViewportRenderLoop(target: MaplibreMap) {
   let stopped = false;
 
   const placements = computed(getMapOverlayPlacements);
+  function renderFootprints() {
+    const source = target.getSource<GeoJSONSource>(FOOTPRINTS_SOURCE);
+    if (!source) return;
+    const features: GeoJSON.Feature[] = [];
+    for (const { footprint } of placements.value.values()) if (footprint) features.push(footprint);
+    void source.setData({ type: "FeatureCollection", features });
+  }
+  const stopFootprints = watch(placements, renderFootprints);
   const unwatch = watch([placements, registry.preview], run);
 
   // Coalesce camera, style and state changes into one pass over the latest state per frame.
@@ -84,6 +137,7 @@ export function createViewportRenderLoop(target: MaplibreMap) {
 
   function stop(): void {
     unwatch();
+    stopFootprints();
     stopped = true;
     if (renderLoopRafId !== null) {
       cancelAnimationFrame(renderLoopRafId);
@@ -97,8 +151,8 @@ export function createViewportRenderLoop(target: MaplibreMap) {
     const selected = useFocusStore().selectedOverlayId;
     if (target.getZoom() >= overlayMinZoom()) {
       for (const [id, placement] of placements.value) {
-        const { overlay, corners, checkBounds, showMarker } = placement;
-        if (checkBounds && !cornersIntersectBounds(corners, bounds)) continue;
+        const { overlay, corners, pinned, showMarker } = placement;
+        if (!pinned && !cornersIntersectBounds(corners, bounds)) continue;
         visible.add(id);
         const placementCorners =
           registry.preview.value?.id === id ? registry.preview.value.corners : corners;
@@ -117,5 +171,5 @@ export function createViewportRenderLoop(target: MaplibreMap) {
     if (newlyRenderedSelection) registry.raiseOverlayImage(newlyRenderedSelection);
   }
 
-  return { run, stop };
+  return { run, stop, renderFootprints };
 }

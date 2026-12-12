@@ -1,13 +1,13 @@
 import { trpc } from "@/client";
 
 import { useModerationStore } from "@/stores/moderationStore";
-import { useOverlayStore } from "@/stores/overlayStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { useAuthStore } from "@/stores/authStore";
 import { removeOverlayFromState } from "@/services/entity/entityRemoval";
 import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
-import { useImageStore } from "@/stores/imageStore";
+import { usePublishedStore } from "@/stores/publishedStore";
+import { refreshProjectTiles } from "@/services/map/tiles/layers";
 
 export type ApprovalResult = {
   success: boolean;
@@ -18,30 +18,22 @@ export function useModeration() {
   const moderationStore = useModerationStore();
   const { fetchPendingSubmissions } = moderationStore;
 
-  async function refreshAfterDecision(affected: {
-    projectIds: string[];
-    overlayIds: string[];
-    renderIds?: string[];
-  }) {
+  async function refreshAfterDecision(
+    { projectIds }: { projectIds: string[] },
+    retired: string[] = [],
+  ) {
     const contributions = useContributionStore();
-    contributions.invalidateRequests();
-    const hasAffectedContribution =
-      contributions.entries.some(
-        (image) =>
-          affected.overlayIds.includes(image.id) || affected.projectIds.includes(image.projectId),
-      ) || (affected.renderIds ?? []).some((id) => useImageStore().getRender(id) !== undefined);
+    const projects = useProjectStore();
     useLatestContributionsStore().invalidateLatestContributions();
-    const results = await Promise.allSettled([
-      ...affected.projectIds.map((id) => useProjectStore().loadProjectDetail(id, true)),
-      ...affected.overlayIds.map((id) => useOverlayStore().loadOverlay(id, true)),
-    ]);
-    for (const result of results) {
-      if (result.status === "rejected")
-        console.error("Failed to refresh moderated contribution:", result.reason);
-    }
+    refreshProjectTiles();
     await Promise.all([
+      usePublishedStore().refresh(retired),
       fetchPendingSubmissions(),
-      hasAffectedContribution && contributions.refresh(),
+      (contributions.loaded || contributions.loading || contributions.entries.length > 0) &&
+        contributions.refresh(),
+      ...projectIds
+        .filter((id) => projects.details.has(id))
+        .map((id) => projects.loadProjectDetail(id, true)),
     ]);
   }
 
@@ -71,27 +63,9 @@ export function useModeration() {
       return { success: false, error: "unknown" };
     }
     if (!session.isCurrent()) return { success: false, error: "unknown" };
-    if (result.success) {
-      if (status === "rejected") removeOverlayFromState(id);
-      for (const { kind, caption, ...image } of result.replaced) {
-        // Keep the retired version to reject stale tiles, without a drawable footprint.
-        useImageStore().ingest(
-          kind === "map" ? { ...image, kind, caption, corners: null } : { ...image, kind },
-        );
-        removeOverlayFromState(image.id);
-      }
-      if (status === "approved" && item.replacesOverlayId) {
-        for (const { image } of moderationStore.reviewImages) {
-          if (image.id !== id && image.replacesOverlayId === item.replacesOverlayId)
-            removeOverlayFromState(image.id);
-        }
-      }
-    }
-    await refreshAfterDecision({
-      projectIds: [item.projectId],
-      overlayIds: status === "approved" && item.kind !== "render" ? [id] : [],
-      renderIds: item.kind === "render" ? [id] : [],
-    });
+    const retiredIds = result.success ? result.retiredIds : [];
+    for (const retiredId of retiredIds) removeOverlayFromState(retiredId);
+    await refreshAfterDecision({ projectIds: [item.projectId] }, retiredIds);
     if (!session.isCurrent()) return { success: false, error: "unknown" };
 
     if (!result.success) return { success: false, error: "version_conflict" };

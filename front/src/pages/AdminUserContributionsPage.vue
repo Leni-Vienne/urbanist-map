@@ -139,6 +139,7 @@ import { ref, computed, watch, onScopeDispose } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 
+import { usePublishedStore } from "@/stores/publishedStore";
 import { trpc, type RouterOutput } from "@/client";
 import { buildThumbnailUrl } from "@/utils/imageUrl";
 import { getStatusSeverity } from "@/utils/statusHelpers";
@@ -211,6 +212,7 @@ async function executeDelete() {
   try {
     const reason = dialog.reason || undefined;
     await trpc.moderation.adminDeleteOverlay.mutate({ id: overlayId, reason });
+    void usePublishedStore().refresh([overlayId]);
     if (page.signal.aborted || deleteDialog.value !== dialog) return;
 
     if (data.value) data.value.images = data.value.images.filter((image) => image.id !== overlayId);

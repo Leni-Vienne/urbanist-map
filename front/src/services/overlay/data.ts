@@ -5,6 +5,14 @@ import { isValidQuad } from "@shared/overlayValidation";
 import { useModerationStore } from "@/stores/moderationStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 
+export function displayedMapImage(id: string): MapImage | null {
+  if (useUiStore().mapMode === "moderation") {
+    const review = useModerationStore().overlaysById[id];
+    if (review?.kind === "map") return { ...review, kind: review.kind };
+  }
+  return useOverlayStore().getMapImage(id);
+}
+
 export function displayedCaption(image: MapImage) {
   return useUiStore().showsOverlayDraft(image.id)
     ? useOverlayStore().caption(image)

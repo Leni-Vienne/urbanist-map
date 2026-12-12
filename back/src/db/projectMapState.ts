@@ -14,7 +14,7 @@ export interface ProjectMapState {
 }
 
 // Capture before a transaction changes/deletes rows. Include every public representation:
-// a project's shape AND marker, plus approved image footprints (which can be elsewhere).
+// a project's shape AND marker.
 // Keep separate bounds so distant features don't invalidate the whole rectangle between them.
 export async function captureProjectMapState(
   executor: Pick<DatabaseExecutor, "execute">,
@@ -33,10 +33,7 @@ export async function captureProjectMapState(
       SELECT geometry AS geom FROM affected
       UNION ALL
       SELECT center_coordinate FROM affected
-      UNION ALL
-      SELECT o.corners FROM overlays o JOIN affected p ON p.id = o.project_id
-      WHERE o.status = 'approved' AND o.kind = 'map'
-    )
+      )
     SELECT DISTINCT ST_XMin(geom) AS "minLng", ST_YMin(geom) AS "minLat",
                     ST_XMax(geom) AS "maxLng", ST_YMax(geom) AS "maxLat"
     FROM shapes WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)

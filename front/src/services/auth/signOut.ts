@@ -1,4 +1,3 @@
-import { useImageStore } from "@/stores/imageStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useProjectStore } from "@/stores/projectStore";
@@ -19,7 +18,6 @@ export function signOut() {
   useUiStore().clearAllState();
   useProjectStore().clearAllState();
   useOverlayStore().clearAllState();
-  useImageStore().clearAllState();
   useModerationStore().clearAllState();
   useContributionStore().clearAllState();
   useFocusStore().clearAllState();

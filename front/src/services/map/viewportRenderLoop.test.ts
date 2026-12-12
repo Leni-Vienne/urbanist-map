@@ -6,23 +6,24 @@ import { createPinia, setActivePinia } from "pinia";
 import { computed, nextTick, watch } from "vue";
 import { Evented, LngLatBounds, type Map as MaplibreMap } from "maplibre-gl";
 import { useAuthStore } from "@/stores/authStore";
+import { useFocusStore } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useContributionStore } from "@/stores/contributionStore";
-import { useProjectStore } from "@/stores/projectStore";
-import { projectFixture } from "@/testUtils/projectFixture";
+import { usePublishedStore } from "@/stores/publishedStore";
+import { projectPreview } from "@/testUtils/published";
 import { selectedNameFilter } from "@/services/core/filters";
-import type { PublicPlacement } from "@/types/index";
+import type { PublishedMap } from "@/types";
 
 import { createViewportRenderLoop, getMapOverlayPlacements } from "./viewportRenderLoop";
 import { startMapRuntime } from "./mapRuntime";
 import * as map from "@/services/core/map";
 import * as registry from "@/services/overlay/mapLayers";
 import * as markers from "@/services/overlay/markers";
-import { initVectorTileSync } from "./tiles/sync";
-
-const tile: PublicPlacement & { corners: Quad } = {
+const published: PublishedMap & { corners: Quad } = {
+  kind: "map",
+  status: "approved",
+  project: projectPreview("project"),
   id: "overlay",
   projectId: "project",
   filename: "image.webp",
@@ -36,7 +37,7 @@ const tile: PublicPlacement & { corners: Quad } = {
   ],
 };
 
-test("tile arrivals, selection and draft history request rendering without a mode session", async () => {
+test("published images and draft history request rendering without a mode session", async () => {
   setActivePinia(createPinia());
   useAuthStore().user = {
     id: "user",
@@ -57,34 +58,39 @@ test("tile arrivals, selection and draft history request rendering without a mod
   }
 
   try {
-    await expectRender(() => overlays.replaceTileOverlays(new Map([[tile.id, tile]])));
-    await expectRender(() =>
-      useFocusStore().setSelectionTarget({
-        kind: "overlay",
-        overlayId: tile.id,
-        projectId: "project",
-      }),
-    );
+    await expectRender(() => {
+      usePublishedStore().snapshot = [published];
+    });
     await expectRender(() => useUiStore().selectTab("contribute"));
-    await expectRender(() => {
-      useUiStore().openOverlayEditor(tile.id);
+    useFocusStore().setSelectionTarget({
+      kind: "overlay",
+      overlayId: published.id,
+      projectId: published.projectId,
     });
-    await expectRender(() => useUiStore().closeOverlayEditor(tile.id));
+    await expectRender(() => {
+      useUiStore().openOverlayEditor(published.id);
+    });
+    const editing = getMapOverlayPlacements().get(published.id);
+    expect(editing?.pinned).toBeTrue();
+    expect(editing?.footprint).toBeUndefined();
+    await expectRender(() => useUiStore().closeOverlayEditor(published.id));
 
-    const overlay = overlays.getMapImage(tile.id);
-    if (!overlay) throw new Error("Tile overlay was not ingested");
-    const originalCorners = tile.corners;
+    const overlay = overlays.getMapImage(published.id);
+    if (!overlay) throw new Error("Published image missing");
+    const originalCorners = published.corners;
     const editedCorners = originalCorners.map((corner) => ({ ...corner, lng: corner.lng + 1 }));
-    await expectRender(() => overlays.commitOverlayEdit(tile.id, editedCorners));
+    await expectRender(() => overlays.commitOverlayEdit(published.id, editedCorners));
+    expect(getMapOverlayPlacements().get(published.id)?.footprint?.properties?.pending).toBeTrue();
     await expectRender(() => {
-      overlays.stepHistory(tile.id, "undo");
+      overlays.stepHistory(published.id, "undo");
     });
+    expect(getMapOverlayPlacements().get(published.id)?.footprint?.properties?.pending).toBeFalse();
     await expectRender(() => {
-      overlays.stepHistory(tile.id, "redo");
+      overlays.stepHistory(published.id, "redo");
     });
     await expectRender(() =>
       overlays.addLocalOverlay({
-        ...tile,
+        ...published,
         id: "local",
         kind: "map",
         status: "draft",
@@ -97,7 +103,7 @@ test("tile arrivals, selection and draft history request rendering without a mod
 
     stop();
     render.mockClear();
-    overlays.setCaption(tile.id, "After unmount");
+    overlays.setCaption(published.id, "After unmount");
     await nextTick();
     expect(render).not.toHaveBeenCalled();
   } finally {
@@ -105,26 +111,18 @@ test("tile arrivals, selection and draft history request rendering without a mod
   }
 });
 
-test("a selected image outside the tiles follows its project through the name filter", () => {
+test("the project name filter applies to both the raster and its footprint", () => {
   setActivePinia(createPinia());
-  const projects = useProjectStore();
-  const project = projectFixture({ name: "Station" });
-  projects.upsertProjectSummary(project);
-  const overlays = useOverlayStore();
-  overlays.replaceTileOverlays(new Map([[tile.id, { ...tile, projectId: project.id }]]));
-  useFocusStore().setSelectionTarget({
-    kind: "overlay",
-    projectId: project.id,
-    overlayId: tile.id,
-  });
-  overlays.replaceTileOverlays(new Map());
+  const store = usePublishedStore();
+  store.snapshot = [published];
   const placements = computed(getMapOverlayPlacements);
   const previous = selectedNameFilter.value;
   try {
     selectedNameFilter.value = "named";
-    expect(placements.value.has(tile.id)).toBeTrue();
-    projects.upsertProjectSummary({ ...project, name: "" });
-    expect(placements.value.has(tile.id)).toBeFalse();
+    expect(placements.value.has(published.id)).toBeTrue();
+    expect(placements.value.get(published.id)?.footprint?.properties?.name).toBe("Project");
+    store.snapshot = [{ ...published, project: projectPreview(published.projectId, "") }];
+    expect(placements.value.has(published.id)).toBeFalse();
   } finally {
     selectedNameFilter.value = previous;
   }
@@ -166,6 +164,7 @@ test("OSM editing preserves the contribution snapshot and its in-flight refresh"
   );
   const target = Object.assign(new (class extends Evented {})(), {
     setMissingStyleImageResolver: () => undefined,
+    getSource: () => undefined,
     isStyleLoaded: () => false,
   }) as unknown as MaplibreMap;
   const stop = startMapRuntime(target);
@@ -180,7 +179,9 @@ test("OSM editing preserves the contribution snapshot and its in-flight refresh"
     ui.openOsmEditor(123);
     await nextTick();
     const data = { projectsById: {}, imagesById: {} };
-    response.resolve(Response.json([{ result: { data: { json: data } } }]));
+    response.resolve(
+      Response.json([{ result: { data: { json: [] } } }, { result: { data: { json: data } } }]),
+    );
     await settled.promise;
     expect(contributions.loaded).toBeTrue();
     ui.closeOsmEditor();
@@ -203,26 +204,6 @@ test("OSM editing preserves the contribution snapshot and its in-flight refresh"
   }
 });
 
-test("stopping tile sync cancels its trailing update while the map is still alive", async () => {
-  setActivePinia(createPinia());
-  const querySourceFeatures = mock(() => []);
-  const target = Object.assign(new (class extends Evented {})(), {
-    getLayer: () => ({}),
-    querySourceFeatures,
-  }) as unknown as MaplibreMap;
-  const currentMap = spyOn(map, "getMapOrNull").mockReturnValue(target);
-  const stop = initVectorTileSync(target);
-  try {
-    target.fire("move");
-    stop();
-    await Bun.sleep(170);
-    expect(querySourceFeatures).toHaveBeenCalledTimes(1);
-  } finally {
-    stop();
-    currentMap.mockRestore();
-  }
-});
-
 test("an open editor keeps its raster when the camera leaves and restores it on close", () => {
   setActivePinia(createPinia());
   useAuthStore().user = {
@@ -233,15 +214,10 @@ test("an open editor keeps its raster when the camera leaves and restores it on 
     emailVerified: true,
   };
   const overlays = useOverlayStore();
-  const other = { ...tile, id: "other" };
-  overlays.replaceTileOverlays(
-    new Map([
-      [tile.id, tile],
-      [other.id, other],
-    ]),
-  );
-  const moved = mapQuad(tile.corners, (corner) => ({ ...corner, lng: corner.lng + 1 }));
-  overlays.commitOverlayEdit(tile.id, moved);
+  const other = { ...published, id: "other" };
+  usePublishedStore().snapshot = [published, other];
+  const moved = mapQuad(published.corners, (corner) => ({ ...corner, lng: corner.lng + 1 }));
+  overlays.commitOverlayEdit(published.id, moved);
   overlays.commitOverlayEdit(other.id, moved);
 
   const frames: FrameRequestCallback[] = [];
@@ -278,29 +254,28 @@ test("an open editor keeps its raster when the camera leaves and restores it on 
     const ui = useUiStore();
     renderFrame();
     expect(createPin).not.toHaveBeenCalled();
-    expect(registry.getRasterCorners(tile.id)).toEqual(tile.corners);
-    ui.openOverlayEditor(tile.id);
+    expect(registry.getRasterCorners(published.id)).toEqual(published.corners);
+    ui.openOverlayEditor(published.id);
     renderFrame();
-    expect(registry.getRasterCorners(tile.id)).toEqual(moved);
+    expect(registry.getRasterCorners(published.id)).toEqual(moved);
     expect(registry.getRasterCorners(other.id)).toEqual(other.corners);
-    expect(createPin.mock.calls.map(([overlay]) => overlay.id)).toEqual([tile.id]);
+    expect(createPin.mock.calls.map(([overlay]) => overlay.id)).toEqual([published.id]);
 
-    ui.closeOverlayEditor(tile.id);
+    ui.closeOverlayEditor(published.id);
     renderFrame();
-    expect(registry.getRasterCorners(tile.id)).toEqual(tile.corners);
+    expect(registry.getRasterCorners(published.id)).toEqual(published.corners);
     expect(addSource).toHaveBeenCalledTimes(2);
 
     ui.selectTab("contribute");
-    ui.openOverlayEditor(tile.id);
+    ui.openOverlayEditor(published.id);
     bounds = new LngLatBounds([10, 10], [12, 12]);
-    overlays.replaceTileOverlays(new Map());
     renderFrame();
     frames.shift()?.(0);
-    expect(registry.getEntryIds()).toEqual([tile.id]);
-    expect(registry.getRasterCorners(tile.id)).toEqual(moved);
+    expect(registry.getEntryIds()).toEqual([published.id]);
+    expect(registry.getRasterCorners(published.id)).toEqual(moved);
     expect(addSource).toHaveBeenCalledTimes(2);
 
-    ui.closeOverlayEditor(tile.id);
+    ui.closeOverlayEditor(published.id);
     renderFrame();
     frames.shift()?.(0);
     expect(registry.getEntryIds()).toEqual([]);

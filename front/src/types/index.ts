@@ -13,40 +13,16 @@ export type LatestContribution = RouterOutput["feed"]["getLatestContributions"][
 
 // API shapes are the source for server data; frontend models normalize tags and add local state.
 export type ProjectDetailWire = NonNullable<RouterOutput["project"]["getById"]>;
-type ProjectMetadata = Pick<ProjectDetailWire, "slug" | "boundaryPath" | "importSource">;
-export type ProjectWire = Omit<
-  ProjectDetailWire,
-  keyof ProjectMetadata | "render" | "mapOverlays"
-> &
-  Partial<ProjectMetadata>;
-export type Project = Omit<ProjectWire, "tags"> & { tags: string[] };
+export type Project = Omit<ProjectDetailWire, "tags"> & { tags: string[] };
 
 export type ContributionImageEntry =
   RouterOutput["project"]["getUsersContributions"]["imagesById"][string];
 export type ReviewImage =
   RouterOutput["moderation"]["getPendingSubmissions"]["overlaysById"][string];
-export type OwnRequest = RouterOutput["overlay"]["getOverlay"]["ownRequests"][number];
-
-type ImageRecord = Pick<
-  ContributionImageEntry,
-  "id" | "version" | "filename" | "projectId" | "status"
-> & {
-  authorId?: string | null;
-  createdAt?: Date;
-  updatedAt?: Date;
-  rejectionReason?: string | null;
-};
-
-export type ServerImage = ImageRecord &
-  (
-    | { kind: "render" }
-    | {
-        kind: "map";
-        caption: string | null;
-        corners: LatLng[] | null;
-        replacesOverlayId?: string | null;
-      }
-  );
+export type PublishedImage = RouterOutput["overlay"]["published"][number];
+export type PublishedMap = Extract<PublishedImage, { kind: "map" }>;
+export type ProjectPreview = PublishedMap["project"];
+export type ServerImage = ContributionImageEntry | PublishedImage;
 
 export interface MapUpload {
   kind: "map";
@@ -60,19 +36,16 @@ export interface MapUpload {
   replacesOverlayId?: string;
 }
 
-export type MapImage = Extract<ServerImage, { kind: "map" }> | MapUpload;
+export type MapImage =
+  | MapUpload
+  | PublishedMap
+  | Extract<ContributionImageEntry, { kind: "map" }>
+  | (ReviewImage & { kind: "map" });
 
 // Property bag of a vector-tile feature. The MVT wire format carries scalars only, so a list value
 // such as `tags` arrives as a JSON string and has to be parsed by the reader.
 export type TileProperties = Record<string, string | number | boolean | null>;
 
-export type PublicPlacement = Pick<MapImage, "id" | "projectId" | "caption"> & {
-  filename: string;
-  version: number;
-  corners: Quad;
-};
-
-// A normalized sub-rectangle of an image, u left->right, v top->bottom, each in [0, 1].
 export interface NormalizedRect {
   u0: number;
   u1: number;

@@ -198,9 +198,8 @@ import { toastError, toastSuccess } from "@/services/core/toast";
 import { ref, shallowRef, computed, onScopeDispose } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFocusStore } from "@/stores/focusStore";
-import { useImageStore } from "@/stores/imageStore";
+import { usePublishedStore } from "@/stores/publishedStore";
 import { useUiStore, type ImageUploadTarget } from "@/stores/uiStore";
-import { useProjectStore } from "@/stores/projectStore";
 import { useContributionStore } from "@/stores/contributionStore";
 
 import { createLocalOverlay } from "@/services/overlay/editing";
@@ -217,13 +216,12 @@ const focus = useFocusStore();
 const uiStore = useUiStore();
 const submissionStore = useSubmissionStore();
 const drafts = useOverlayStore();
-const projectStore = useProjectStore();
 const { target: dialogTarget } = defineProps<{
   target: ImageUploadTarget;
 }>();
 const { projectId } = dialogTarget;
 const replacementId = dialogTarget.step === "overlay" ? dialogTarget.replacesOverlayId : undefined;
-const overlays = useImageStore();
+const overlays = usePublishedStore();
 const contributions = useContributionStore();
 
 const fileInputRef = ref<HTMLInputElement>();
@@ -239,8 +237,7 @@ let reader: FileReader | null = null;
 
 const step = ref<ImageUploadTarget["step"]>(dialogTarget.step);
 const hasExistingRender = computed(() => {
-  const id = projectStore.details.get(projectId)?.gallery?.renderId;
-  return Boolean(id && overlays.getRender(id)?.status === "approved");
+  return Boolean(overlays.gallery.get(projectId)?.render);
 });
 const pendingRender = computed(() => contributions.getPendingRender(projectId));
 const replacingRender = computed(
@@ -345,7 +342,7 @@ function handleConfirm() {
   )
     return;
 
-  if (replacementId && overlays.getServerOverlay(replacementId)?.status !== "approved") {
+  if (replacementId && overlays.byId.get(replacementId)?.kind !== "map") {
     toastError(t("overlay.replacementRequiresApproval"));
     return;
   }

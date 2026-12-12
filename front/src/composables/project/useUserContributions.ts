@@ -75,8 +75,8 @@ export function useUserContributions() {
         label: image.kind === "render" ? t("render.label") : overlays.caption(image)?.trim() || "",
         url: buildImageUrl(image.filename, local),
         thumbnail: buildThumbnailUrl(image.filename, local),
-        updated: image.updatedAt?.getTime() ?? 0,
-        rejectionReason: image.rejectionReason,
+        updated: "updatedAt" in image ? image.updatedAt.getTime() : 0,
+        rejectionReason: "rejectionReason" in image ? image.rejectionReason : undefined,
       };
     }
 
@@ -89,13 +89,13 @@ export function useUserContributions() {
       const request = requests?.some((change) => change.status === "conflicted")
         ? "conflicted"
         : requests?.[0]?.status;
-      const dirty = image.kind === "map" && isOverlayUnsaved(image);
+      const dirty = image.kind === "map" && isOverlayUnsaved(overlays.getMapImage(id) ?? image);
       if (
         status !== "draft" &&
         !dirty &&
         !request &&
         !lastReview &&
-        image.authorId !== auth.user?.id
+        (!("authorId" in image) || image.authorId !== auth.user?.id)
       )
         return;
       let group: ImageGroup = "history";

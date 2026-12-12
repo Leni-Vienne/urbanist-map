@@ -1,54 +1,11 @@
 import { LngLat, LngLatBounds } from "maplibre-gl";
 import type { LatLng } from "@/types/index";
 
-type NestedCoordinates = number[] | NestedCoordinates[];
-
 // Build a maplibre LngLatBounds enclosing every corner, for camera navigation.
 export function buildLngLatBounds(corners: LatLng[]): LngLatBounds {
   const bounds = new LngLatBounds();
   for (const c of corners) {
     bounds.extend(new LngLat(c.lng, c.lat));
-  }
-  return bounds;
-}
-
-// Grow `bounds` to enclose every position of a geometry, allocating it on the first position seen.
-// Returns the grown bounds, or null when `bounds` was null and the geometry held no positions.
-function extendBoundsWithGeometry(
-  bounds: LngLatBounds | null,
-  geometry: GeoJSON.Geometry,
-): LngLatBounds | null {
-  let result = bounds;
-  if (geometry.type === "GeometryCollection") {
-    for (const part of geometry.geometries) result = extendBoundsWithGeometry(result, part);
-    return result;
-  }
-
-  const pending: NestedCoordinates[] = [geometry.coordinates];
-  while (pending.length > 0) {
-    const coordinates = pending.pop();
-    if (!coordinates) continue;
-    const [lng, lat] = coordinates;
-    if (typeof lng === "number" && typeof lat === "number") {
-      const position: [number, number] = [lng, lat];
-      if (result) result.extend(position);
-      else result = new LngLatBounds(position, position);
-    } else {
-      for (const child of coordinates) {
-        if (Array.isArray(child)) pending.push(child);
-      }
-    }
-  }
-  return result;
-}
-
-export function buildShapeBounds(
-  collection: GeoJSON.GeometryCollection | null | undefined,
-): LngLatBounds | null {
-  let bounds: LngLatBounds | null = null;
-  for (const geometry of collection?.geometries ?? []) {
-    if (geometry.type === "Point" || geometry.type === "MultiPoint") continue;
-    bounds = extendBoundsWithGeometry(bounds, geometry);
   }
   return bounds;
 }

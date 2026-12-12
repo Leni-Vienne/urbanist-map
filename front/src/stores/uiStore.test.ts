@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "@/stores/authStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { useContributionStore } from "@/stores/contributionStore";
-import { useImageStore } from "@/stores/imageStore";
+import { usePublishedStore } from "@/stores/publishedStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
 import { editImage } from "@/services/overlay/navigation";
@@ -23,22 +23,23 @@ function signIn(): void {
   };
 }
 
+import { projectPreview } from "@/testUtils/published";
+
 function ingestMapOverlay(projectId = PROJECT_ID, version = 1): void {
-  useImageStore().ingest({
-    kind: "map",
-    id: OVERLAY_ID,
-    projectId,
-    filename: "image.webp",
-    status: "approved",
-    authorId: "user-1",
-    caption: "Server caption",
-    corners: [],
-    replacesOverlayId: null,
-    createdAt: new Date(0),
-    updatedAt: new Date(0),
-    version,
-  });
-  useContributionStore().applyOwnRequests(OVERLAY_ID, []);
+  usePublishedStore().snapshot = [
+    {
+      kind: "map",
+      id: OVERLAY_ID,
+      projectId,
+      filename: "image.webp",
+      status: "approved",
+      caption: "Server caption",
+      corners: [],
+      project: projectPreview(projectId),
+      version,
+    },
+  ];
+  useContributionStore().loaded = true;
 }
 
 function selectOverlay(): void {

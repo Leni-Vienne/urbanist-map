@@ -230,7 +230,6 @@ import type { ReviewImage, UserStatsPayload } from "@/types/index";
 import { trpc } from "@/client";
 import { handleOverlayClickNavigation } from "@/services/overlay/clickHandler";
 import { useFocusStore } from "@/stores/focusStore";
-import { useProjectStore } from "@/stores/projectStore";
 import { previewGeometry } from "@/services/overlay/changeRequestPreview";
 import { showOverlayOnMap } from "@/services/overlay/navigation";
 import { getProjectDisplayName } from "@/utils/projectDisplayName";
@@ -256,7 +255,6 @@ const { setOverlayStatus, fetchPendingSubmissions, refreshAfterDecision } = useM
 onMounted(fetchPendingSubmissions);
 
 const focusStore = useFocusStore();
-const projects = useProjectStore();
 const lightbox = useTemplateRef<InstanceType<typeof ImageLightbox>>("lightbox");
 const isLoading = computed(() => moderationStore.isLoading);
 const positionSides = [
@@ -267,7 +265,7 @@ const viewedOverlayVersions = reactive(new Map<string, number>());
 const viewedChangeRequestIds = reactive(new Set<string>());
 
 function projectLabel(image: ReviewImage): string {
-  const project = image.projectId ? projects.getProjectById(image.projectId) : null;
+  const project = moderationStore.projectsById[image.projectId];
   return getProjectDisplayName(project, i18n);
 }
 

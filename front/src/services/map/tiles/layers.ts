@@ -1,6 +1,3 @@
-import { useContributionStore } from "@/stores/contributionStore";
-import { PENDING_FOOTPRINTS_SOURCE } from "./pendingSources";
-import { usesDraftFootprint } from "@/services/overlay/mapContext";
 import type {
   Map as MaplibreMap,
   MapGeoJSONFeature,
@@ -17,8 +14,8 @@ import type { TileProperties } from "@/types/index";
 import { getMap, getMapOrNull } from "@/services/core/map";
 import { overlayMinZoom } from "@/constants/mapConstants";
 import { openOverlayDetail, selectRenderedOverlayAtPoint } from "@/services/overlay/selection";
-import { VECTOR_QUERY_LAYERS } from "@/services/map/tiles/queryLayers";
-import { useOverlayStore } from "@/stores/overlayStore";
+import { usePublishedStore } from "@/stores/publishedStore";
+import { FOOTPRINTS_SOURCE, VECTOR_QUERY_LAYERS } from "@/services/map/tiles/queryLayers";
 import { useUiStore } from "@/stores/uiStore";
 import { watch } from "vue";
 
@@ -367,13 +364,13 @@ function getImageFilterExpression(): FilterSpecification | null {
  * Clusters and render thumbnail pins stay visible.
  */
 function getOverlayCoveredPointFilter(): FilterSpecification | null {
-  if (useUiStore().mapMode !== "view") return null;
+  if (useUiStore().mapMode !== "view" || !usePublishedStore().ready) return null;
   return [
     "!",
     [
       "all",
       ["==", ["get", "cell_count"], 1],
-      ["==", ["get", "has_map_image"], true],
+      ["==", ["get", "has_image"], true],
       ["!", ["has", "render_filename"]],
       [">=", ["zoom"], overlayMinZoom()],
     ],
@@ -390,14 +387,6 @@ function getNameFilterExpression(): FilterSpecification | null {
     ["==", ["get", mode === "named" ? "cluster_has_named" : "cluster_has_unnamed"], true],
     ["==", ["get", "is_named"], mode === "named" ? 1 : 0],
   ] as FilterSpecification;
-}
-
-/** Name filter for overlay footprints, which carry name instead of is_named. */
-function getFootprintNameFilterExpression(): FilterSpecification | null {
-  const mode = getNameFilterMode();
-  if (mode === "all") return null;
-  const isNamed = ["!=", ["to-string", ["coalesce", ["get", "name"], ""]], ""];
-  return (mode === "named" ? isNamed : ["!", isNamed]) as FilterSpecification;
 }
 
 function getLastModifiedDateFilterExpression(): FilterSpecification | null {
@@ -516,8 +505,6 @@ export function applyTagFiltersToVectorLayers(mlMap: MaplibreMap): void {
       setLayerFilter(mlMap, spec.id, combineFilters(spec.filter, baseFilter, sizeFilter));
     }
   }
-
-  applyFootprintLayerFilters(mlMap);
 }
 
 function queryFeaturesAtPoint(
@@ -533,69 +520,6 @@ function queryFeaturesAtPoint(
     [point.x + hitRadius, point.y + hitRadius],
   ];
   return mlMap.queryRenderedFeatures(bbox, { layers: existingLayers });
-}
-
-// Build a MapLibre filter matching features whose "id" is NOT in the hidden set.
-function buildHiddenIdExclusionFilter(hiddenIds: string[]): FilterSpecification {
-  return ["!", ["in", ["to-string", ["get", "id"]], ["literal", hiddenIds]]] as FilterSpecification;
-}
-
-let hiddenOverlayIdsCache: string[] = [];
-function computeHiddenOverlayIds(): string[] {
-  const store = useOverlayStore();
-  const hidden = new Set<string>();
-  const ui = useUiStore();
-  const editingId = ui.editingOverlayId;
-  if (editingId && !store.showsApproved(editingId)) hidden.add(editingId);
-  const ids = new Set(ui.overlayEditors.keys());
-  if (ui.mapMode === "contributions") {
-    for (const id of store.draftIds) ids.add(id);
-    for (const id of useContributionStore().proposedPlacementIds) ids.add(id);
-  }
-  for (const id of ids) {
-    const overlay = store.getMapImage(id);
-    if (overlay && usesDraftFootprint(overlay)) hidden.add(id);
-  }
-  return [...hidden];
-}
-
-function getHiddenOverlayIds(): string[] {
-  return hiddenOverlayIdsCache;
-}
-
-// Footprint borders use the same project filters as their raster images. The image filter is
-// implicit because every footprint is itself a map image.
-function applyFootprintLayerFilters(mlMap: MaplibreMap): void {
-  const hiddenIds = getHiddenOverlayIds();
-  const hiddenFilter = hiddenIds.length > 0 ? buildHiddenIdExclusionFilter(hiddenIds) : null;
-  const filter = combineFilters(
-    hiddenFilter,
-    getTagFilterExpression(),
-    getStatusFilterExpression(),
-    getFootprintNameFilterExpression(),
-    getLastModifiedDateFilterExpression(),
-    getSizeFilterExpressionForShapes(),
-  );
-
-  for (const layerId of ["overlay-footprints-outline", "overlay-footprints-fill"]) {
-    if (mlMap.getLayer(layerId)) {
-      setLayerFilter(mlMap, layerId, filter);
-    }
-  }
-}
-
-function watchHiddenOverlays(): () => void {
-  // Watch a canonical string key (not the array) so the callback only fires when the hidden-id
-  // SET actually changes, instead of on every reactive read that rebuilds an identical array.
-  return watch(
-    () => computeHiddenOverlayIds().toSorted().join("|"),
-    (key) => {
-      hiddenOverlayIdsCache = key.length > 0 ? key.split("|") : [];
-      const mlMap = getMapOrNull();
-      if (mlMap) applyFootprintLayerFilters(mlMap);
-    },
-    { immediate: true },
-  );
 }
 
 const VECTOR_SOURCE = "project-sources";
@@ -656,7 +580,7 @@ function setCursorHoverState(
   let shapeId: string | null = null;
   let overlayId: string | null = null;
   if (vectorFeature) {
-    if (getFeatureSourceLayer(vectorFeature) === "overlay-footprints") {
+    if (getFeatureSourceLayer(vectorFeature) === FOOTPRINTS_SOURCE) {
       shapeId = getFeatureProperty(vectorFeature, "project_id");
       overlayId = getFeatureProperty(vectorFeature, "id");
     } else {
@@ -664,15 +588,11 @@ function setCursorHoverState(
     }
   }
 
-  const footprintIds = idSet(overlayId);
-  for (const hidden of getHiddenOverlayIds()) footprintIds.delete(hidden);
-
   const pointIds = idSet(pointId !== null ? String(pointId) : null);
 
   diffFeatureState(mlMap, VECTOR_SOURCE, "project-shapes", "hover", idSet(shapeId));
-  diffFeatureState(mlMap, VECTOR_SOURCE, "overlay-footprints", "hover", footprintIds);
   diffFeatureState(mlMap, VECTOR_SOURCE, "project-points", "hover", pointIds);
-  diffFeatureState(mlMap, PENDING_FOOTPRINTS_SOURCE, undefined, "hover", idSet(overlayId));
+  diffFeatureState(mlMap, FOOTPRINTS_SOURCE, undefined, "hover", idSet(overlayId));
 }
 
 // Pinned/external highlight (selected overlay, open project detail, sidebar card, detail pin).
@@ -685,12 +605,10 @@ function setSelectedHoverState(mlMap: MaplibreMap): void {
   );
 
   const overlayIds = idSet(focusStore.highlightedOverlayId);
-  for (const hidden of getHiddenOverlayIds()) overlayIds.delete(hidden);
 
   diffFeatureState(mlMap, VECTOR_SOURCE, "project-shapes", "selected", selectedProjectIds);
-  diffFeatureState(mlMap, VECTOR_SOURCE, "overlay-footprints", "selected", overlayIds);
   diffFeatureState(mlMap, VECTOR_SOURCE, "project-points", "selected", selectedProjectIds);
-  diffFeatureState(mlMap, PENDING_FOOTPRINTS_SOURCE, undefined, "selected", overlayIds);
+  diffFeatureState(mlMap, FOOTPRINTS_SOURCE, undefined, "selected", overlayIds);
 }
 
 function getVectorFeatureFromFeatures(
@@ -698,14 +616,14 @@ function getVectorFeatureFromFeatures(
 ): MapGeoJSONFeature | null {
   const vectorFeature = features.find((feature) => {
     const sourceLayer = getFeatureSourceLayer(feature);
-    return sourceLayer === "overlay-footprints" || sourceLayer === "project-shapes";
+    return sourceLayer === FOOTPRINTS_SOURCE || sourceLayer === "project-shapes";
   });
 
   return vectorFeature ?? null;
 }
 
 function handleVectorFeatureClick(feature: MapGeoJSONFeature): void {
-  const isFootprint = getFeatureSourceLayer(feature) === "overlay-footprints";
+  const isFootprint = getFeatureSourceLayer(feature) === FOOTPRINTS_SOURCE;
   const projectId = isFootprint
     ? getFeatureProperty(feature, "project_id")
     : getFeatureProperty(feature, "id");
@@ -761,15 +679,16 @@ function watchSelectedHoverState(): () => void {
   );
 }
 
-// The vector filters read the map mode (see getOverlayCoveredPointFilter), so a mode change has to
-// re-apply them.
-export function syncModeVectorFilters(): void {
-  const mlMap = getMapOrNull();
-  if (mlMap) applyTagFiltersToVectorLayers(mlMap);
-}
-
 export function watchTileLayerState(): void {
-  watchHiddenOverlays();
+  const ui = useUiStore();
+  const published = usePublishedStore();
+  watch(
+    () => ui.mapMode === "view" && published.ready,
+    () => {
+      const map = getMapOrNull();
+      if (map) applyTagFiltersToVectorLayers(map);
+    },
+  );
   watchSelectedHoverState();
 }
 
@@ -1003,7 +922,7 @@ function updateHoverPreview(
 
   if (vectorFeature) {
     const projectId =
-      getFeatureSourceLayer(vectorFeature) === "overlay-footprints"
+      getFeatureSourceLayer(vectorFeature) === FOOTPRINTS_SOURCE
         ? getFeatureProperty(vectorFeature, "project_id")
         : getFeatureProperty(vectorFeature, "id");
     if (projectId !== null) {
@@ -1152,7 +1071,7 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
     tiles: [projectTileUrl],
     minzoom: PROJECT_POINTS_MIN_ZOOM,
     maxzoom: MVT_SOURCE_MAX_ZOOM,
-    promoteId: { "overlay-footprints": "id", "project-shapes": "id", "project-points": "id" },
+    promoteId: { "project-shapes": "id", "project-points": "id" },
   });
 
   for (const spec of PROJECT_SHAPE_LAYER_SPECS) {
@@ -1163,47 +1082,6 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
       minzoom: PROJECT_SHAPES_MIN_ZOOM,
     });
   }
-
-  const hiddenIds = computeHiddenOverlayIds();
-  hiddenOverlayIdsCache = hiddenIds;
-  const hiddenFilter = hiddenIds.length > 0 ? buildHiddenIdExclusionFilter(hiddenIds) : undefined;
-
-  // Transparent fill so queryRenderedFeatures hits the interior of each footprint polygon,
-  // not just its outline pixels. Without this, hover only fires on the dashed border.
-  const footprintsFillLayer: FillLayerSpecification = {
-    id: "overlay-footprints-fill",
-    type: "fill",
-    source: "project-sources",
-    "source-layer": "overlay-footprints",
-    minzoom: overlayMinZoom(),
-    paint: {
-      "fill-color": getProjectLineColorExpression(),
-      "fill-opacity": 0.001,
-    },
-  };
-  if (hiddenFilter !== undefined) footprintsFillLayer.filter = hiddenFilter;
-  mlMap.addLayer(footprintsFillLayer, FOOTPRINT_BAND_BEFORE_ID);
-
-  // Permanent border for overlays. Without a shape outline these images can blend into the basemap,
-  // so trace their footprint edge. Sits below the back rasters, so a neighbouring overlay image
-  // covers any border that intrudes into it (the outer half of the double-width stroke still shows
-  // against the basemap). On hover/selection the opacity rises to full via feature-state, which is
-  // what previously took a separate stacked hover layer.
-  const footprintsOutlineLayer: LineLayerSpecification = {
-    id: "overlay-footprints-outline",
-    type: "line",
-    source: "project-sources",
-    "source-layer": "overlay-footprints",
-    minzoom: overlayMinZoom(),
-    layout: { "line-cap": "round" },
-    paint: {
-      "line-color": getProjectLineColorExpression(),
-      "line-width": FOOTPRINT_LINE_WIDTH,
-      "line-opacity": withHoverState(0.6, 1),
-    },
-  };
-  if (hiddenFilter !== undefined) footprintsOutlineLayer.filter = hiddenFilter;
-  mlMap.addLayer(footprintsOutlineLayer, FOOTPRINT_BAND_BEFORE_ID);
 
   // The thumbnail component queries this transparent layer for approved render positions.
   mlMap.addLayer({
@@ -1245,7 +1123,7 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
     },
   });
 
-  mlMap.addSource(PENDING_FOOTPRINTS_SOURCE, {
+  mlMap.addSource(FOOTPRINTS_SOURCE, {
     type: "geojson",
     data: {
       type: "FeatureCollection",
@@ -1254,36 +1132,39 @@ export function addProjectDataToMlMap(mlMap: MaplibreMap): void {
     promoteId: "id",
   });
 
-  mlMap.addLayer(
-    {
-      id: "pending-overlay-footprints-fill",
-      type: "fill",
-      source: PENDING_FOOTPRINTS_SOURCE,
-      minzoom: PROJECT_SHAPES_MIN_ZOOM,
-      paint: {
-        "fill-color": getProjectLineColorExpression(),
-        "fill-opacity": 0.001,
+  for (const pending of [false, true]) {
+    const prefix = pending ? "pending-overlay-footprints" : "overlay-footprints";
+    const source = {
+      source: FOOTPRINTS_SOURCE,
+      minzoom: pending ? PROJECT_SHAPES_MIN_ZOOM : overlayMinZoom(),
+      filter: ["==", ["get", "pending"], pending] as FilterSpecification,
+    };
+    // A nearly transparent fill lets the entire image receive hover and click events.
+    mlMap.addLayer(
+      {
+        id: `${prefix}-fill`,
+        type: "fill",
+        ...source,
+        paint: { "fill-opacity": 0.001 },
       },
-    },
-    FOOTPRINT_BAND_BEFORE_ID,
-  );
-
-  mlMap.addLayer(
-    {
-      id: "pending-overlay-footprints-outline",
-      type: "line",
-      source: PENDING_FOOTPRINTS_SOURCE,
-      minzoom: PROJECT_SHAPES_MIN_ZOOM,
-      layout: { "line-cap": "round" },
-      paint: {
-        "line-color": getProjectLineColorExpression(),
-        "line-dasharray": [3, 2],
-        "line-width": FOOTPRINT_LINE_WIDTH,
-        "line-opacity": withHoverState(0.6, 1),
+      FOOTPRINT_BAND_BEFORE_ID,
+    );
+    mlMap.addLayer(
+      {
+        id: `${prefix}-outline`,
+        type: "line",
+        ...source,
+        layout: { "line-cap": "round" },
+        paint: {
+          "line-color": getProjectLineColorExpression(),
+          ...(pending && { "line-dasharray": [3, 2] }),
+          "line-width": FOOTPRINT_LINE_WIDTH,
+          "line-opacity": withHoverState(0.6, 1),
+        },
       },
-    },
-    FOOTPRINT_BAND_BEFORE_ID,
-  );
+      FOOTPRINT_BAND_BEFORE_ID,
+    );
+  }
 
   applyTagFiltersToVectorLayers(mlMap);
 }

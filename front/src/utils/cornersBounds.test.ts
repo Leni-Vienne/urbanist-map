@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { LngLatBounds } from "maplibre-gl";
-import { buildShapeBounds, cornersIntersectBounds } from "./cornersBounds";
+import { cornersIntersectBounds } from "./cornersBounds";
 
 describe("cornersIntersectBounds", () => {
   const corners = [
@@ -33,49 +33,5 @@ describe("cornersIntersectBounds", () => {
     expect(cornersIntersectBounds(centered, new LngLatBounds([350, -1], [370, 2]))).toBeTrue();
     expect(cornersIntersectBounds(centered, new LngLatBounds([710, -1], [730, 2]))).toBeTrue();
     expect(cornersIntersectBounds(centered, new LngLatBounds([-730, -1], [-710, 2]))).toBeTrue();
-  });
-});
-
-describe("buildShapeBounds", () => {
-  test("combines nested shapes and ignores point markers and altitude", () => {
-    const bounds = buildShapeBounds({
-      type: "GeometryCollection",
-      geometries: [
-        { type: "Point", coordinates: [100, 80] },
-        {
-          type: "GeometryCollection",
-          geometries: [
-            {
-              type: "LineString",
-              coordinates: [
-                [2, 3, 200],
-                [4, 5, 400],
-              ],
-            },
-          ],
-        },
-        {
-          type: "MultiLineString",
-          coordinates: [
-            [
-              [1, 2],
-              [6, 7],
-            ],
-          ],
-        },
-      ],
-    });
-    expect(bounds?.toArray()).toEqual([
-      [1, 2],
-      [6, 7],
-    ]);
-    expect(buildShapeBounds(null)).toBeNull();
-    expect(buildShapeBounds({ type: "GeometryCollection", geometries: [] })).toBeNull();
-    expect(
-      buildShapeBounds({
-        type: "GeometryCollection",
-        geometries: [{ type: "Point", coordinates: [2, 3] }],
-      }),
-    ).toBeNull();
   });
 });

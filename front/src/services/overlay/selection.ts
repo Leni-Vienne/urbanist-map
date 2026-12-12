@@ -1,9 +1,8 @@
-import { useOverlayStore } from "@/stores/overlayStore";
+import { displayedMapImage, resolveOverlayCorners } from "@/services/overlay/data";
 import { useFocusStore } from "@/stores/focusStore";
 import { getRenderedOverlayIdsTopToBottom, raiseOverlayImage } from "@/services/overlay/mapLayers";
 import type { Quad } from "./transform";
-import type { LatLng, PublicPlacement } from "@/types/index";
-import { resolveOverlayCorners } from "@/services/overlay/data";
+import type { LatLng } from "@/types/index";
 import { hasOpenChangeRequest, showsSuggestedState } from "@/services/overlay/positionState";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -11,20 +10,13 @@ import { useUiStore } from "@/stores/uiStore";
  * Open overlay detail. The map highlight follows the focus store reactively; this owns the
  * non-reactive work of raising the image.
  */
-export function openOverlayDetail(image: string | PublicPlacement): void {
-  const overlayStore = useOverlayStore();
+export function openOverlayDetail(overlayId: string): void {
   const focus = useFocusStore();
   focus.cancelNavigation();
 
-  const overlayId = typeof image === "string" ? image : image.id;
-  if (typeof image !== "string") overlayStore.ingestPlacement(image);
-  const newlySelected = overlayStore.getMapImage(overlayId);
+  const newlySelected = displayedMapImage(overlayId);
   if (!newlySelected) return;
-  if (
-    typeof image === "string" &&
-    overlayId === focus.selectedOverlayId &&
-    newlySelected.projectId === focus.selectedProjectId
-  )
+  if (overlayId === focus.selectedOverlayId && newlySelected.projectId === focus.selectedProjectId)
     return;
 
   // Pin the overlay; this replaces any open project detail (mutual exclusivity is free).
@@ -58,16 +50,13 @@ export function selectRenderedOverlayAtPoint(
   lngLat: LatLng,
   scope: "open-editors" | "contributions" | "moderation",
 ): boolean {
-  const overlayStore = useOverlayStore();
   const ui = useUiStore();
   const renderedIds = getRenderedOverlayIdsTopToBottom();
 
   for (const id of renderedIds) {
-    const overlay = overlayStore.getMapImage(id);
+    const overlay = displayedMapImage(id);
     if (!overlay) continue;
-    // Approved overlays at their backend position are clicked via the vector-tile path.
-    // Point-in-polygon runs for overlays whose live image can sit elsewhere: staged edits, and an
-    // open change request shown at its suggested position (the tile footprint stays at baseline).
+    // The moderation preview can sit outside its published border.
     if (scope === "open-editors" && !ui.hasOpenOverlayEditor(id)) continue;
     if (
       scope === "moderation" &&

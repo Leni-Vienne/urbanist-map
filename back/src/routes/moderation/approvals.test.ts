@@ -27,7 +27,7 @@ const filename = "123-example.webp";
 const committed = {
   overlay: { filename },
   before: { projectIds: [projectId], bounds: [] },
-  replaced: [],
+  retiredIds: [],
 };
 const caller = router({ ...approvalProcedures, ...reportProcedures }).createCaller({
   user: {
@@ -73,7 +73,7 @@ function stubPublication() {
 
 test("requests publication, transaction and local cleanup in order", async () => {
   const calls = stubPublication();
-  expect(await approve()).toEqual({ success: true, replaced: [] });
+  expect(await approve()).toEqual({ success: true, retiredIds: [] });
   expect(calls.copy).toHaveBeenCalledWith(filename);
   expect(calls.cleanup).toHaveBeenCalledWith(filename);
   const transactionOrder = calls.transaction.mock.invocationCallOrder[0];
@@ -85,6 +85,7 @@ test("requests publication, transaction and local cleanup in order", async () =>
   expect(transactionOrder).toBeLessThan(cleanupOrder);
 });
 
+const competitor = "55555555-5555-4555-8555-555555555555";
 const original = "44444444-4444-4444-8444-444444444444";
 test.each([
   { kind: "map", target: null, found: false, updates: ["approve"] },
@@ -100,7 +101,6 @@ test.each([
 ])(
   "approval of $kind with target $target and original found $found",
   async ({ kind, target, found, updates }) => {
-    const at = new Date(0);
     const writes: string[] = [];
     const proxy = drizzle(async (query, params) => {
       if (query.startsWith("select")) {
@@ -117,9 +117,7 @@ test.each([
         expect(params).toContain("approved");
         expect(params.includes(original)).toBe(kind === "map");
         return {
-          rows: found
-            ? [[original, kind, "replaced", projectId, "old.webp", null, 3, at, at, null]]
-            : [],
+          rows: found ? [[original]] : [],
         };
       }
       if (params.includes("conflicted")) writes.push("conflict");
@@ -128,6 +126,7 @@ test.each([
         expect(params).toContain(original);
         expect(params).toContain(overlayId);
         expect(query).toContain('"id" <>');
+        return { rows: [[competitor, null]] };
       }
       if (params.includes("approved")) {
         writes.push("approve");
@@ -141,20 +140,9 @@ test.each([
       // oxlint-disable-next-line no-unsafe-type-assertion
       return work(proxy as Transaction);
     });
-    const retired = {
-      id: original,
-      kind,
-      status: "replaced",
-      projectId,
-      filename: "old.webp",
-      caption: null,
-      version: 3,
-      updatedAt: at,
-      createdAt: at,
-      authorId: null,
-    } as const;
+    const retiredIds = target ? [original, competitor] : found ? [original] : [];
     expect(await approve()).toEqual(
-      target && !found ? { success: false } : { success: true, replaced: found ? [retired] : [] },
+      target && !found ? { success: false } : { success: true, retiredIds },
     );
     expect(writes).toEqual([...updates]);
   },

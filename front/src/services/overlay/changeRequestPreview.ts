@@ -1,6 +1,6 @@
 import { LngLatBounds } from "maplibre-gl";
 import { t } from "@/locales";
-import { useOverlayStore } from "@/stores/overlayStore";
+import { displayedMapImage } from "@/services/overlay/data";
 import { useUiStore } from "@/stores/uiStore";
 import { useModerationStore } from "@/stores/moderationStore";
 import { getMapOrNull } from "@/services/core/map";
@@ -21,7 +21,7 @@ export function previewGeometry(change: PositionChangeRequest, type: "old" | "ne
   const overlayId = change.entityId;
   const wasRendered = getRasterCorners(overlayId) !== null;
   const isToggling = moderation.previewState?.change.id === change.id;
-  const overlay = useOverlayStore().getMapImage(overlayId);
+  const overlay = displayedMapImage(overlayId);
   if (!overlay) {
     toastError(t("overlay.previewFailed"), t("overlay.imageUnavailable"));
     return;

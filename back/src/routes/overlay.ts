@@ -1,48 +1,41 @@
 import { publicProcedure, loggedInProcedure, router, TRPCError } from "../trpc";
 import * as z from "zod";
-import { changeRequests, overlays } from "../db/schema";
-import { eq, and, inArray } from "drizzle-orm";
+import { overlays, projects } from "../db/schema";
+import { eq, and } from "drizzle-orm";
 import { db } from "../database";
-import { buildOverlayQuery, buildOverlayVisibilityCondition } from "../db/helpers";
-import { getMyChangeRequests } from "../db/changeRequests";
+import { PROJECT_PREVIEW } from "../db/helpers";
+import { overlayCornersJsonSql } from "../db/geometry";
 import { deleteLocalImages } from "../lib/imageCleanup";
 import { deleteUnclaimedImage } from "../services/cleanupService";
 
-const getOverlaySchema = z.object({
-  id: z.uuid(),
-});
-
 export const overlayRouter = router({
-  getOverlay: publicProcedure.input(getOverlaySchema).query(async ({ input, ctx }) => {
-    try {
-      const [overlay] = await buildOverlayQuery(db)
-        .where(and(eq(overlays.id, input.id), buildOverlayVisibilityCondition(ctx.user)))
-        .limit(1);
+  published: publicProcedure.query(async () => {
+    const rows = await db
+      .select({
+        id: overlays.id,
+        projectId: overlays.projectId,
+        version: overlays.version,
+        filename: overlays.filename,
+        kind: overlays.kind,
+        caption: overlays.caption,
+        corners: overlayCornersJsonSql(overlays.corners),
+        project: PROJECT_PREVIEW,
+      })
+      .from(overlays)
+      .innerJoin(projects, eq(projects.id, overlays.projectId))
+      .where(eq(overlays.status, "approved"))
+      .orderBy(overlays.createdAt, overlays.id);
 
-      if (!overlay) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Overlay not found" });
-      }
-
-      const ownRequests =
-        ctx.user && overlay.kind === "map"
-          ? await getMyChangeRequests(
-              db,
-              ctx.user.id,
-              and(
-                eq(changeRequests.entityId, overlay.id),
-                inArray(changeRequests.status, ["pending", "conflicted"]),
-              ),
-            )
-          : [];
-      return { ...overlay, ownRequests };
-    } catch (error) {
-      if (error instanceof TRPCError) throw error;
-      console.error("Error fetching overlay:", error);
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "Failed to fetch overlay",
-      });
+    const images = [];
+    for (const { kind, caption, corners, project, ...row } of rows) {
+      const status = "approved" as const;
+      images.push(
+        kind === "map"
+          ? { ...row, kind, status, caption, corners, project }
+          : { ...row, kind, status },
+      );
     }
+    return images;
   }),
 
   // Delete overlay (only pending overlays can be deleted by their owner)

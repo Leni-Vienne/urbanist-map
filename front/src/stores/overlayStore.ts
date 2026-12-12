@@ -1,31 +1,14 @@
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { defineStore, acceptHMRUpdate } from "pinia";
-import {
-  computed,
-  onScopeDispose,
-  reactive,
-  readonly,
-  shallowReactive,
-  shallowRef,
-  watch,
-} from "vue";
-import { trpc } from "@/client";
+import { computed, onScopeDispose, reactive, readonly, shallowReactive, watch } from "vue";
 import { useAuthStore } from "@/stores/authStore";
-import { useImageStore } from "@/stores/imageStore";
+import { usePublishedStore } from "@/stores/publishedStore";
 import { useContributionStore } from "./contributionStore";
 import { buildImageUrl } from "@/utils/imageUrl";
 import { sameCorners } from "@/services/overlay/transform";
 import { isValidQuad } from "@shared/overlayValidation";
 import { OverlayHistory } from "@/services/overlay/overlayHistory";
-import { createSharedRequests } from "@/utils/sharedRequests";
-import type {
-  MapImage,
-  MapUpload,
-  PublicPlacement,
-  LatLng,
-  NormalizedRect,
-  OverlayHistoryState,
-} from "@/types";
+import type { MapImage, MapUpload, LatLng, NormalizedRect, OverlayHistoryState } from "@/types";
 
 export interface RenderUpload {
   id: string;
@@ -53,11 +36,9 @@ function sameCropRect(a: NormalizedRect | undefined, b: NormalizedRect | undefin
 export const useOverlayStore = defineStore("overlay", () => {
   const submissionStore = useSubmissionStore();
   const authStore = useAuthStore();
-  const images = useImageStore();
+  const images = usePublishedStore();
   const contributions = useContributionStore();
-  const detailRequests = createSharedRequests<MapImage>();
   const comparing = reactive(new Set<string>());
-  const tileOverlayIds = shallowRef<ReadonlySet<string>>(new Set());
   const drafts = shallowReactive(new Map<string, Draft>());
   const stagedRenders = shallowReactive(new Map<string, RenderUpload>());
   const draftIds = computed(() => [...drafts.keys()]);
@@ -65,9 +46,13 @@ export const useOverlayStore = defineStore("overlay", () => {
   const frontOverlayIds = reactive(new Set<string>());
   const overlayOpacities = reactive(new Map<string, number>());
 
-  function getMapImage(id: string): MapImage | null {
+  function getMapImage(id: string) {
     const draft = drafts.get(id);
-    return draft?.kind === "upload" ? draft.source : (images.getServerOverlay(id) ?? null);
+    if (draft?.kind === "upload") return draft.source;
+    const published = images.byId.get(id);
+    if (published?.kind === "map") return published;
+    const own = contributions.images[id];
+    return own?.kind === "map" && own.status === "pending" ? own : null;
   }
 
   function history(id: string) {
@@ -123,38 +108,6 @@ export const useOverlayStore = defineStore("overlay", () => {
   function setCaption(id: string, value: string | null | undefined) {
     const image = getMapImage(id);
     if (image) updateDraft(id, { caption: value === originalCaption(image) ? undefined : value });
-  }
-
-  async function loadOverlay(id: string, force = false): Promise<MapImage | null> {
-    const image = images.getImage(id);
-    if (image === null || image?.kind === "render") return null;
-    if (force) detailRequests.cancel(id);
-    if (
-      drafts.get(id)?.kind === "upload" ||
-      (!force &&
-        image &&
-        (image.status === "pending" || contributions.hasDetail(id, image.version)))
-    )
-      return getMapImage(id);
-    return detailRequests.share(id, async (signal) => {
-      // Initial session discovery can fill in the user ID during a public detail read.
-      const { signal: sessionSignal } = authStore.currentSession();
-      const order = contributions.beginOwnRequestRead();
-      const { ownRequests, kind, ...row } = await trpc.overlay.getOverlay.query({ id }, { signal });
-      if (signal.aborted || sessionSignal.aborted || kind !== "map") return null;
-      images.ingest({ ...row, kind });
-      contributions.applyOwnRequests(id, ownRequests, order, row.version);
-      return getMapImage(id);
-    });
-  }
-
-  function ingestPlacement(image: PublicPlacement) {
-    images.ingest({ ...image, kind: "map", status: "approved" });
-  }
-
-  function replaceTileOverlays(overlays: ReadonlyMap<string, PublicPlacement>): void {
-    for (const image of overlays.values()) ingestPlacement(image);
-    tileOverlayIds.value = new Set(overlays.keys());
   }
 
   function discardDraft(overlayId: string): void {
@@ -217,21 +170,13 @@ export const useOverlayStore = defineStore("overlay", () => {
     return next.current;
   }
 
-  function removeOverlay(overlayId: string, deleted = false): void {
-    detailRequests.cancel(overlayId);
-    if (tileOverlayIds.value.has(overlayId)) {
-      const next = new Set(tileOverlayIds.value);
-      next.delete(overlayId);
-      tileOverlayIds.value = next;
-    }
+  function removeOverlay(overlayId: string): void {
     discardDraft(overlayId);
-    images.removeImage(overlayId, deleted);
     frontOverlayIds.delete(overlayId);
     overlayOpacities.delete(overlayId);
   }
 
   function clearDrafts() {
-    detailRequests.cancelAll();
     drafts.clear();
     stagedRenders.clear();
     comparing.clear();
@@ -239,7 +184,6 @@ export const useOverlayStore = defineStore("overlay", () => {
 
   function clearAllState() {
     clearDrafts();
-    tileOverlayIds.value = new Set();
     frontOverlayIds.clear();
     overlayOpacities.clear();
   }
@@ -255,7 +199,6 @@ export const useOverlayStore = defineStore("overlay", () => {
   onScopeDispose(clearAllState);
 
   return {
-    tileOverlayIds,
     draftIds,
     stagedRenders: readonly(stagedRenders),
     setStagedRender,
@@ -270,11 +213,8 @@ export const useOverlayStore = defineStore("overlay", () => {
     frontOverlayIds,
     overlayOpacities,
     getMapImage,
-    loadOverlay,
     addLocalOverlay,
     setCaption,
-    replaceTileOverlays,
-    ingestPlacement,
     discardDraft,
     commitOverlayEdit,
     resetHistoryBaseline,

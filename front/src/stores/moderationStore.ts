@@ -1,13 +1,16 @@
 import { useAuthStore } from "@/stores/authStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useImageStore } from "@/stores/imageStore";
-import { useProjectStore } from "@/stores/projectStore";
 import { t } from "@/locales";
 import { toastError } from "@/services/core/toast";
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
-import type { ReviewImage, PendingChangeRequest, PositionChangeRequest } from "@/types/index";
+import type {
+  ProjectPreview,
+  ReviewImage,
+  PendingChangeRequest,
+  PositionChangeRequest,
+} from "@/types/index";
 import { trpc } from "@/client";
 
 type PreviewIntent = { changeId: string; side: "current" | "suggested" } | null;
@@ -18,6 +21,7 @@ export const useModerationStore = defineStore("moderation", () => {
   const focusStore = useFocusStore();
   const uiStore = useUiStore();
   let moderationFetchToken = 0;
+  const projectsById = shallowRef<Record<string, ProjectPreview>>({});
   const overlaysById = shallowRef<Record<string, ReviewImage>>({});
   const changeRequests = shallowRef<PendingChangeRequest[]>([]);
   const previewIntent = ref<PreviewIntent>(null);
@@ -56,9 +60,11 @@ export const useModerationStore = defineStore("moderation", () => {
   const isLoading = ref(false);
 
   function setModerationData(data: {
+    projectsById?: typeof projectsById.value;
     overlaysById: Record<string, ReviewImage>;
     changeRequests: PendingChangeRequest[];
   }) {
+    projectsById.value = data.projectsById ?? {};
     overlaysById.value = data.overlaysById;
     changeRequests.value = data.changeRequests;
   }
@@ -73,6 +79,7 @@ export const useModerationStore = defineStore("moderation", () => {
   function invalidateModerationData() {
     moderationFetchToken += 1;
     isLoading.value = false;
+    projectsById.value = {};
     overlaysById.value = {};
     changeRequests.value = [];
   }
@@ -99,21 +106,6 @@ export const useModerationStore = defineStore("moderation", () => {
 
       if (!isCurrentRequest()) return;
 
-      const projectStore = useProjectStore();
-      for (const project of Object.values(response.projectsById)) {
-        projectStore.upsertProjectSummary(project);
-      }
-
-      const images = useImageStore();
-      for (const {
-        authorReportCount: _reports,
-        authorUsername: _user,
-        authorApprovedCount: _approved,
-        authorRejectedCount: _rejected,
-        ...image
-      } of Object.values(response.overlaysById)) {
-        if (image.kind === "map") images.ingest({ ...image, kind: image.kind });
-      }
       setModerationData(response);
     } catch (error) {
       if (!isCurrentRequest()) return;
@@ -125,9 +117,9 @@ export const useModerationStore = defineStore("moderation", () => {
   }
 
   watch(
-    () => uiStore.mapMode,
-    (mode) => {
-      if (mode !== "moderation") clearAllState();
+    [() => uiStore.mapMode, () => authStore.user?.id],
+    ([mode, id], [, previous]) => {
+      if (mode !== "moderation" || id !== previous) clearAllState();
     },
     { flush: "sync" },
   );
@@ -139,6 +131,7 @@ export const useModerationStore = defineStore("moderation", () => {
   }
 
   return {
+    projectsById,
     reviewImages,
     overlaysById,
     changeRequests,

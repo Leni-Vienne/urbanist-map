@@ -1,5 +1,4 @@
-import { useImageStore } from "@/stores/imageStore";
-import { useProjectStore } from "@/stores/projectStore";
+import { usePublishedStore } from "@/stores/publishedStore";
 import { computed, type Ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { t } from "@/locales";
@@ -37,8 +36,7 @@ export function useProjectRender(
 ) {
   const overlays = useOverlayStore();
   const contributions = useContributionStore();
-  const images = useImageStore();
-  const projects = useProjectStore();
+  const images = usePublishedStore();
   return computed<ProjectRenderImage | null>(() => {
     const current = project.value;
     if (!current) return null;
@@ -49,9 +47,8 @@ export function useProjectRender(
     const pending = showPersonalRender.value
       ? contributions.getPendingRender(current.id)
       : undefined;
-    const renderId = projects.details.get(current.id)?.gallery?.renderId;
-    const published = renderId ? images.getRender(renderId) : undefined;
-    const render = pending ?? (published?.status === "approved" ? published : undefined);
+    const published = images.gallery.get(current.id)?.render;
+    const render = pending ?? published;
     if (render?.status !== "pending" && render?.status !== "approved") return null;
     return {
       kind: "render",
@@ -71,7 +68,6 @@ export function useProjectImages(
 ) {
   const i18n = useI18n();
   const overlays = useOverlayStore();
-  const projects = useProjectStore();
   const contributions = useContributionStore();
   const ui = useUiStore();
   const auth = useAuthStore();
@@ -100,7 +96,7 @@ export function useProjectImages(
       (image) =>
         image.kind === "map" && image.projectId === current.id && image.status === "pending",
     );
-    const gallery = projects.details.get(current.id)?.gallery?.overlayIds ?? [];
+    const gallery = usePublishedStore().gallery.get(current.id)?.maps ?? [];
     const stored = new Set([...pending.map((image) => image.id), ...gallery]);
     const local = new Set([...overlays.draftIds.toReversed(), ...ui.overlayEditors]);
     const images: MapImage[] = [];

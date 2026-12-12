@@ -10,7 +10,7 @@ import {
   mobileAwareFlyToBounds,
   MOBILE_CONTENT_TOP_INSET,
 } from "@/services/core/mapNavigation";
-import { buildShapeBounds } from "@/utils/cornersBounds";
+import { LngLatBounds } from "maplibre-gl";
 import {
   onMapReady,
   getMapOrNull,
@@ -40,7 +40,7 @@ export async function handleProjectDeepLink(
   const focus = useFocusStore();
   let ownsNavigation = focus.beginNavigation();
   function isCurrent(): boolean {
-    return !signal.aborted && ownsNavigation() && session.isCurrent();
+    return !signal.aborted && ownsNavigation() && !session.signal.aborted;
   }
 
   // Reserve the read before the request so a later lookup by ID can supersede its gallery.
@@ -60,7 +60,7 @@ export async function handleProjectDeepLink(
     // dev server, where nothing is injected, it falls back to the animated move.
     const instant = bootedFromDeeplinkView.value;
     const camera = { mobileTopInset: MOBILE_CONTENT_TOP_INSET, instant };
-    const shapeBounds = buildShapeBounds(project.geometry);
+    const shapeBounds = project.bounds && new LngLatBounds(project.bounds);
     focus.selectProject(project.id);
     ownsNavigation = focus.beginNavigation();
     const selection = focus.selection;

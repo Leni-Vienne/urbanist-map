@@ -306,6 +306,7 @@ import {
   type OpenOsmWay,
   type SavedOsmDraft,
 } from "@/services/shape/savedOsmDraft";
+import { usePublishedStore } from "@/stores/publishedStore";
 import { refreshProjectTiles } from "@/services/map/tiles/layers";
 import { getOsmEditTarget } from "@/services/project/osmEditTarget";
 import { onMapReady, onStyleSwitch, type StyleSwitchPhase } from "@/services/core/map";
@@ -1034,6 +1035,7 @@ async function finishPublication(result: Extract<PublishResult, { status: "publi
   if (projectId || sync === "removed") {
     feed.invalidateLatestContributions();
     refreshProjectTiles();
+    void usePublishedStore().refresh();
   }
   if (projectId) await useProjectStore().loadProjectDetail(projectId, true);
   if (lifecycle.signal.aborted) return;

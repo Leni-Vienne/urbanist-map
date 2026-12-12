@@ -1,97 +1,53 @@
 import { buildOwnOverlayProposal } from "@shared/overlayProposal";
-import { trpc } from "@/client";
+import { trpc, type RouterOutput } from "@/client";
 import { t } from "@/locales";
 import { loadOrNull } from "@/services/core/errorHandling";
 import { toastError } from "@/services/core/toast";
 import { useAuthStore } from "@/stores/authStore";
-import { useImageStore } from "@/stores/imageStore";
-import { useProjectStore } from "@/stores/projectStore";
-
 import { defineStore, acceptHMRUpdate } from "pinia";
-import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from "vue";
-import type { ContributionImageEntry, OwnRequest } from "@/types/index";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { usePublishedStore } from "./publishedStore";
+import type { ContributionImageEntry } from "@/types/index";
 
-type RequestSnapshot = {
-  order: number;
-  version?: number;
-  requests: OwnRequest[];
-  proposal: ReturnType<typeof buildOwnOverlayProposal>;
-};
-
-type Membership = ContributionImageEntry["lastReview"];
+type Contributions = RouterOutput["project"]["getUsersContributions"];
 
 export const useContributionStore = defineStore("contribution", () => {
   const authStore = useAuthStore();
-  const images = useImageStore();
-  const ownRequests = shallowReactive(new Map<string, RequestSnapshot>());
-  let requestOrder = 0;
-  let contributionSnapshotOrder = 0;
-  const proposedPlacementIds = computed(() => {
-    const ids: string[] = [];
-    for (const [id, snapshot] of ownRequests) if (snapshot.proposal?.corners) ids.push(id);
-    return ids;
+  const published = usePublishedStore();
+  const images = shallowRef<Contributions["imagesById"]>({});
+  const projects = shallowRef<Contributions["projectsById"]>({});
+  const entries = computed(() => Object.values(images.value));
+
+  function getOwnRequestsForImage(id: string) {
+    const image = images.value[id];
+    return image?.kind === "map" ? image.requests : undefined;
+  }
+
+  const proposals = computed(() => {
+    const result = new Map<string, ReturnType<typeof buildOwnOverlayProposal>>();
+    for (const image of entries.value) {
+      if (image.kind !== "map") continue;
+      const proposal = buildOwnOverlayProposal(
+        image.requests.filter((r) => r.status === "pending"),
+      );
+      if (proposal) result.set(image.id, proposal);
+    }
+    return result;
   });
 
-  function getOwnProposal(id: string) {
-    return ownRequests.get(id)?.proposal;
-  }
-
-  function getOwnRequestsForImage(id: string): OwnRequest[] | undefined {
-    return ownRequests.get(id)?.requests;
-  }
-
-  function beginOwnRequestRead(): number {
-    return ++requestOrder;
-  }
-
-  function applyOwnRequests(
-    id: string,
-    requests: OwnRequest[],
-    order = beginOwnRequestRead(),
-    version = images.getImage(id)?.version,
-  ): void {
-    if (order < Math.max(ownRequests.get(id)?.order ?? 0, contributionSnapshotOrder)) return;
-    const proposal = buildOwnOverlayProposal(
-      requests.filter((request) => request.status === "pending"),
-    );
-    ownRequests.set(id, { order, version, requests, proposal });
-  }
-
-  function finishContributionSnapshot(ids: ReadonlySet<string>, order: number): void {
-    contributionSnapshotOrder = order;
-    for (const [id, snapshot] of ownRequests) {
-      if (!ids.has(id) && snapshot.order <= order) ownRequests.delete(id);
-    }
-  }
-
-  function removeOwnRequests(ids: string[]): void {
+  function removeOwnRequests(ids: string[]) {
+    invalidateRequests();
     const removed = new Set(ids);
-    const order = beginOwnRequestRead();
-    for (const [imageId, { requests, version }] of ownRequests) {
-      const remaining = requests.filter((request) => !removed.has(request.id));
-      if (remaining.length !== requests.length)
-        applyOwnRequests(imageId, remaining, order, version);
-    }
+    images.value = Object.fromEntries(
+      entries.value.map((image) => [
+        image.id,
+        image.kind === "map"
+          ? { ...image, requests: image.requests.filter((request) => !removed.has(request.id)) }
+          : image,
+      ]),
+    );
   }
 
-  const membership = shallowRef(new Map<string, Membership>());
-  const entries = computed(() =>
-    [...membership.value].flatMap(([id, lastReview]) => {
-      const image = images.getImage(id);
-      return image ? [{ ...image, lastReview }] : [];
-    }),
-  );
-  const mapOverlayIds = computed(() =>
-    entries.value
-      .flatMap((image) => {
-        if (image.kind !== "map" || !image.corners || !image.createdAt) return [];
-        const ownPending = image.authorId === authStore.user?.id && image.status === "pending";
-        const hasRequests = (getOwnRequestsForImage(image.id)?.length ?? 0) > 0;
-        return ownPending || hasRequests ? [{ id: image.id, createdAt: image.createdAt }] : [];
-      })
-      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((image) => image.id),
-  );
   const activeRequest = shallowRef<AbortController | null>(null);
   const loading = computed(() => activeRequest.value !== null);
   const loaded = ref(false);
@@ -102,46 +58,30 @@ export const useContributionStore = defineStore("contribution", () => {
         image.kind === "render" &&
         image.projectId === projectId &&
         image.status === "pending" &&
+        !published.byId.has(image.id) &&
         image.authorId === authStore.user?.id,
     );
   }
 
-  function applyRows(
-    updates: Record<string, ContributionImageEntry | null>,
-    order: number,
-    next: Map<string, Membership>,
-  ): Map<string, Membership> {
-    for (const [id, entry] of Object.entries(updates)) {
-      if (!entry) {
-        applyOwnRequests(id, [], order);
-        next.delete(id);
-        continue;
-      }
-      const { lastReview, ...image } = entry;
-      if (image.kind === "map") {
-        const { requests, ...row } = image;
-        images.ingest(row);
-        applyOwnRequests(id, requests, order, image.version);
-      } else images.ingest(image);
-      next.set(id, lastReview);
-    }
-    return next;
-  }
-
+  let pending: Promise<void> | undefined;
   function invalidateRequests(): void {
+    pending = undefined;
     activeRequest.value?.abort();
     activeRequest.value = null;
   }
 
-  async function refresh(): Promise<void> {
-    const projectStore = useProjectStore();
+  function refresh() {
+    invalidateRequests();
+    pending = readContributions();
+    return pending;
+  }
+
+  async function readContributions(): Promise<void> {
     const session = authStore.currentSession();
     if (!session.userId) return;
 
-    invalidateRequests();
     const request = new AbortController();
     activeRequest.value = request;
-    const order = beginOwnRequestRead();
     try {
       const result = await loadOrNull(
         () => trpc.project.getUsersContributions.query(undefined, { signal: request.signal }),
@@ -152,27 +92,31 @@ export const useContributionStore = defineStore("contribution", () => {
         toastError(t("contribute.loadContributionsError"));
         return;
       }
-      for (const project of Object.values(result.projectsById)) {
-        projectStore.upsertProjectSummary(project);
-      }
-      const next = applyRows(result.imagesById, order, new Map());
-      finishContributionSnapshot(new Set(next.keys()), order);
-      membership.value = next;
+      projects.value = result.projectsById;
+      images.value = result.imagesById;
       loaded.value = true;
     } finally {
-      if (activeRequest.value === request) activeRequest.value = null;
+      if (activeRequest.value === request) {
+        activeRequest.value = null;
+        pending = undefined;
+      }
     }
   }
 
   function applyImageUpdates(updates: Record<string, ContributionImageEntry | null>): void {
     invalidateRequests();
-    membership.value = applyRows(updates, beginOwnRequestRead(), new Map(membership.value));
+    const next = { ...images.value };
+    for (const [id, image] of Object.entries(updates)) {
+      if (image) next[id] = image;
+      else Reflect.deleteProperty(next, id);
+    }
+    images.value = next;
   }
 
   function clearAllState(): void {
     invalidateRequests();
-    ownRequests.clear();
-    membership.value = new Map();
+    images.value = {};
+    projects.value = {};
     loaded.value = false;
   }
 
@@ -180,21 +124,18 @@ export const useContributionStore = defineStore("contribution", () => {
   onScopeDispose(clearAllState);
 
   return {
+    images,
     entries,
-    hasDetail: (id: string, version: number) => ownRequests.get(id)?.version === version,
-    proposedPlacementIds,
-    getOwnProposal,
+    projects,
+    getOwnProposal: (id: string) => proposals.value.get(id),
     getOwnRequestsForImage,
-    applyOwnRequests,
-    beginOwnRequestRead,
-    finishContributionSnapshot,
     removeOwnRequests,
-    mapOverlayIds,
     loading,
     loaded,
     getPendingRender,
     applyImageUpdates,
     refresh,
+    ensureLoaded: () => pending ?? (loaded.value ? Promise.resolve() : refresh()),
     invalidateRequests,
     clearAllState,
   };

@@ -1,7 +1,6 @@
 import { publicProcedure, router, TRPCError } from "../trpc";
 import { z } from "zod";
 import { db } from "../database";
-import { overlayCornersJsonSql } from "../db/geometry";
 import { overlays, projects } from "../db/schema";
 import { sql, eq, and, or, desc, type SQL } from "drizzle-orm";
 import { mapImageCaption, PROJECT_BOUNDS, PROJECT_COORDINATES, textArray } from "../db/helpers";
@@ -254,11 +253,6 @@ export function buildFeedQuery(input: FeedPageInput) {
         id: overlays.id,
         filename: overlays.filename,
         kind: overlays.kind,
-        caption: overlays.caption,
-        version: overlays.version,
-        corners: sql<{ lat: number; lng: number }[] | null>`
-          CASE WHEN ${overlays.kind} = 'map' THEN ${overlayCornersJsonSql(overlays.corners)} END
-        `.as("image_corners"),
       },
     })
     .from(page)
@@ -287,9 +281,7 @@ function mapContribution(row: Awaited<ReturnType<typeof buildFeedQuery>>[number]
   if (!image) return { ...common, type: "project" as const, id: projectId, filename: null };
   const { id, filename, kind } = image;
   const item = { ...common, type: "overlay" as const, id, filename };
-  return kind === "map"
-    ? { ...item, kind, corners: image.corners, caption: image.caption, version: image.version }
-    : { ...item, kind };
+  return { ...item, kind };
 }
 
 type FeedPage = {

@@ -67,20 +67,20 @@ export const approvalProcedures = {
               overlay.authorId,
               input.rejectionReason,
             );
-            return { overlay, before: null, replaced: [] };
+            return { overlay, before: null, retiredIds: [input.id] };
           }
           const before = await captureProjectMapState(tx, [overlay.projectId]);
-          const replaced = await retirePreviousImages(tx, overlay, input.id, ctx.user.id);
+          const retiredIds = await retirePreviousImages(tx, overlay, input.id, ctx.user.id);
           await approveOverlay(tx, input.id, input.expectedVersion, overlay.authorId);
 
-          return { overlay, before, replaced };
+          return { overlay, before, retiredIds };
         });
 
         if (publishToR2) await removePublishedLocalCopies(approval.overlay.filename);
 
         if (approval.before) await reconcileProjectChanges(approval.before);
 
-        return { success: true as const, replaced: approval.replaced };
+        return { success: true as const, retiredIds: approval.retiredIds };
       } catch (error) {
         if (error instanceof ModerationConflictError) {
           return { success: false as const };
@@ -183,19 +183,9 @@ async function retirePreviousImages(
         originalId ? eq(overlays.id, originalId) : undefined,
       ),
     )
-    .returning({
-      id: overlays.id,
-      kind: overlays.kind,
-      status: overlays.status,
-      projectId: overlays.projectId,
-      filename: overlays.filename,
-      caption: overlays.caption,
-      version: overlays.version,
-      updatedAt: overlays.updatedAt,
-      createdAt: overlays.createdAt,
-      authorId: overlays.authorId,
-    });
-  if (!originalId) return replaced;
+    .returning({ id: overlays.id });
+  const retiredIds = replaced.map((row) => row.id);
+  if (!originalId) return retiredIds;
   if (replaced.length === 0) {
     throw new ModerationConflictError(
       "Original overlay is not an approved overlay from the same project",
@@ -228,11 +218,12 @@ async function retirePreviousImages(
         ne(overlays.id, newOverlayId),
       ),
     )
-    .returning({ authorId: overlays.authorId });
+    .returning({ id: overlays.id, authorId: overlays.authorId });
   for (const competing of competingReplacements) {
+    retiredIds.push(competing.id);
     await incrementRejectedCount(tx, competing.authorId);
   }
-  return replaced;
+  return retiredIds;
 }
 
 async function approveOverlay(

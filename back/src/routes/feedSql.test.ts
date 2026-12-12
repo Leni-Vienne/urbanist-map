@@ -15,8 +15,6 @@ type Row = {
   projectId: string;
   date: string;
   imageId: string | null;
-  imageVersion: number | null;
-  imageCorners: { lat: number; lng: number }[] | null;
   lat: number;
   lng: number;
   bounds: [number, number, number, number] | null;
@@ -79,8 +77,7 @@ describe.skipIf(!databaseUrl)("feed pagination in PostgreSQL", () => {
     const feed = buildFeedQuery(input).as("feed");
     return await database.execute<Row>(sql`${fixtures}
       SELECT ${feed.projectId} AS "projectId", ${feed.cursorDate} AS date,
-        ${feed.image.id} AS "imageId", ${feed.image.corners} AS "imageCorners",
-        ${feed.image.version} AS "imageVersion",
+        ${feed.image.id} AS "imageId",
         ${feed.boundaryPath} AS "boundaryPath",
         ${feed.lat}, ${feed.lng}, ${feed.bounds}
       FROM ${feed} ORDER BY ${desc(feed.updatedAt)}, ${desc(feed.projectId)}
@@ -116,20 +113,6 @@ describe.skipIf(!databaseUrl)("feed pagination in PostgreSQL", () => {
       expect(rows.filter((row) => row.imageId).map((row) => row.imageId)).toEqual([id(12), id(11)]);
     },
   );
-
-  test("only map-image rows carry the four placement corners in order", async () => {
-    const rows = await collect({ limit: 20 });
-    expect(rows.filter((row) => row.imageCorners !== null).map((row) => row.imageId)).toEqual([
-      id(11),
-    ]);
-    expect(rows.find((row) => row.imageId === id(11))?.imageCorners).toEqual([
-      { lng: 2, lat: 48 },
-      { lng: 2, lat: 48.01 },
-      { lng: 2.01, lat: 48.01 },
-      { lng: 2.01, lat: 48 },
-    ]);
-    expect(rows.find((row) => row.imageId === id(11))?.imageVersion).toBe(11);
-  });
 
   test("hydrates the boundary chain with the feed's localized names", async () => {
     const [withPath, withoutPath] = await collect({ limit: 20 });

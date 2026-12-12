@@ -1,12 +1,15 @@
 import { t } from "@/locales";
 import { mobileAwareFlyTo, mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import { useOverlayStore } from "@/stores/overlayStore";
-import type { MapImage, PublicPlacement } from "@/types/index";
+import type { MapImage } from "@/types/index";
 import { openOverlayDetail } from "@/services/overlay/selection";
 import { getMarker } from "@/services/overlay/mapLayers";
 import { getOverlayBounds } from "@/services/overlay/markers";
 import { toastError } from "@/services/core/toast";
 import { overlayMinZoom } from "@/constants/mapConstants";
+import { usePublishedStore } from "@/stores/publishedStore";
+import { useContributionStore } from "@/stores/contributionStore";
+import { displayedMapImage } from "./data";
 import { useAuthStore } from "@/stores/authStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -29,10 +32,14 @@ function zoomToOverlayBounds(overlay: MapImage): void {
   if (marker) mobileAwareFlyTo(marker.getLngLat(), 17);
 }
 
-async function ensureOverlayLoaded(overlayId: string): Promise<MapImage> {
-  const overlay = await useOverlayStore().loadOverlay(overlayId);
-  if (!overlay) throw new Error(t("submission.overlayUnavailable"));
-  return overlay;
+async function ensureOverlayLoaded(id: string): Promise<MapImage> {
+  const published = usePublishedStore();
+  if (!displayedMapImage(id)) {
+    await (published.ready ? published.refresh() : published.ensureLoaded());
+  }
+  const image = displayedMapImage(id);
+  if (!image) throw new Error(t("submission.overlayUnavailable"));
+  return image;
 }
 
 function isEditableImage(image: MapImage, action: "edit" | "replace"): boolean {
@@ -54,14 +61,28 @@ export async function editImage(id: string, action: "edit" | "replace" = "edit")
   }
   const focus = useFocusStore();
   const current = focus.beginNavigation();
-  let image: MapImage;
+  const session = useAuthStore().currentSession();
+  const contributions = useContributionStore();
   try {
-    image = await ensureOverlayLoaded(id);
+    const target = await ensureOverlayLoaded(id);
+    if (!current()) return;
+    if (target.status === "approved") {
+      await contributions.ensureLoaded();
+      if (!contributions.loaded) return;
+    }
   } catch (error) {
     if (current()) reportEditError(error);
     return;
   }
-  if (!current() || !ui.canEditImages || !isEditableImage(image, action)) return;
+  const image = useOverlayStore().getMapImage(id);
+  if (
+    !image ||
+    !session.isCurrent() ||
+    !current() ||
+    !ui.canEditImages ||
+    !isEditableImage(image, action)
+  )
+    return;
 
   try {
     if (ui.activeTab !== "contribute" && !ui.selectTab("contribute")) return;
@@ -121,11 +142,10 @@ export async function showOverlayOnMap(overlayId: string): Promise<void> {
   }
 }
 
-export function selectAndCenterOverlay(image: string | PublicPlacement): boolean {
+export function selectAndCenterOverlay(overlayId: string): boolean {
   if (!getMapOrNull()) return false;
-  openOverlayDetail(image);
-  const overlayId = typeof image === "string" ? image : image.id;
-  const overlay = useOverlayStore().getMapImage(overlayId);
+  openOverlayDetail(overlayId);
+  const overlay = displayedMapImage(overlayId);
   if (!overlay) return false;
   zoomToOverlayBounds(overlay);
   return true;

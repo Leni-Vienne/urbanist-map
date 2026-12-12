@@ -37,7 +37,6 @@ import {
   lastModifiedDateRange,
   showOnlyWithImages,
 } from "@/services/core/filters";
-import { syncOverlaysFromTiles } from "@/services/map/tiles/sync";
 import { toastError } from "@/services/core/toast";
 
 interface BoundingBox {
@@ -268,8 +267,6 @@ function refreshProjectFilters(): void {
   const mlMap = getMapOrNull();
   if (!mlMap) return;
   applyTagFiltersToVectorLayers(mlMap);
-  // querySourceFeatures bypasses setFilter, so resync overlay images explicitly.
-  syncOverlaysFromTiles();
 }
 
 /**

@@ -299,7 +299,7 @@ import { getOsmEditTarget } from "@/services/project/osmEditTarget";
 import { formatProjectDate, readProjectDates } from "@shared/projectDates";
 import { deriveSourceUrl, projectDescription } from "@shared/projectProperties";
 import { selectBoundaryLevels } from "@shared/types/boundary";
-import { buildShapeBounds } from "@/utils/cornersBounds";
+import { LngLatBounds } from "maplibre-gl";
 import { getProjectDisplayTitle } from "@/utils/projectDisplayName";
 import {
   formatProjectCapacity,
@@ -322,10 +322,9 @@ const authStore = useAuthStore();
 const focusStore = useFocusStore();
 const uiStore = useUiStore();
 const canContribute = computed(() => uiStore.activeTab === "contribute");
-const { project, gallery, loadStatus, retry } = useDetailProject();
+const { project, loadStatus, retry } = useDetailProject();
 const displayedProject = computed(() => {
-  const awaitingGallery = canContribute.value && loadStatus.value === "loading" && !gallery.value;
-  return loadStatus.value === "unavailable" || awaitingGallery ? undefined : project.value;
+  return loadStatus.value === "ready" ? project.value : undefined;
 });
 
 // Remove the server-rendered SEO summary once this panel can show the same project. CSS hides
@@ -554,8 +553,8 @@ watch(
 );
 
 function handleRecenter(): void {
-  const bounds = buildShapeBounds(displayedProject.value?.geometry);
-  if (bounds) mobileAwareFlyToBounds(bounds, { maxZoom: 17 });
+  const bounds = displayedProject.value?.bounds;
+  if (bounds) mobileAwareFlyToBounds(new LngLatBounds(bounds), { maxZoom: 17 });
 }
 
 function openCover(): void {

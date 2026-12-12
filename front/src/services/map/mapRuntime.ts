@@ -2,22 +2,14 @@
 // Application state (overlay store, focus, history, preferences) outlives any one map.
 import { effectScope, onScopeDispose, watch } from "vue";
 import { useAuthStore } from "@/stores/authStore";
-import { useOverlayStore } from "@/stores/overlayStore";
+import { usePublishedStore } from "@/stores/publishedStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { Map as MaplibreMap } from "maplibre-gl";
 import { mapRotationEnabled } from "@/services/core/settings";
 import { useContributionStore } from "@/stores/contributionStore";
 import { startBasemap } from "@/services/map/tiles/basemap";
-import { initVectorTileSync } from "@/services/map/tiles/sync";
-import {
-  renderPendingFootprints,
-  watchPendingFootprints,
-} from "@/services/map/tiles/pendingSources";
-import {
-  watchTileLayerState,
-  syncTileLayerState,
-  syncModeVectorFilters,
-} from "@/services/map/tiles/layers";
+
+import { watchTileLayerState, syncTileLayerState } from "@/services/map/tiles/layers";
 import { watchMapAreaOutline } from "@/services/map/mapAreaOutline";
 import {
   clearMapObjectRegistry,
@@ -59,11 +51,24 @@ export function startMapRuntime(target: MaplibreMap): () => void {
         renderLoop.stop();
         if (getMapOrNull() === target) {
           clearMapObjectRegistry();
-          // Viewport membership expires; selected data, drafts and mode sessions survive remounts.
-          useOverlayStore().replaceTileOverlays(new Map());
         }
       });
-      useOverlayStore().replaceTileOverlays(new Map());
+      const published = usePublishedStore();
+      void published.refresh();
+      const contributions = useContributionStore();
+      const refresh = () => {
+        if (document.hidden) return;
+        void published.refresh();
+        if (uiStore.contributionTabActive) void contributions.refresh();
+      };
+      if (typeof document !== "undefined") {
+        globalThis.addEventListener("online", refresh);
+        document.addEventListener("visibilitychange", refresh);
+        onScopeDispose(() => {
+          globalThis.removeEventListener("online", refresh);
+          document.removeEventListener("visibilitychange", refresh);
+        });
+      }
       watchRotationSetting(target);
       watch(
         () => authStore.user?.id,
@@ -75,40 +80,32 @@ export function startMapRuntime(target: MaplibreMap): () => void {
       );
       watch(
         [() => uiStore.mapMode, () => uiStore.contributionTabActive, () => authStore.user?.id],
-        ([mode, , userId], [previousMode, previousContributionTabActive, previousUserId]) => {
-          if (mode !== previousMode) syncModeVectorFilters();
-          if (mode !== "contributions") return;
-          const contributions = useContributionStore();
-          if (
-            contributions.loading ||
-            (userId === previousUserId && previousContributionTabActive && contributions.loaded)
-          )
-            return;
+        ([mode], [, wasContributing]) => {
+          if (mode !== "contributions" || contributions.loading) return;
+          if (contributions.loaded && (wasContributing || uiStore.editingOverlayId)) return;
           void contributions.refresh().catch((error: unknown) => {
             console.error("Contribution refresh failed", error);
           });
         },
         { immediate: true },
       );
-      watchPendingFootprints();
       watchTileLayerState();
       onScopeDispose(registerOverlayHistoryShortcuts());
       onScopeDispose(watchMapAreaOutline());
       onScopeDispose(installOverlayStyleSwitchHandling());
-      target.on("moveend", renderLoop.run);
+      target.on("move", renderLoop.run);
       onScopeDispose(() => {
-        target.off("moveend", renderLoop.run);
+        target.off("move", renderLoop.run);
       });
       onScopeDispose(
         onStyleSwitch((phase) => {
           if (phase === "after") {
-            renderPendingFootprints();
+            renderLoop.renderFootprints();
             syncTileLayerState();
             renderLoop.run();
           }
         }),
       );
-      onScopeDispose(initVectorTileSync(target));
       onScopeDispose(startBasemap(target));
     });
   } catch (error) {

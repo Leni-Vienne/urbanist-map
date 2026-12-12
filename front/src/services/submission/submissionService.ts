@@ -42,7 +42,7 @@ function validateSubmissionImages(draft: SubmissionDraft) {
       projectId: overlay.projectId,
       caption,
       corners: corners ?? [],
-      replacesOverlayId: overlay.replacesOverlayId ?? undefined,
+      replacesOverlayId: overlay.status === "draft" ? overlay.replacesOverlayId : undefined,
     });
     if (!result.success) {
       for (const error of getValidationErrors(result.error)) {

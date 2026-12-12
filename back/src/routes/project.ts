@@ -1,7 +1,7 @@
 import { publicProcedure, loggedInProcedure, router } from "../trpc";
 import * as z from "zod"; // Smaller bundle compared to 'import { z } from 'zod';
-import { projects, overlays, importSources, deletedProjects } from "../db/schema";
-import { eq, and, inArray, desc, type SQL } from "drizzle-orm";
+import { projects, importSources, deletedProjects } from "../db/schema";
+import { eq, and, inArray, type SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { db } from "../database";
 import {
@@ -12,7 +12,6 @@ import {
 } from "../db/helpers";
 import { boundaryPathSql } from "../db/projectLocation";
 import { getContributionImages } from "../services/contributions";
-import { overlayCornersJsonSql } from "../db/geometry";
 
 function requestLanguageCode(acceptLanguage: string | undefined): string {
   const language = acceptLanguage?.split(",")[0]?.split(";")[0]?.trim().split("-")[0];
@@ -32,50 +31,7 @@ async function getProjectDetail(condition: SQL) {
     .where(and(condition, publicProjectCondition()))
     .limit(1);
 
-  if (!project) return null;
-
-  return { ...project, ...(await getProjectImages(project.id)) };
-}
-
-async function getProjectImages(projectId: string) {
-  const [renderRows, mapOverlays] = await Promise.all([
-    db
-      .select({
-        id: overlays.id,
-        filename: overlays.filename,
-        status: overlays.status,
-        version: overlays.version,
-      })
-      .from(overlays)
-      .where(
-        and(
-          eq(overlays.projectId, projectId),
-          eq(overlays.kind, "render"),
-          eq(overlays.status, "approved"),
-        ),
-      )
-      .orderBy(desc(overlays.updatedAt), overlays.id)
-      .limit(1),
-    db
-      .select({
-        id: overlays.id,
-        filename: overlays.filename,
-        caption: overlays.caption,
-        version: overlays.version,
-        corners: overlayCornersJsonSql(overlays.corners),
-      })
-      .from(overlays)
-      .where(
-        and(
-          eq(overlays.projectId, projectId),
-          eq(overlays.kind, "map"),
-          eq(overlays.status, "approved"),
-        ),
-      )
-      .orderBy(overlays.createdAt, overlays.id),
-  ]);
-
-  return { render: renderRows[0] ?? null, mapOverlays };
+  return project ?? null;
 }
 
 export const projectRouter = router({

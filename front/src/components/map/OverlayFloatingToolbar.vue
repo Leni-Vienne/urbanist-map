@@ -104,7 +104,7 @@
 import { ref, shallowRef, computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 import type { Map as MaplibreMap } from "maplibre-gl";
 import { useI18n } from "vue-i18n";
-import { displayedCaption } from "@/services/overlay/data";
+import { displayedCaption, displayedMapImage } from "@/services/overlay/data";
 import Crop from "@lucide/vue/dist/esm/icons/crop.mjs";
 
 import { useOverlayStore } from "@/stores/overlayStore";
@@ -132,7 +132,7 @@ const overlayStore = useOverlayStore();
 const uiStore = useUiStore();
 const submissionStore = useSubmissionStore();
 const { overlayId } = defineProps<{ overlayId: string }>();
-const selectedOverlay = computed(() => overlayStore.getMapImage(overlayId));
+const selectedOverlay = computed(() => displayedMapImage(overlayId));
 const canEditPlacement = computed(
   () => uiStore.editingOverlayId === overlayId && !overlayStore.showsApproved(overlayId),
 );

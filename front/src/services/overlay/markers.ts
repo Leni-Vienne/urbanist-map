@@ -4,7 +4,7 @@ import type { LngLatBounds } from "maplibre-gl";
 import { getMap } from "@/services/core/map";
 import { createOverlayMarkerElement, updateOverlayMarkerColor } from "@/services/core/markersSvg";
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
-import { useOverlayStore } from "@/stores/overlayStore";
+import { displayedMapImage, resolveOverlayCorners } from "@/services/overlay/data";
 import { useUiStore } from "@/stores/uiStore";
 import type { MapImage, MarkerColor } from "@/types/index";
 import { t } from "@/locales";
@@ -16,7 +16,6 @@ import {
   fitsOverlaySizeLimit,
   type Quad,
 } from "@shared/overlayValidation";
-import { resolveOverlayCorners } from "@/services/overlay/data";
 import { hasOpenChangeRequest, showsSuggestedState } from "@/services/overlay/positionState";
 import { isOverlayUnsaved } from "@/services/overlay/unsavedState";
 import { buildLngLatBounds } from "@/utils/cornersBounds";
@@ -49,11 +48,10 @@ export function createOverlayMarker(overlay: MapImage): void {
   );
   element.addEventListener("mouseleave", () => focus.setHoverTarget(null));
 
-  const overlays = useOverlayStore();
   const ui = useUiStore();
   const id = overlay.id;
   const stop = watchEffect(() => {
-    const current = overlays.getMapImage(id);
+    const current = displayedMapImage(id);
     if (!current) return;
     const { color, title } = markerAppearance(current, ui.mapMode === "moderation");
     updateOverlayMarkerColor(marker, color);
@@ -67,8 +65,7 @@ export function createOverlayMarker(overlay: MapImage): void {
 // skip on degenerate bounds.
 function onMarkerClick(overlayId: string): void {
   if (useUiStore().osmEditorOpen) return;
-  const overlayStore = useOverlayStore();
-  const overlayObject = overlayStore.getMapImage(overlayId);
+  const overlayObject = displayedMapImage(overlayId);
   if (!overlayObject) return;
 
   // Second click on the selected marker deselects.
@@ -100,7 +97,7 @@ function markerAppearance(
 ): { color: MarkerColor; title: string } {
   const { status } = image;
   const modified = !moderating && isOverlayUnsaved(image);
-  const replacement = Boolean(image.replacesOverlayId);
+  const replacement = Boolean("replacesOverlayId" in image && image.replacesOverlayId);
   const request = hasOpenChangeRequest(image);
   const suggested = request && showsSuggestedState(image);
   const corners = moderating ? null : resolveOverlayCorners(image);
@@ -117,14 +114,15 @@ function markerAppearance(
 }
 
 function markerTitle(
-  { status, replacesOverlayId }: MapImage,
+  image: MapImage,
   modified: boolean,
   request: boolean,
   suggested: boolean,
 ): string {
   let label: string;
   let modifier = "";
-  if (replacesOverlayId && status !== "approved")
+  const { status } = image;
+  if (status !== "approved" && image.replacesOverlayId)
     label = t("markerTooltip.status.replacementOverlay");
   else if (status === "pending" || status === "approved") {
     label = status === "pending" ? t("markerTooltip.status.pendingApproval") : t("common.approved");

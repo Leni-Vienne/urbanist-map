@@ -64,7 +64,20 @@ export const PROJECT_BOUNDS = sql<
   ] END
 `.as("bounds");
 
-// Project fields returned to frontend project consumers.
+export const PROJECT_PREVIEW = {
+  id: projects.id,
+  name: projects.name,
+  timelineStatus: projects.timelineStatus,
+  tags: projects.tags,
+  geometrySizeM: projects.geometrySizeM,
+  lastModifiedMs:
+    sql<number>`extract(epoch from coalesce(${projects.externalLastModified}, ${projects.updatedAt})) * 1000`.mapWith(
+      Number,
+    ),
+  externalProperties: sql<{
+    construction: string | null;
+  }>`json_build_object('construction', ${projects.externalProperties}->>'construction')`,
+};
 export const PROJECT_COLUMNS = {
   id: projects.id,
   name: projects.name,
@@ -76,14 +89,22 @@ export const PROJECT_COLUMNS = {
   tags: projects.tags,
   createdAt: projects.createdAt,
   updatedAt: projects.updatedAt,
-  geometry: sql<GeoJSON.GeometryCollection>`ST_AsGeoJSON(${projects.geometry})::json`,
+  // Camera framing excludes standalone points even on a mixed project.
+  bounds: sql<[number, number, number, number] | null>`(
+    SELECT CASE WHEN count(*) > 0 THEN ARRAY[
+      min(ST_XMin(part)), min(ST_YMin(part)), max(ST_XMax(part)), max(ST_YMax(part))
+    ] END
+    FROM ST_Dump(${projects.geometry}) AS d(path, part)
+    WHERE ST_Dimension(part) > 0 AND NOT ST_IsEmpty(part)
+  )`,
+  hasLines: sql<boolean>`NOT ST_IsEmpty(ST_CollectionExtract(${projects.geometry}, 2))`,
   geometrySizeM: projects.geometrySizeM,
 } as const;
 
 export function buildProjectWithLocationQuery(database: DatabaseExecutor, requestLanguage: string) {
   return database
     .select({
-      ...PROJECT_COLUMNS,
+      ...PROJECT_PREVIEW,
       boundaryPath: boundaryPathSql(requestLanguage),
     })
     .from(projects);
@@ -122,19 +143,6 @@ export function addConflictFlags<T extends ConflictableChange>(
     const key = `${change.entityType}:${change.entityId}:${change.fieldName}`;
     return { ...change, hasConflict: (conflictMap.get(key) ?? 0) > 1 };
   });
-}
-
-// Type for user context from tRPC (can be undefined or null)
-type UserContext =
-  | {
-      id: string;
-    }
-  | undefined
-  | null;
-
-export function buildOverlayVisibilityCondition(user: UserContext): SQL {
-  if (!user) return eq(overlays.status, "approved");
-  return sql`(${overlays.status} = 'approved' OR (${overlays.authorId} = ${user.id} AND ${overlays.status} = 'pending'))`;
 }
 
 // Blocked if banned OR reported by >= threshold distinct moderators.

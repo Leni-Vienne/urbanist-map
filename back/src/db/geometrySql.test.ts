@@ -28,7 +28,7 @@ describe.skipIf(!databaseUrl)("geometry and map bounds in PostGIS", () => {
     await client?.close();
   });
 
-  test("keeps approved image layers without emitting a retired project's shape or dot", async () => {
+  test("keeps approved render pins without emitting a retired project's shape or dot", async () => {
     if (!client) throw new Error("Database not initialized");
     const tileSql = await Bun.file(new URL("../routes/tiles.sql", import.meta.url)).text();
     const sources = tileSql.replace(
@@ -53,7 +53,7 @@ describe.skipIf(!databaseUrl)("geometry and map bounds in PostGIS", () => {
       tiles +
       `
       SELECT (SELECT tile FROM shapes) AS shapes, (SELECT tile FROM points) AS points,
-        (SELECT tile FROM footprints) AS footprints, (SELECT tile FROM retired_renders) AS renders
+        (SELECT tile FROM retired_renders) AS renders
     `;
     const decoder = new TextDecoder();
     for (const [minimumSize, projectLayer] of [
@@ -70,8 +70,6 @@ describe.skipIf(!databaseUrl)("geometry and map bounds in PostGIS", () => {
       expect(decoder.decode(row[projectLayer])).toContain("indexed-park");
       expect(decoder.decode(row.shapes)).not.toContain("retired-park");
       expect(decoder.decode(row.points)).not.toContain("retired-park");
-      expect(decoder.decode(row.footprints)).toContain("map.webp");
-      expect(decoder.decode(row.footprints)).not.toContain("pending.webp");
       expect(decoder.decode(row.renders)).toContain("render.webp");
     }
   });
@@ -143,16 +141,10 @@ describe.skipIf(!databaseUrl)("geometry and map bounds in PostGIS", () => {
     expect(row?.size).toBeLessThan(112);
   });
 
-  test("captures shape, marker and distant approved footprint separately", async () => {
+  test("only project shapes and markers need tile invalidation", async () => {
     if (!database) throw new Error("Database not initialized");
     const testDatabase = database;
     const id = "11111111-1111-4111-8111-111111111111";
-    const footprint = overlayGeometryValues([
-      { lat: 40, lng: 20 },
-      { lat: 40, lng: 21 },
-      { lat: 41, lng: 21 },
-      { lat: 41, lng: 20 },
-    ]);
     const state = await captureProjectMapState(
       {
         execute<Row extends Record<string, unknown>>(query: SQLWrapper | string) {
@@ -163,11 +155,6 @@ describe.skipIf(!databaseUrl)("geometry and map bounds in PostGIS", () => {
             SELECT ${id}::uuid AS id,
               ST_SetSRID(ST_MakeLine(ST_MakePoint(2, 40), ST_MakePoint(3, 41)), 4326) AS geometry,
               ST_SetSRID(ST_MakePoint(4, 42), 4326) AS center_coordinate
-          ), overlays AS (
-            SELECT ${id}::uuid AS project_id, ${footprint.corners} AS corners,
-              'approved' AS status, 'map' AS kind
-            UNION ALL
-            SELECT ${id}::uuid, ST_SetSRID(ST_MakePoint(99, 80), 4326), 'pending', 'map'
           )
           SELECT * FROM (${query.getSQL()}) captured
         `);
@@ -176,9 +163,8 @@ describe.skipIf(!databaseUrl)("geometry and map bounds in PostGIS", () => {
       [id, id],
     );
     expect(state.projectIds).toEqual([id]);
-    expect(state.bounds).toHaveLength(3);
+    expect(state.bounds).toHaveLength(2);
     expect(state.bounds).toContainEqual({ minLng: 2, minLat: 40, maxLng: 3, maxLat: 41 });
     expect(state.bounds).toContainEqual({ minLng: 4, minLat: 42, maxLng: 4, maxLat: 42 });
-    expect(state.bounds).toContainEqual({ minLng: 20, minLat: 40, maxLng: 21, maxLat: 41 });
   });
 });

@@ -92,49 +92,6 @@ shapes AS (
                AND NULLIF(BTRIM(p.name), '') IS NULL)
   ) q
 ),
-footprints AS (
-  -- Generate the 'overlay-footprints' vector tile layer showing the bounding box of georeferenced images.
-  -- Emitted from z12 so mobile clients have footprint geometry to render and hit-test. Desktop clients keep a
-  -- z13 layer minzoom, so they ignore the extra z12 data.
-  SELECT ST_AsMVT(q, 'overlay-footprints', 4096, 'mvt_geom') AS tile
-  FROM (
-    SELECT
-      ST_AsMVTGeom(
-        ST_Transform(o.corners, 3857),
-        te.bounds,
-        4096, 64, true
-      ) AS mvt_geom,
-      o.id,
-      o.filename,
-      o.caption,
-      o.version AS overlay_version,
-      o.project_id,
-      NULLIF(BTRIM(p.name), '') AS name,
-      p.construction,
-      array_to_json(COALESCE(p.tags, ARRAY[]::text[]))::text AS tags,
-      COALESCE(p.tags[1], '') AS first_tag,
-      p.timeline_status,
-      ROUND(p.geometry_size_m)::int AS geometry_size_m,
-      -- Used to filter footprints (and their rendered images) by last modified date.
-      EXTRACT(EPOCH FROM COALESCE(p.external_last_modified, p.updated_at))::bigint AS last_modified_s,
-      -- Extract the four individual corner latitude and longitude coordinates for rendering the overlay map image on the client
-      ST_Y(ST_PointN(ST_ExteriorRing(o.corners), 1)) AS c0_lat,
-      ST_X(ST_PointN(ST_ExteriorRing(o.corners), 1)) AS c0_lng,
-      ST_Y(ST_PointN(ST_ExteriorRing(o.corners), 2)) AS c1_lat,
-      ST_X(ST_PointN(ST_ExteriorRing(o.corners), 2)) AS c1_lng,
-      ST_Y(ST_PointN(ST_ExteriorRing(o.corners), 3)) AS c2_lat,
-      ST_X(ST_PointN(ST_ExteriorRing(o.corners), 3)) AS c2_lng,
-      ST_Y(ST_PointN(ST_ExteriorRing(o.corners), 4)) AS c3_lat,
-      ST_X(ST_PointN(ST_ExteriorRing(o.corners), 4)) AS c3_lng
-    FROM overlays o
-    JOIN project_tile_data p ON p.id = o.project_id,
-    tile_env te
-    WHERE $1 >= 12
-      AND o.status = 'approved'
-      AND o.kind = 'map'
-      AND o.corners && te.bounds_4326
-  ) q
-),
 retired_renders AS (
   SELECT ST_AsMVT(q, 'retired-render-pins', 4096, 'mvt_geom') AS tile
   FROM (
@@ -350,7 +307,6 @@ points AS (
       f.first_tag,
       f.timeline_status,
       f.cluster_has_image AS has_image,
-      EXISTS (SELECT 1 FROM overlays image WHERE image.project_id = f.id AND image.status = 'approved' AND image.kind = 'map') AS has_map_image,
       render.filename AS render_filename,
       f.is_named,
       f.cluster_has_untagged,
@@ -411,7 +367,6 @@ points AS (
 )
 SELECT (
   (SELECT tile FROM shapes) ||
-  (SELECT tile FROM footprints) ||
   (SELECT tile FROM retired_renders) ||
   (SELECT tile FROM points)
 ) AS tile;

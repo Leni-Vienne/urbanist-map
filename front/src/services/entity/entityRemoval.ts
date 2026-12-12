@@ -1,6 +1,5 @@
 import { useContributionStore } from "@/stores/contributionStore";
 import { useAuthStore } from "@/stores/authStore";
-import { useImageStore } from "@/stores/imageStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
@@ -11,7 +10,7 @@ import { trpc } from "@/client";
 import { t } from "@/locales";
 import { toastSuccess, toastError } from "@/services/core/toast";
 
-export function removeOverlayFromState(overlayId: string, deleted = false) {
+export function removeOverlayFromState(overlayId: string) {
   const overlayStore = useOverlayStore();
   useUiStore().closeOverlayEditor(overlayId);
 
@@ -21,7 +20,7 @@ export function removeOverlayFromState(overlayId: string, deleted = false) {
     focus.setSelectionTarget(projectId ? { kind: "project", projectId } : null);
   }
 
-  overlayStore.removeOverlay(overlayId, deleted);
+  overlayStore.removeOverlay(overlayId);
 }
 
 /**
@@ -37,7 +36,7 @@ export async function deleteOverlayDirect(
 
   const overlayStore = useOverlayStore();
   const local = overlayStore.getMapImage(overlayId)?.status === "draft";
-  if (!local && useImageStore().getImage(overlayId)?.status !== "pending") return false;
+  if (!local && useContributionStore().images[overlayId]?.status !== "pending") return false;
   const session = useAuthStore().currentSession();
 
   try {
@@ -47,7 +46,7 @@ export async function deleteOverlayDirect(
       useContributionStore().applyImageUpdates({ [overlayId]: null });
     }
 
-    removeOverlayFromState(overlayId, !local);
+    removeOverlayFromState(overlayId);
     if (!local) await useContributionStore().refresh();
 
     if (showToast) {

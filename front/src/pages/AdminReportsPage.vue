@@ -238,6 +238,7 @@
 import { computed, reactive, ref, onMounted, onScopeDispose } from "vue";
 import { useI18n } from "vue-i18n";
 import { toastSuccess, toastError } from "@/services/core/toast";
+import { usePublishedStore } from "@/stores/publishedStore";
 import { trpc, type RouterOutput } from "@/client";
 
 type ReportedUser = RouterOutput["moderation"]["getReportedUsers"][number];
@@ -326,6 +327,7 @@ async function confirmBan() {
       reason: dialog.reason.trim(),
       deleteContent: dialog.deleteContent,
     });
+    if (dialog.deleteContent) void usePublishedStore().refresh();
     if (lifetime.signal.aborted || banDialog.value !== dialog) return;
 
     toastSuccess(

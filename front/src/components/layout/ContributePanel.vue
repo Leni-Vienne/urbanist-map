@@ -128,7 +128,7 @@ function isViewOnly(image: ContributionImage) {
   );
 }
 function projectLabel(id: string) {
-  const project = projects.getProjectById(id);
+  const project = projects.getProjectById(id) ?? contributions.projects[id];
   return (
     project?.name?.trim() ||
     project?.boundaryPath?.[0]?.name ||

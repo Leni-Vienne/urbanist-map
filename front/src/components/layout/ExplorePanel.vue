@@ -228,8 +228,7 @@ import { isMobile } from "@/services/core/viewport";
 import { useScrollAnchor } from "@/composables/ui/useScrollAnchor";
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import type { LatestContribution } from "@/types/index";
-import { selectAndCenterOverlay } from "@/services/overlay/navigation";
-import { isValidQuad } from "@shared/overlayValidation";
+import { showOverlayOnMap } from "@/services/overlay/navigation";
 import { getMapOrNull } from "@/services/core/map";
 
 import { LngLatBounds, Marker } from "maplibre-gl";
@@ -342,7 +341,7 @@ function filterLabel(filter: ActiveFilter): string {
 function targetOf(contribution: LatestContribution): FocusTarget {
   const { projectId } = contribution;
   if (contribution.type === "overlay") {
-    if (contribution.kind === "map" && isValidQuad(contribution.corners))
+    if (contribution.kind === "map")
       return { kind: "overlay", overlayId: contribution.id, projectId };
     if (contribution.kind === "render") return { kind: "project", projectId, media: "render" };
   }
@@ -354,13 +353,8 @@ function handleContributionClick(contribution: LatestContribution) {
     clearContributionHover();
   }
 
-  if (
-    contribution.type === "overlay" &&
-    contribution.kind === "map" &&
-    isValidQuad(contribution.corners)
-  ) {
-    const { id, filename, projectId, caption, corners, version } = contribution;
-    selectAndCenterOverlay({ id, filename, projectId, caption, corners, version });
+  if (contribution.type === "overlay" && contribution.kind === "map") {
+    void showOverlayOnMap(contribution.id);
     return;
   }
   const media =
