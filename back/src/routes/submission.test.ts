@@ -2,6 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { Context } from "hono";
 import type { Transaction } from "../database";
+import type { Quad } from "@shared/overlayValidation";
 
 process.env.DATABASE_URL ??= "postgres://test:test@localhost:1/test";
 process.env.CORS_ORIGIN ??= "http://localhost";
@@ -26,7 +27,7 @@ test("renames a pending image whose upload and thumbnail are absent from local s
   };
   const filename = `123-${id.replaceAll("-", "")}.webp`;
   const caption = "New caption";
-  const corners = [
+  const corners: Quad = [
     { lat: 48.85, lng: 2.35 },
     { lat: 48.85, lng: 2.351 },
     { lat: 48.851, lng: 2.351 },

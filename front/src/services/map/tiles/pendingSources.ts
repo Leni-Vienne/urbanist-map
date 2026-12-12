@@ -3,7 +3,6 @@ import { getMapOrNull } from "@/services/core/map";
 import type { GeoJSONSource } from "maplibre-gl";
 import type { Project, OverlayObject } from "@/types/index";
 import { resolveOverlayCorners } from "@/services/overlay/data";
-import { isValidQuad } from "@/services/overlay/transform";
 import { useProjectStore } from "@/stores/projectStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -13,7 +12,7 @@ import { polygonFromCorners } from "@shared/geometry";
 
 function createOverlayFootprint(project: Project, overlay: OverlayObject): GeoJSON.Feature | null {
   const corners = resolveOverlayCorners(overlay);
-  if (!isValidQuad(corners)) return null;
+  if (!corners) return null;
   const construction = project.externalProperties?.construction;
   return {
     type: "Feature",

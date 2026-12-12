@@ -6,25 +6,17 @@ import { useModerationStore } from "@/stores/moderationStore";
 import { getMapOrNull } from "@/services/core/map";
 import { getOverlayBounds } from "@/services/overlay/markers";
 import { getRasterCorners } from "@/services/overlay/mapLayers";
-import { parseQuadValue } from "@/services/overlay/transform";
 import { openOverlayDetail } from "@/services/overlay/selection";
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
-import type { PendingChangeRequest } from "@/types/index";
-import { toastError, toastWarn } from "@/services/core/toast";
+import type { PositionChangeRequest } from "@/types/index";
+import { toastError } from "@/services/core/toast";
 
-export function previewGeometry(change: PendingChangeRequest, type: "old" | "new"): void {
+export function previewGeometry(change: PositionChangeRequest, type: "old" | "new"): void {
   if (useUiStore().mapMode !== "moderation" || !getMapOrNull()) return;
   const side = type === "old" ? "current" : "suggested";
   const moderation = useModerationStore();
 
-  if (change.fieldName !== "corners") return;
-
-  const value = type === "old" ? change.oldValue : change.newValue;
-  const corners = parseQuadValue(value);
-  if (!corners) {
-    toastWarn(t("overlay.invalidPosition"));
-    return;
-  }
+  const corners = type === "old" ? change.oldValue : change.newValue;
 
   const overlayId = change.entityId;
   const wasRendered = getRasterCorners(overlayId) !== null;

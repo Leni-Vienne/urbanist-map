@@ -1,15 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { projectValuesEqual } from "@shared/projectValues";
-import type { OverlayFieldName, SubmissionBatchInput } from "@shared/validation/schemas";
+import type { OverlayChange, SubmissionBatchInput } from "@shared/validation/schemas";
+import { isValidQuad } from "@shared/overlayValidation";
 import type { ApprovalStatus } from "../db/schema";
 
 type SubmittedOverlay = SubmissionBatchInput["overlays"][number];
 
-type ExistingOverlayValues = {
-  [Field in OverlayFieldName]: SubmittedOverlay[Field] | null;
-};
-
-export type ExistingSubmissionOverlay = ExistingOverlayValues & {
+export type ExistingSubmissionOverlay = {
+  caption: string | null;
+  corners: { lat: number; lng: number }[] | null;
   id: string;
   status: ApprovalStatus;
   authorId: string | null;
@@ -25,12 +24,7 @@ export interface SubmissionPolicyState {
   existingOverlays: Map<string, ExistingSubmissionOverlay>;
 }
 
-interface ClassifiedChange {
-  fieldName: OverlayFieldName;
-  oldValue: unknown;
-  newValue: unknown;
-  changeReason?: string;
-}
+type ClassifiedChange = OverlayChange & { changeReason?: string };
 
 export interface ClassifiedChangeRequest {
   entityType: "overlay";
@@ -59,10 +53,19 @@ function buildOverlayChangeRequest(
   requireChangedFields(overlay.changedFields, "approved overlay");
   const changes: ClassifiedChange[] = [];
   for (const fieldName of overlay.changedFields) {
-    const oldValue = fieldName === "caption" ? existing.caption : existing.corners;
-    const newValue = fieldName === "caption" ? (overlay.caption ?? null) : overlay.corners;
-    if (!projectValuesEqual(oldValue, newValue)) {
-      changes.push({ fieldName, oldValue, newValue, changeReason: reason });
+    if (fieldName === "caption") {
+      const newValue = overlay.caption ?? null;
+      if (newValue !== existing.caption)
+        changes.push({ fieldName, oldValue: existing.caption, newValue, changeReason: reason });
+    } else if (!projectValuesEqual(existing.corners, overlay.corners)) {
+      if (!isValidQuad(existing.corners))
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid published image position" });
+      changes.push({
+        fieldName,
+        oldValue: existing.corners,
+        newValue: overlay.corners,
+        changeReason: reason,
+      });
     }
   }
   requireChangedFields(changes, "approved overlay");

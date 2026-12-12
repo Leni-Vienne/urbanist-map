@@ -229,7 +229,7 @@ import { useScrollAnchor } from "@/composables/ui/useScrollAnchor";
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import type { LatestContribution } from "@/types/index";
 import { selectAndCenterOverlay } from "@/services/overlay/navigation";
-import { isValidQuad } from "@/services/overlay/transform";
+import { isValidQuad } from "@shared/overlayValidation";
 import { overlayWireToData } from "@/utils/typeFactories";
 import { getMapOrNull } from "@/services/core/map";
 

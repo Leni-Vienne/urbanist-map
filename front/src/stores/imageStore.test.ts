@@ -3,8 +3,9 @@ import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "./authStore";
 import { useImageStore } from "./imageStore";
 import type { PendingChangeRequest } from "@/types/index";
+import type { Quad } from "@shared/overlayValidation";
 
-const corners = [
+const corners: Quad = [
   { lat: 48, lng: 2 },
   { lat: 48, lng: 2.001 },
   { lat: 47.999, lng: 2.001 },
@@ -39,16 +40,15 @@ function overlay(id: string, version: number, caption: string) {
 
 function request(
   id: string,
-  fieldName: "caption" | "corners",
-  newValue: unknown,
+  ...[fieldName, newValue]: ["caption", string | null] | ["corners", Quad]
 ): PendingChangeRequest {
   return {
     id,
     entityId: "a",
     entityType: "overlay",
-    fieldName,
-    oldValue: null,
-    newValue,
+    ...(fieldName === "corners"
+      ? { fieldName, oldValue: corners, newValue }
+      : { fieldName, oldValue: null, newValue }),
     changeReason: null,
     status: "pending",
     requestedBy: "user-1",

@@ -1,6 +1,6 @@
 // Shared Zod validation schemas between frontend and backend
 import * as z from "zod";
-import { validateOverlaySize } from "../overlayValidation";
+import { fitsOverlaySizeLimit, overlayCornersSchema } from "../overlayValidation";
 
 // The upload endpoint names stored images `${timestamp}-${random}.${ext}`. A persisted
 // filename is later interpolated into filesystem paths (unlink, readdir) and served, so it
@@ -11,56 +11,36 @@ const uploadedFilenameSchema = z
   .max(255, "validation.filenameTooLong")
   .regex(/^[0-9]+-[a-z0-9]+\.[a-z0-9]+$/, "validation.filenameInvalid");
 
+const caption = z
+  .string()
+  .max(500, "validation.captionTooLong")
+  .nullable()
+  .transform((value) => (value === "" ? null : value));
+
 const overlayBaseSchema = z.object({
   id: z.uuid(),
   filename: uploadedFilenameSchema,
-  caption: z
-    .string()
-    .max(500, "validation.captionTooLong")
-    .nullable()
-    .transform((val) => (val === "" ? null : val))
-    .optional(),
-  projectId: z.uuid({ message: "validation.projectRequired" }),
+  caption: caption.optional(),
+  projectId: z.uuid({ error: "validation.projectRequired" }),
   replacesOverlayId: z.uuid().optional(),
-  corners: z
-    .array(
-      z.object({
-        lat: z
-          .number()
-          .min(-90, "validation.invalidLatitude")
-          .max(90, "validation.invalidLatitude"),
-        lng: z
-          .number()
-          .min(-180, "validation.invalidLongitude")
-          .max(180, "validation.invalidLongitude"),
-      }),
-    )
-    .length(4, "validation.cornersRequired"),
+  corners: overlayCornersSchema.refine(fitsOverlaySizeLimit, "validation.overlayTooLarge"),
 });
 
-// The 1km size ceiling, shared by the backend and client overlay schemas.
-function withOverlaySizeCheck<
-  Schema extends z.ZodType<{ corners: { lat: number; lng: number }[] }>,
->(schema: Schema) {
-  return schema.superRefine((data, ctx) => {
-    if (!validateOverlaySize(data.corners).isValid) {
-      ctx.addIssue({
-        code: "custom",
-        message: "validation.overlayTooLarge",
-        path: ["corners"],
-      });
-    }
-  });
-}
+export const overlayClientSchema = overlayBaseSchema.omit({ filename: true });
 
-// Client-side pre-upload check. A brand-new overlay has no filename yet
-export const overlayClientSchema = withOverlaySizeCheck(overlayBaseSchema.omit({ filename: true }));
+export const overlayChangeSchema = z.discriminatedUnion("fieldName", [
+  z.object({ fieldName: z.literal("caption"), oldValue: z.string().nullable(), newValue: caption }),
+  z.object({
+    fieldName: z.literal("corners"),
+    oldValue: overlayCornersSchema,
+    newValue: overlayBaseSchema.shape.corners,
+  }),
+]);
+export type OverlayChange = z.infer<typeof overlayChangeSchema>;
 
 export const overlayChangeFieldSchema = z.enum(["caption", "corners"]);
 
 export type OverlayFieldName = z.infer<typeof overlayChangeFieldSchema>;
-
-export type OverlayCorners = z.infer<typeof overlayBaseSchema.shape.corners>;
 
 function hasUniqueValues(values: readonly string[]): boolean {
   return new Set(values).size === values.length;
@@ -71,11 +51,9 @@ const changedOverlayFieldsSchema = z
   .max(overlayChangeFieldSchema.options.length)
   .refine(hasUniqueValues, "validation.fieldNameInvalid");
 
-const submittedOverlaySchema = withOverlaySizeCheck(
-  overlayBaseSchema
-    .extend({ kind: z.literal("map").optional(), changedFields: changedOverlayFieldsSchema })
-    .strict(),
-);
+const submittedOverlaySchema = overlayBaseSchema
+  .extend({ kind: z.literal("map").optional(), changedFields: changedOverlayFieldsSchema })
+  .strict();
 
 export const submissionBatchSchema = z
   .object({

@@ -16,6 +16,7 @@ import { throttle } from "@/utils/throttle";
 import { useOverlayStore } from "@/stores/overlayStore";
 import type { TileOverlayData, TileProperties } from "@/types/index";
 import { matchesProjectFilters, type FilterableProject } from "@/services/core/filters";
+import { isValidQuad } from "@shared/overlayValidation";
 
 interface DecodedFootprint {
   overlay: TileOverlayData | null;
@@ -48,11 +49,7 @@ function decodeFootprint(feat: maplibregl.GeoJSONFeature): DecodedFootprint {
     { lat: Number(props.c3_lat), lng: Number(props.c3_lng) },
   ];
 
-  if (
-    !id ||
-    !filename ||
-    corners.some((corner) => Number.isNaN(corner.lat) || Number.isNaN(corner.lng))
-  ) {
+  if (!id || !filename || !isValidQuad(corners)) {
     return { overlay: null, project };
   }
 

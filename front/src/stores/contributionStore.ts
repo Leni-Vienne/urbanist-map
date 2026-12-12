@@ -5,7 +5,6 @@ import { toastError } from "@/services/core/toast";
 import { useAuthStore } from "@/stores/authStore";
 import { useImageStore } from "@/stores/imageStore";
 import { useProjectStore } from "@/stores/projectStore";
-import { changeRequestsFromWire } from "@/services/changes/changeRequestData";
 
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
@@ -75,7 +74,7 @@ export const useContributionStore = defineStore("contribution", () => {
         } else {
           images.ingest({ ...metadata, placement: { corners: null, detail: false } });
         }
-        images.applyOwnRequests(id, changeRequestsFromWire(requests), order);
+        images.applyOwnRequests(id, requests, order);
       } else {
         images.ingest(image);
       }

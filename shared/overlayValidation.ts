@@ -1,6 +1,22 @@
-interface Corner {
-  lat: number;
-  lng: number;
+import * as z from "zod";
+
+// Keep stored footprints inside the editor's Web Mercator range.
+const corner = z.object({
+  lat: z
+    .number()
+    .min(-85.06, "validation.invalidLatitude")
+    .max(85.06, "validation.invalidLatitude"),
+  lng: z.number().min(-180, "validation.invalidLongitude").max(180, "validation.invalidLongitude"),
+});
+export const overlayCornersSchema = z.tuple(
+  [corner, corner, corner, corner],
+  "validation.cornersRequired",
+);
+type Corner = z.infer<typeof corner>;
+export type Quad<T = Corner> = [T, T, T, T];
+
+export function isValidQuad(value: unknown): value is Quad {
+  return Array.isArray(value) && overlayCornersSchema.safeParse(value).success;
 }
 
 // Maximum dimensions in meters
@@ -24,48 +40,20 @@ function calculateDistance(point1: Corner, point2: Corner): number {
   return R * c;
 }
 
-interface OverlaySizeValidationResult {
-  isValid: boolean;
+export function fitsOverlaySizeLimit([a, b, c, d]: Quad): boolean {
+  return (
+    calculateDistance(a, b) <= MAX_WIDTH_METERS &&
+    calculateDistance(d, c) <= MAX_WIDTH_METERS &&
+    calculateDistance(a, d) <= MAX_HEIGHT_METERS &&
+    calculateDistance(b, c) <= MAX_HEIGHT_METERS &&
+    calculateDistance(a, c) <= MAX_DIAGONAL_METERS &&
+    calculateDistance(b, d) <= MAX_DIAGONAL_METERS
+  );
 }
 
-// Validate overlay corner positions against maximum size constraints
-export function validateOverlaySize(corners: Corner[]): OverlaySizeValidationResult {
-  if (corners.length !== 4) {
-    return { isValid: false };
-  }
-
-  const [topLeft, topRight, bottomRight, bottomLeft] = corners;
-
-  /*oxlint-disable no-non-null-assertion*/
-  const topEdge = calculateDistance(topLeft!, topRight!);
-  const bottomEdge = calculateDistance(bottomLeft!, bottomRight!);
-  const leftEdge = calculateDistance(topLeft!, bottomLeft!);
-  const rightEdge = calculateDistance(topRight!, bottomRight!);
-
-  const diagonalTLBR = calculateDistance(topLeft!, bottomRight!);
-  const diagonalTRBL = calculateDistance(topRight!, bottomLeft!);
-  /*oxlint-enable no-non-null-assertion*/
-
-  const isValid =
-    topEdge <= MAX_WIDTH_METERS &&
-    bottomEdge <= MAX_WIDTH_METERS &&
-    leftEdge <= MAX_HEIGHT_METERS &&
-    rightEdge <= MAX_HEIGHT_METERS &&
-    diagonalTLBR <= MAX_DIAGONAL_METERS &&
-    diagonalTRBL <= MAX_DIAGONAL_METERS;
-
-  return { isValid };
-}
-
-export function calculateCentroidFromCorners(corners: Corner[]): Corner | null {
-  if (corners.length !== 4) {
-    return null;
-  }
-
+export function calculateCentroidFromCorners([a, b, c, d]: Quad): Corner {
   return {
-    //oxlint-disable-next-line no-non-null-assertion
-    lat: (corners[0]!.lat + corners[1]!.lat + corners[2]!.lat + corners[3]!.lat) / 4,
-    //oxlint-disable-next-line no-non-null-assertion
-    lng: (corners[0]!.lng + corners[1]!.lng + corners[2]!.lng + corners[3]!.lng) / 4,
+    lat: (a.lat + b.lat + c.lat + d.lat) / 4,
+    lng: (a.lng + b.lng + c.lng + d.lng) / 4,
   };
 }

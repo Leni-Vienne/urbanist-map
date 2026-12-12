@@ -85,16 +85,15 @@ function makeTileOverlay(
 
 function ownRequest(
   entityId: string,
-  fieldName: PendingChangeRequest["fieldName"],
-  newValue: PendingChangeRequest["newValue"],
+  ...[fieldName, newValue]: ["caption", string | null] | ["corners", Quad]
 ): PendingChangeRequest {
   return {
     id: `${entityId}-${fieldName}`,
     entityId,
     entityType: "overlay",
-    fieldName,
-    newValue,
-    oldValue: null,
+    ...(fieldName === "corners"
+      ? { fieldName, oldValue: makeTileOverlay(entityId).baselineCorners, newValue }
+      : { fieldName, oldValue: null, newValue }),
     changeReason: null,
     status: "pending",
     requestedBy: "user-1",
@@ -862,13 +861,23 @@ function moderationStateOwnership() {
       createdAt: new Date(0),
       hasConflict: false,
     } satisfies PendingChangeRequest;
+    const competing = {
+      ...change,
+      id: "competing",
+      requestedBy: "user-2",
+      newValue: "Alternative",
+    };
     store.setModerationData({
       overlaysById: { upload, edit, sibling },
-      changeRequests: [change],
+      changeRequests: [
+        change,
+        { ...change, id: "resolved", entityId: sibling.id, status: "rejected" },
+        competing,
+      ],
     });
     expect(store.reviewImages).toEqual([
       { image: upload, changes: [] },
-      { image: edit, changes: [change] },
+      { image: edit, changes: [change, competing] },
     ]);
   });
 }

@@ -23,6 +23,7 @@ describe("geometry writes", () => {
     { label: "one corner", value: [{ lat: 40, lng: 2 }] },
     { label: "NaN", value: Array.from({ length: 4 }, () => ({ lat: Number.NaN, lng: 2 })) },
     { label: "out of range", value: Array.from({ length: 4 }, () => ({ lat: 91, lng: 2 })) },
+    { label: "outside map", value: Array.from({ length: 4 }, () => ({ lat: 86, lng: 2 })) },
     { label: "string coordinate", value: Array.from({ length: 4 }, () => ({ lat: 40, lng: "2" })) },
   ])("rejects $label footprint before building SQL", ({ value }) => {
     expect(() => overlayGeometryValues(value)).toThrow();

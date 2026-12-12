@@ -6,12 +6,16 @@ import { createOverlayMarkerElement, updateOverlayMarkerColor } from "@/services
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
-import type { OverlayObject, MarkerColor, LatLng } from "@/types/index";
+import type { OverlayObject, MarkerColor } from "@/types/index";
 import { t } from "@/locales";
 import * as registry from "@/services/overlay/mapLayers";
 import { openOverlayDetail } from "@/services/overlay/selection";
 import { useFocusStore } from "@/stores/focusStore";
-import { calculateCentroidFromCorners, validateOverlaySize } from "@shared/overlayValidation";
+import {
+  calculateCentroidFromCorners,
+  fitsOverlaySizeLimit,
+  type Quad,
+} from "@shared/overlayValidation";
 import { resolveOverlayCorners } from "@/services/overlay/data";
 import { hasOpenChangeRequest, showsSuggestedState } from "@/services/overlay/positionState";
 import { isOverlayUnsaved } from "@/services/overlay/unsavedState";
@@ -27,7 +31,6 @@ export function createOverlayMarker(overlay: OverlayObject): void {
   if (!corners) return;
 
   const centroid = calculateCentroidFromCorners(corners);
-  if (!centroid) return;
 
   const element = createOverlayMarkerElement("grey");
 
@@ -106,7 +109,7 @@ function markerAppearance(
   const corners = moderating ? null : resolveOverlayCorners(image);
 
   let color: MarkerColor;
-  if (corners && !validateOverlaySize(corners).isValid) color = "red";
+  if (corners && !fitsOverlaySizeLimit(corners)) color = "red";
   else if (replacement && modified && (moderating || status !== "approved")) color = "purple";
   else if (suggested && !modified) color = "yellow";
   else if (!moderating && modified) color = "orange";
@@ -141,10 +144,10 @@ function markerTitle(
   return modifier ? `${label} (${modifier})` : label;
 }
 
-export function updateMarkerPosition(overlayId: string, corners: LatLng[]): void {
+export function updateMarkerPosition(overlayId: string, corners: Quad): void {
   const marker = registry.getMarker(overlayId);
   if (!marker) return;
 
   const centroid = calculateCentroidFromCorners(corners);
-  if (centroid) marker.setLngLat([centroid.lng, centroid.lat]);
+  marker.setLngLat([centroid.lng, centroid.lat]);
 }

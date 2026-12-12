@@ -8,12 +8,16 @@ import { t } from "@/locales";
 import { toastError } from "@/services/core/toast";
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
-import type { BackendOverlayData, Overlay, PendingChangeRequest } from "@/types/index";
-import { changeRequestsFromWire, groupImageRequests } from "@/services/changes/changeRequestData";
+import type {
+  BackendOverlayData,
+  Overlay,
+  PendingChangeRequest,
+  PositionChangeRequest,
+} from "@/types/index";
 import { trpc } from "@/client";
 
 type PreviewIntent = { changeId: string; side: "current" | "suggested" } | null;
-type PreviewState = { change: PendingChangeRequest; side: "current" | "suggested" } | null;
+type PreviewState = { change: PositionChangeRequest; side: "current" | "suggested" } | null;
 type MapSessionSnapshot = { mode: "moderation"; overlayIds: string[] };
 
 export const useModerationStore = defineStore("moderation", () => {
@@ -31,8 +35,8 @@ export const useModerationStore = defineStore("moderation", () => {
     if (uiStore.mapMode !== "moderation") return null;
     const overlayId = focusStore.selectedOverlayId;
     if (overlayId === null) return null;
-    const matchesSelection = (change: PendingChangeRequest) =>
-      change.entityId === overlayId && change.fieldName === "corners";
+    const matchesSelection = (change: PendingChangeRequest): change is PositionChangeRequest =>
+      change.entityId === overlayId && change.fieldName === "corners" && !change.invalid;
 
     const intent = previewIntent.value;
     const intended = changeRequests.value.find((change) => change.id === intent?.changeId);
@@ -46,9 +50,13 @@ export const useModerationStore = defineStore("moderation", () => {
   });
 
   const reviewImages = computed(() => {
-    const changesByImage = groupImageRequests(
-      changeRequests.value.filter((change) => change.status === "pending"),
-    );
+    const changesByImage = new Map<string, PendingChangeRequest[]>();
+    for (const change of changeRequests.value) {
+      if (change.status !== "pending") continue;
+      const changes = changesByImage.get(change.entityId);
+      if (changes) changes.push(change);
+      else changesByImage.set(change.entityId, [change]);
+    }
     return Object.values(overlaysById.value)
       .map((image) => ({ image, changes: changesByImage.get(image.id) ?? [] }))
       .filter(({ image, changes }) => image.status === "pending" || changes.length > 0);
@@ -117,8 +125,6 @@ export const useModerationStore = defineStore("moderation", () => {
 
       if (!isCurrentRequest()) return;
 
-      const parsedChanges = changeRequestsFromWire(response.changeRequests);
-
       const projectStore = useProjectStore();
       for (const project of Object.values(response.projectsById)) {
         projectStore.upsertProjectSummary(project);
@@ -128,7 +134,7 @@ export const useModerationStore = defineStore("moderation", () => {
 
       setModerationData({
         overlaysById: response.overlaysById,
-        changeRequests: parsedChanges,
+        changeRequests: response.changeRequests,
       });
     } catch (error) {
       if (!isCurrentRequest()) return;

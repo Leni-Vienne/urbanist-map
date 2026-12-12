@@ -1,5 +1,5 @@
 import { computed, shallowRef } from "vue";
-import { validateOverlaySize } from "@shared/overlayValidation";
+import { fitsOverlaySizeLimit } from "@shared/overlayValidation";
 import type { LatLng, NormalizedRect } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
 import { useOverlayStore } from "@/stores/overlayStore";
@@ -101,7 +101,7 @@ export function usePlacementSession(id: string, unproject: (point: Point) => Lat
       preview.value = null;
       state.value = { kind: "idle" };
       if (commit && entry?.id === id && entry.corners !== restingCorners.value) {
-        if (!validateOverlaySize(entry.corners).isValid) {
+        if (!fitsOverlaySizeLimit(entry.corners)) {
           toastWarn(t("upload.overlayTooLarge"), t("upload.maximumSizeOnMap"));
         }
         store.commitOverlayEdit(id, entry.corners);

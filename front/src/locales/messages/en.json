@@ -183,7 +183,7 @@
     "viewFullImage": "View full image",
     "viewPositionRequired": "View the replacement on the map before approving or rejecting it.",
     "replacementCaption": "Replacement for {name}",
-    "invalidPosition": "Couldn’t read the image position",
+    "invalidChange": "This change can’t be read or approved.",
     "imageUnavailable": "The image is unavailable."
   },
   "map": {
@@ -433,7 +433,7 @@
     "filenameTooLong": "Filename must not exceed {max} characters",
     "filenameInvalid": "Invalid filename",
     "projectRequired": "Project is required",
-    "invalidLatitude": "Latitude must be between −90° and 90°",
+    "invalidLatitude": "Latitude must be between −85.06° and 85.06°",
     "invalidLongitude": "Longitude must be between −180° and 180°",
     "cornersRequired": "Exactly {expected} corners are required",
     "changesRequired": "At least one change is required",

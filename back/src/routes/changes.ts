@@ -3,11 +3,11 @@ import * as z from "zod"; // Smaller bundle compared to 'import { z } from 'zod'
 import { projects, overlays, changeRequests, changeHistory, users } from "../db/schema";
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { overlayChangeFieldSchema, type OverlayFieldName } from "@shared/validation/schemas";
+import type { OverlayChange } from "@shared/validation/schemas";
 import { projectValuesEqual } from "@shared/projectValues";
 import { OVERLAY_COLUMNS } from "../db/helpers";
 import { db, type Transaction } from "../database";
-import { supportedOverlayChange } from "../db/changeRequests";
+import { readOverlayChange, supportedOverlayChange } from "../db/changeRequests";
 import { overlayGeometryValues } from "../db/geometry";
 import { captureProjectMapState } from "../db/projectMapState";
 import { reconcileProjectChanges } from "../services/projectEffects";
@@ -19,10 +19,6 @@ const approveChangeRequestSchema = z.object({
 const rejectChangeRequestSchema = z.object({
   changeRequestIds: z.array(z.uuid()),
 });
-
-type PendingChange = Omit<typeof changeRequests.$inferSelect, "fieldName"> & {
-  fieldName: OverlayFieldName;
-};
 
 async function lockChangeTargets(
   tx: Transaction,
@@ -61,15 +57,13 @@ async function lockChangeTargets(
 
 async function applyChangeGroup(
   tx: Transaction,
-  group: PendingChange[],
+  group: (OverlayChange & { entityId: string })[],
   targets: Awaited<ReturnType<typeof lockChangeTargets>>,
 ) {
   const { projectRows, overlayRows } = targets;
   const first = group[0];
   if (!first) return;
-  const target = overlayRows.find(function matches(row) {
-    return row.id === first.entityId;
-  });
+  const target = overlayRows.find((row) => row.id === first.entityId);
   if (
     !target ||
     !projectRows.some((project) => project.id === target.projectId) ||
@@ -83,11 +77,7 @@ async function applyChangeGroup(
   if (target.kind !== "map") {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Renders do not have editable fields" });
   }
-  if (
-    group.some(function changed(change) {
-      return !projectValuesEqual(target[change.fieldName] ?? null, change.oldValue ?? null);
-    })
-  ) {
+  if (group.some(({ fieldName, oldValue }) => !projectValuesEqual(target[fieldName], oldValue))) {
     throw new TRPCError({
       code: "CONFLICT",
       message: "The image changed since this suggestion was submitted",
@@ -167,10 +157,12 @@ export const changesRouter = router({
               ),
             )
             .orderBy(changeRequests.id);
-          const changes = requestRows.map((change) => ({
-            ...change,
-            fieldName: overlayChangeFieldSchema.parse(change.fieldName),
-          }));
+          const changes = requestRows.map((row) => {
+            const change = readOverlayChange(row);
+            if (change.invalid)
+              throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid image change" });
+            return change;
+          });
           if (changes.length !== new Set(input.changeRequestIds).size) {
             throw new TRPCError({
               code: "CONFLICT",

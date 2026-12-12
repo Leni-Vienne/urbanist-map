@@ -1,6 +1,5 @@
 import type { RouterOutput } from "@/client";
 import type { ApprovalStatus } from "@shared/types/project";
-import type { OverlayFieldName } from "@shared/validation/schemas";
 import type { OverlayHistory } from "@/services/overlay/overlayHistory";
 import type { buildOwnOverlayProposal } from "@shared/overlayProposal";
 
@@ -8,13 +7,9 @@ export type LatLng = { lat: number; lng: number };
 
 export type MarkerColor = "blue" | "green" | "orange" | "red" | "yellow" | "purple" | "grey";
 
-export type PendingChangeRequestWire =
-  RouterOutput["moderation"]["getPendingSubmissions"]["changeRequests"][0];
-
-export type PendingChangeRequest = Omit<PendingChangeRequestWire, "fieldName" | "entityType"> & {
-  entityType: "overlay";
-  fieldName: OverlayFieldName;
-};
+export type PendingChangeRequest =
+  RouterOutput["moderation"]["getPendingSubmissions"]["changeRequests"][number];
+export type PositionChangeRequest = Extract<PendingChangeRequest, { fieldName: "corners" }>;
 
 export type LatestContribution = RouterOutput["feed"]["getLatestContributions"]["items"][number];
 

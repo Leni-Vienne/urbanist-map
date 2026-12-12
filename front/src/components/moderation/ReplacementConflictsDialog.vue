@@ -68,7 +68,8 @@
             class="p-4 bg-(--p-content-hover-background) border border-surface rounded-lg"
           >
             <strong>{{ $t(`fields.${change.fieldName}`) }}</strong>
-            <div class="flex items-center gap-3 mt-2 p-2 bg-content-background rounded-md">
+            <p v-if="change.invalid" class="text-sm">{{ $t("overlay.invalidChange") }}</p>
+            <div v-else class="flex items-center gap-3 mt-2 p-2 bg-content-background rounded-md">
               <span class="px-2 py-1 bg-(--p-content-hover-background) rounded text-sm font-mono">{{
                 formatValue(change.oldValue)
               }}</span>
@@ -196,13 +197,9 @@ function handleConfirm() {
   emit("confirm");
 }
 
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined) {
-    return $t("common.unknown");
-  }
-  if (typeof value === "object") {
-    return JSON.stringify(value);
-  }
-  return String(value);
+function formatValue(
+  value: ReplacementConflicts["pendingChangeRequests"][number]["newValue"],
+): string {
+  return Array.isArray(value) ? JSON.stringify(value) : (value ?? $t("overlay.notSet"));
 }
 </script>

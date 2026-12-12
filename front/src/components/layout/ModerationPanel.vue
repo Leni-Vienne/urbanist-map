@@ -144,7 +144,7 @@
                 <p class="text-xs font-medium text-muted-color">
                   {{
                     $t(
-                      isGeometryChange(change)
+                      change.fieldName === "corners"
                         ? "submission.overlayPosition"
                         : "contribute.caption",
                     )
@@ -153,7 +153,11 @@
                     · {{ $t("moderation.conflictDetected") }}</span
                   >
                 </p>
-                <div v-if="isGeometryChange(change)" class="flex flex-wrap items-center gap-x-3">
+                <p v-if="change.invalid" class="text-sm">{{ $t("overlay.invalidChange") }}</p>
+                <div
+                  v-else-if="change.fieldName === 'corners'"
+                  class="flex flex-wrap items-center gap-x-3"
+                >
                   <button
                     v-for="side in positionSides"
                     :key="side.value"
@@ -193,7 +197,12 @@
                 />
               </div>
               <ModerationActionButtons
-                :disabled="isGeometryChange(change) && !viewedChangeRequestIds.has(change.id)"
+                :approval-disabled="change.invalid"
+                :disabled="
+                  !change.invalid &&
+                  change.fieldName === 'corners' &&
+                  !viewedChangeRequestIds.has(change.id)
+                "
                 :loading="processingItemKeys.has(change.id)"
                 @approve="handleApproveChange(change.id)"
                 @reject="
@@ -217,12 +226,7 @@ import { useModeration, type ApprovalResult } from "@/composables/moderation/use
 import { rejectChangeRequests } from "@/services/changes/changeRequests";
 import { useModerationStore } from "@/stores/moderationStore";
 import { useAuthStore } from "@/stores/authStore";
-import type {
-  Overlay,
-  ProjectPanelOverlay,
-  PendingChangeRequest,
-  UserStatsPayload,
-} from "@/types/index";
+import type { Overlay, ProjectPanelOverlay, UserStatsPayload } from "@/types/index";
 import { trpc } from "@/client";
 import { handleOverlayClickNavigation } from "@/services/overlay/clickHandler";
 import { useFocusStore } from "@/stores/focusStore";
@@ -312,10 +316,6 @@ const showRejectConfirmDialog = computed({
 });
 
 const userStats = ref<UserStatsPayload | null>(null);
-
-function isGeometryChange(change: PendingChangeRequest): boolean {
-  return change.fieldName === "corners";
-}
 
 watch(
   () => moderationStore.previewState,

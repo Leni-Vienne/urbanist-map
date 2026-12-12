@@ -161,8 +161,6 @@ async function imagePlacement(tx: Transaction, image: SubmittedImage, projectId:
     }
   }
   const location = calculateCentroidFromCorners(image.corners);
-  if (!location)
-    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid corner coordinates" });
   return {
     position: {
       caption: image.caption,

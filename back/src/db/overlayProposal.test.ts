@@ -1,44 +1,81 @@
 import { describe, expect, test } from "bun:test";
 import { buildOwnOverlayProposal } from "@shared/overlayProposal";
+import type { Quad } from "@shared/overlayValidation";
+import { readOverlayChange } from "./changeRequests";
+
+const corners: Quad = [
+  { lat: 0, lng: 0 },
+  { lat: 0, lng: 0.001 },
+  { lat: 0.001, lng: 0.001 },
+  { lat: 0.001, lng: 0 },
+];
+const oversized = corners.map((p) => ({ ...p, lng: p.lng * 100 }));
+const clearCaption = readOverlayChange({
+  fieldName: "caption",
+  oldValue: "Original",
+  newValue: null,
+});
 
 describe("own overlay proposal", () => {
   test("distinguishes no request from a request to clear the caption", () => {
     expect(buildOwnOverlayProposal([])).toBeUndefined();
-    expect(buildOwnOverlayProposal([{ fieldName: "caption", newValue: null }])).toEqual({
+    expect(buildOwnOverlayProposal([clearCaption])).toEqual({
       caption: null,
     });
   });
 
-  test("preserves both proposed fields without inventing a caption change", () => {
-    const corners = [
-      { lat: 0, lng: 0 },
-      { lat: 0, lng: 1 },
-      { lat: 1, lng: 1 },
-      { lat: 1, lng: 0 },
-    ];
-    expect(buildOwnOverlayProposal([{ fieldName: "corners", newValue: corners }])).toEqual({
-      corners,
+  test("an empty proposed caption clears the text without rewriting the comparison value", () => {
+    const change = readOverlayChange({ fieldName: "caption", oldValue: "", newValue: "" });
+    expect(change).toEqual({ fieldName: "caption", oldValue: "", newValue: null });
+    expect(buildOwnOverlayProposal([change])).toEqual({ caption: null });
+  });
+
+  test("an oversized published footprint can be corrected to a smaller one", () => {
+    const change = readOverlayChange({
+      fieldName: "corners",
+      oldValue: oversized,
+      newValue: corners,
     });
+    expect(buildOwnOverlayProposal([change])).toEqual({ corners });
+  });
+
+  test("preserves both proposed fields without inventing a caption change", () => {
+    const position = readOverlayChange({
+      fieldName: "corners",
+      oldValue: corners,
+      newValue: corners,
+    });
+    expect(buildOwnOverlayProposal([position])).toEqual({ corners });
     expect(
       buildOwnOverlayProposal([
-        { fieldName: "corners", newValue: corners },
-        { fieldName: "caption", newValue: "Proposed caption" },
+        position,
+        { fieldName: "caption", oldValue: null, newValue: "Proposed caption" },
       ]),
     ).toEqual({ corners, caption: "Proposed caption" });
   });
 
-  test("ignores legacy centroid requests", () => {
-    expect(
-      buildOwnOverlayProposal([{ fieldName: "centroid", newValue: { lat: 0, lng: 0 } }]),
-    ).toBeUndefined();
+  test("does not decode legacy centroid requests as an editable field", () => {
+    expect(() =>
+      readOverlayChange({ fieldName: "centroid", oldValue: null, newValue: null }),
+    ).toThrow();
   });
 
-  test("does not expose malformed corners as editable geometry", () => {
-    expect(
-      buildOwnOverlayProposal([
-        { fieldName: "corners", newValue: [{ lat: "invalid", lng: 0 }] },
-        { fieldName: "caption", newValue: null },
-      ]),
-    ).toEqual({ caption: null });
+  test.each([
+    { fieldName: "corners", oldValue: corners, newValue: corners.slice(1) },
+    { fieldName: "corners", oldValue: corners, newValue: oversized },
+    { fieldName: "corners", oldValue: null, newValue: corners },
+    { fieldName: "corners", oldValue: corners, newValue: [{ lat: "invalid", lng: 0 }] },
+    { fieldName: "caption", oldValue: "Original", newValue: {} },
+  ])("an unreadable $fieldName stays addressable but never enters a proposal", (values) => {
+    const change = readOverlayChange({ id: "request", ...values });
+    expect(change).toEqual({
+      id: "request",
+      fieldName: values.fieldName,
+      invalid: true,
+      oldValue: null,
+      newValue: null,
+    });
+    expect(buildOwnOverlayProposal([change])).toBeUndefined();
+    expect(buildOwnOverlayProposal([change, clearCaption])).toEqual({ caption: null });
   });
 });

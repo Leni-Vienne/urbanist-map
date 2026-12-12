@@ -2,7 +2,7 @@
   <div class="flex shrink-0 items-center gap-1">
     <button
       class="w-8 h-8 border border-surface rounded-md bg-content-background flex items-center justify-center cursor-pointer transition-all duration-150 text-sm text-green-600 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-400/12 hover:border-green-200 dark:hover:border-green-400/40 disabled:text-muted-color disabled:opacity-60 disabled:cursor-not-allowed disabled:pointer-events-none"
-      :disabled="disabled || loading"
+      :disabled="disabled || approvalDisabled || loading"
       @click="$emit('approve')"
       :aria-label="$t('moderation.approve')"
       v-tooltip.top="$t('moderation.approve')"
@@ -24,6 +24,7 @@
 
 <script setup lang="ts">
 interface Props {
+  approvalDisabled?: boolean;
   disabled?: boolean;
   loading?: boolean;
 }

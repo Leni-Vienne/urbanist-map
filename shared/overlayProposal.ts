@@ -1,38 +1,27 @@
-import type { OverlayCorners } from "./validation/schemas";
+import type { Quad } from "./overlayValidation";
+import type { OverlayChange, OverlayFieldName } from "./validation/schemas";
+
+// Keep unreadable requests addressable for withdrawal and rejection.
+export type StoredOverlayChange =
+  | (OverlayChange & { invalid?: false })
+  | { fieldName: OverlayFieldName; invalid: true; oldValue: null; newValue: null };
 
 interface OverlayProposal {
   caption?: string | null;
-  corners?: OverlayCorners;
-}
-
-function isCorner(value: unknown): value is { lat: number; lng: number } {
-  if (typeof value !== "object" || value === null) return false;
-  return (
-    "lat" in value &&
-    "lng" in value &&
-    typeof value.lat === "number" &&
-    typeof value.lng === "number"
-  );
+  corners?: Quad;
 }
 
 // Input must already be scoped to the caller's own open requests. Missing fields mean unchanged;
 // an explicit null caption means clear.
 export function buildOwnOverlayProposal(
-  changes: { fieldName: string; newValue: unknown }[],
+  changes: StoredOverlayChange[],
 ): OverlayProposal | undefined {
-  const cornersChange = changes.find((change) => change.fieldName === "corners");
-  const captionChange = changes.find((change) => change.fieldName === "caption");
-  if (!cornersChange && !captionChange) return undefined;
-
-  const proposal: OverlayProposal = {};
-  const newCorners = cornersChange?.newValue;
-  if (Array.isArray(newCorners) && newCorners.every(isCorner)) {
-    proposal.corners = newCorners;
-  }
-
-  const caption = captionChange?.newValue;
-  if (caption !== undefined) {
-    proposal.caption = caption === null ? null : String(caption);
+  let proposal: OverlayProposal | undefined;
+  for (const change of changes) {
+    if (change.invalid) continue;
+    proposal ??= {};
+    if (change.fieldName === "corners") proposal.corners ??= change.newValue;
+    else if (proposal.caption === undefined) proposal.caption = change.newValue;
   }
   return proposal;
 }

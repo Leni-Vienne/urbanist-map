@@ -1,4 +1,6 @@
 import type { LatLng } from "@/types/index";
+import type { Quad } from "@shared/overlayValidation";
+export type { Quad } from "@shared/overlayValidation";
 
 /** A position in the rectangle's local frame: (0,0) is its top-left corner, (1,1) its bottom-right. */
 export interface NormPoint {
@@ -6,10 +8,6 @@ export interface NormPoint {
   v: number;
 }
 
-// Web Mercator is undefined beyond ~±85.06°. A corner that is finite but out of range (or
-// otherwise malformed) projects to Infinity inside cameraForBounds and crashes the camera, so
-// bad quads are rejected before they reach marker placement, navigation, or image rendering.
-const MAX_MERCATOR_LAT = 85.06;
 // The same sphere MapLibre uses for MercatorCoordinate, so editor meters and map meters agree.
 const EARTH_RADIUS_M = 6_371_008.8;
 const EARTH_CIRCUMFERENCE_M = 2 * Math.PI * EARTH_RADIUS_M;
@@ -46,46 +44,11 @@ export function meterInMercatorCoordinateUnits(lat: number): number {
   return 1 / metersPerUnit(lat);
 }
 
-function isValidCorner(c: LatLng): boolean {
-  return (
-    Number.isFinite(c.lng) &&
-    Number.isFinite(c.lat) &&
-    Math.abs(c.lat) <= MAX_MERCATOR_LAT &&
-    Math.abs(c.lng) <= 180
-  );
-}
-
-export type Quad<T = LatLng> = [T, T, T, T];
 export type Corner = 0 | 1 | 2 | 3;
 export const cornerIndices: readonly Corner[] = [0, 1, 2, 3];
 
 export function mapQuad<A, B>([a, b, c, d]: Quad<A>, fn: (point: A) => B): Quad<B> {
   return [fn(a), fn(b), fn(c), fn(d)];
-}
-
-export function isValidQuad(corners: LatLng[] | undefined | null): corners is Quad {
-  return corners?.length === 4 && corners.every(isValidCorner);
-}
-
-// Shape guards for untyped wire values (change-request JSONB geometry).
-function isLatLng(value: unknown): value is LatLng {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "lat" in value &&
-    "lng" in value &&
-    typeof value.lat === "number" &&
-    typeof value.lng === "number"
-  );
-}
-
-function isLatLngArray(value: unknown): value is LatLng[] {
-  return Array.isArray(value) && value.length > 0 && value.every(isLatLng);
-}
-
-// Parse an untyped wire geometry value into a validated 4-corner quad, or null.
-export function parseQuadValue(value: unknown): Quad | null {
-  return isLatLngArray(value) && isValidQuad(value) ? value : null;
 }
 
 // Exact per-coordinate compare. Valid only for corners that both come from wire/store data, never

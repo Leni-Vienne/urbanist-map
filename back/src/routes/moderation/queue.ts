@@ -1,6 +1,6 @@
 import { moderatorProcedure } from "../../trpc";
 import { db } from "../../database";
-import { supportedOverlayChange } from "../../db/changeRequests";
+import { readOverlayChange, supportedOverlayChange } from "../../db/changeRequests";
 import { projects, overlays, changeRequests, users, userReports } from "../../db/schema";
 import { and, eq, sql, inArray, ne, or, isNull, notInArray, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -112,7 +112,7 @@ export const queueProcedures = {
           originalOverlayFilename: originalRecord.filename,
           newOverlayFilename: overlayRecord.filename,
           newOverlayCaption: overlayRecord.caption,
-          pendingChangeRequests: pendingChanges,
+          pendingChangeRequests: pendingChanges.map(readOverlayChange),
           competingReplacements,
         };
       } catch (error) {
@@ -275,7 +275,7 @@ async function fetchModerationData(projectCondition: SQL, hiddenUserIds: Readonl
       .orderBy(changeRequests.createdAt),
   ]);
 
-  return { projectsResult, overlaysResult, overlayChanges };
+  return { projectsResult, overlaysResult, overlayChanges: overlayChanges.map(readOverlayChange) };
 }
 
 type ModerationData = Awaited<ReturnType<typeof fetchModerationData>>;

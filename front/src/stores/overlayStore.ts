@@ -4,11 +4,11 @@ import { computed, onScopeDispose, reactive, shallowReactive, shallowRef, watch 
 import { trpc } from "@/client";
 import { useAuthStore } from "@/stores/authStore";
 import { useImageStore } from "@/stores/imageStore";
-import { changeRequestsFromWire } from "@/services/changes/changeRequestData";
 import { overlayWireToData } from "@/utils/typeFactories";
 import { buildImageUrl } from "@/utils/imageUrl";
 import { getDraftDefaultCaption, getDraftRestingCorners } from "@/services/overlay/defaultState";
-import { isValidQuad, sameCorners } from "@/services/overlay/transform";
+import { sameCorners } from "@/services/overlay/transform";
+import { isValidQuad } from "@shared/overlayValidation";
 import { OverlayHistory } from "@/services/overlay/overlayHistory";
 import { createSharedRequests } from "@/utils/sharedRequests";
 import type {
@@ -123,7 +123,7 @@ export const useOverlayStore = defineStore("overlay", () => {
     if (signal.aborted || !session.isCurrent()) return null;
     // A render is project-level: it has no footprint and no overlay editor.
     if (kind === "render") return null;
-    images.applyOwnRequests(overlayId, changeRequestsFromWire(requests), order);
+    images.applyOwnRequests(overlayId, requests, order);
     return ingestBackendOverlay(overlayWireToData(result));
   }
 

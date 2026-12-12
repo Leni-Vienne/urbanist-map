@@ -1,5 +1,4 @@
 import type { LatLng, OverlayObject } from "@/types/index";
-import { isValidQuad } from "@/services/overlay/transform";
 
 type CaptionDefaults = Pick<OverlayObject, "ownProposal" | "baselineCaption">;
 
@@ -14,5 +13,5 @@ export function getDraftRestingCorners(
     Partial<Pick<OverlayObject, "showApprovedPosition">>,
 ): LatLng[] | null {
   const suggested = overlay.showApprovedPosition ? undefined : overlay.ownProposal?.corners;
-  return isValidQuad(suggested) ? suggested : overlay.baselineCorners;
+  return suggested ?? overlay.baselineCorners;
 }

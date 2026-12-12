@@ -4,7 +4,8 @@ import { useAuthStore } from "@/stores/authStore";
 import { useModerationStore } from "@/stores/moderationStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useFocusStore } from "@/stores/focusStore";
-import type { PendingChangeRequest } from "@/types/index";
+import type { PositionChangeRequest } from "@/types/index";
+import type { Quad } from "@shared/overlayValidation";
 
 function activateFreshPinia(): void {
   setActivePinia(createPinia());
@@ -18,14 +19,23 @@ function activateFreshPinia(): void {
   useUiStore().selectTab("moderation");
 }
 
-function makeFootprintChange(overlayId: string): PendingChangeRequest {
+function footprint(lat: number): Quad {
+  return [
+    { lat, lng: 2 },
+    { lat, lng: 2.001 },
+    { lat: lat - 0.001, lng: 2.001 },
+    { lat: lat - 0.001, lng: 2 },
+  ];
+}
+
+function makeFootprintChange(overlayId: string): PositionChangeRequest {
   return {
     id: `change-${overlayId}`,
     entityType: "overlay",
     entityId: overlayId,
     fieldName: "corners",
-    oldValue: null,
-    newValue: null,
+    oldValue: footprint(48),
+    newValue: footprint(48.001),
     changeReason: null,
     status: "pending",
     requestedBy: "user-1",
@@ -75,6 +85,23 @@ function previewFollowsSelection(): void {
 beforeEach(activateFreshPinia);
 function changeRequestPreviewOwnership(): void {
   test("scopes footprint previews to the selected image", previewFollowsSelection);
+  test("an unreadable position cannot take over a valid preview", () => {
+    const store = useModerationStore();
+    const valid = makeFootprintChange("image-1");
+    const invalid = {
+      ...valid,
+      id: "invalid",
+      invalid: true as const,
+      oldValue: null,
+      newValue: null,
+    };
+    store.changeRequests = [invalid, valid];
+    store.previewIntent = { changeId: invalid.id, side: "suggested" };
+    useFocusStore().setSelectionTarget({ kind: "overlay", overlayId: "image-1", projectId: "p" });
+    expect(store.previewState).toEqual({ change: valid, side: "current" });
+    store.changeRequests = [invalid];
+    expect(store.previewState).toBeNull();
+  });
   test("follows a competing request through refresh and falls back when it resolves", () => {
     const store = useModerationStore();
     const first = makeFootprintChange("image-1");
@@ -90,7 +117,7 @@ function changeRequestPreviewOwnership(): void {
 
     const refreshed = {
       ...competing,
-      newValue: [{ lat: 48, lng: 2 }],
+      newValue: footprint(48.002),
     };
     store.changeRequests = [first, refreshed];
     expect(store.previewState?.change.newValue).toEqual(refreshed.newValue);
