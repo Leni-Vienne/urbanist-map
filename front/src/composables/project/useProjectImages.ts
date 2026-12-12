@@ -98,7 +98,7 @@ export function useProjectImages(
     );
     const gallery = usePublishedStore().gallery.get(current.id)?.maps ?? [];
     const stored = new Set([...pending.map((image) => image.id), ...gallery]);
-    const local = new Set([...overlays.draftIds.toReversed(), ...ui.overlayEditors]);
+    const local = new Set(overlays.draftIds.toReversed());
     const images: MapImage[] = [];
     for (const id of stored) local.delete(id);
     for (const id of [...local, ...stored]) {
@@ -110,7 +110,7 @@ export function useProjectImages(
       )
         continue;
       const draft = isOverlayUnsaved(image);
-      const showEdit = draft || ui.overlayEditors.has(id);
+      const showEdit = draft || ui.inlineOverlayId === id;
       if (local.has(id) && !showEdit) continue;
       const caption = showEdit ? overlays.caption(image) : image.caption;
       images.push({

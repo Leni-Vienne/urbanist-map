@@ -5,14 +5,11 @@ import { getMap, getMapOrNull } from "@/services/core/map";
 import { transformToCorners } from "@/services/overlay/transform";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { t } from "@/locales";
 import { overlayMinZoom } from "@/constants/mapConstants";
 import type { LatLng, Project } from "@/types/index";
-import { openOverlayDetail } from "@/services/overlay/selection";
-import { watch } from "vue";
 
 const DEFAULT_OVERLAY_WIDTH_METERS = 100;
 const NEW_OVERLAY_ZOOM = 16;
@@ -70,31 +67,9 @@ export async function createLocalOverlay(
     mobileAwareFlyTo(placement.center, NEW_OVERLAY_ZOOM);
   }
 
-  const focus = useFocusStore();
-  const previousSelection = focus.selection;
-  let cancelled = false;
-  const stopWatchingMode = watch(
-    [() => ui.mapMode, () => ui.activeTab, () => ui.editor, () => ui.editingOverlayId],
-    () => {
-      cancelled = true;
-    },
-    { flush: "sync" },
-  );
-  let aspect = 1;
-  try {
-    aspect = await loadImageAspect(imageUrl);
-  } finally {
-    stopWatchingMode();
-  }
-  // Submission can start while the image is being decoded.
-  // oxlint-disable-next-line typescript/no-unnecessary-condition
-  if (cancelled || useSubmissionStore().isSubmitting) return;
-  if (
-    getMapOrNull() !== target ||
-    !session.isCurrent() ||
-    !useProjectStore().getProjectById(projectId)
-  )
-    return;
+  const current = ui.beginNavigation();
+  const aspect = await loadImageAspect(imageUrl);
+  if (!session.isCurrent() || !useProjectStore().getProjectById(projectId)) return;
 
   const corners = defaultCorners(placement.center, aspect);
   overlayStore.addLocalOverlay({
@@ -112,5 +87,5 @@ export async function createLocalOverlay(
         })
       : null,
   });
-  if (focus.selection === previousSelection && ui.openOverlayEditor(id)) openOverlayDetail(id);
+  if (current() && getMapOrNull() === target) ui.openOverlayEditor(id);
 }

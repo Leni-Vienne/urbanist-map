@@ -74,7 +74,7 @@ import { useUiStore } from "@/stores/uiStore";
 
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { handleProjectDeepLink } from "@/services/project/projectDeepLink";
+import { useProjectPath, handleProjectDeepLink } from "@/services/project/projectDeepLink";
 import { restoreOsmEditor } from "@/services/core/osmEditorNavigation";
 import { isMobile } from "@/services/core/viewport";
 
@@ -148,6 +148,7 @@ const maintenanceBannerText = computed(() => {
   return t("pages.home.maintenance.ongoing", { endTime: formatMaintenanceEndTime(n) });
 });
 
+useProjectPath();
 const viewController = new AbortController();
 
 onMounted(() => {
@@ -159,26 +160,33 @@ onMounted(() => {
 });
 
 async function restoreSessionAndConsumeAuthParams() {
+  const current = uiStore.beginNavigation();
   await authStore.initialize();
   if (viewController.signal.aborted) return;
 
-  restoreOsmEditor(route.query);
-  if (route.query["auth-return"] === "contribute") uiStore.selectTab("contribute");
-  else void handleProjectDeepLink(route.params.slug, t, viewController.signal);
+  if (current()) {
+    restoreOsmEditor(route.query);
+    if (route.query["auth-return"] === "contribute") uiStore.selectTab("contribute");
+    else if (typeof route.params.slug === "string" && route.params.slug)
+      void handleProjectDeepLink(route.params.slug, viewController.signal);
+  }
   if (typeof route.query.error === "string") {
-    if (route.query["auth-return"] === "dialog") uiStore.openAuthModal();
+    if (route.query["auth-return"] === "dialog") uiStore.authModalVisible = true;
     toastError(getErrorMessage(route.query.error));
   }
 
   // Keep the live map hash when replacing the OAuth callback route.
   if (route.query.error || route.query["osm-edit"] !== undefined || route.query["auth-return"]) {
     const url = new URL(globalThis.location.href);
-    url.searchParams.delete("error");
-    url.searchParams.delete("error_description");
-    url.searchParams.delete("auth-return");
-    url.searchParams.delete("osm-edit");
-    url.searchParams.delete("osm-frame");
-    url.searchParams.delete("osm-return");
+    for (const key of [
+      "error",
+      "error_description",
+      "auth-return",
+      "osm-edit",
+      "osm-frame",
+      "osm-return",
+    ])
+      url.searchParams.delete(key);
     const path = url.pathname.replace(/\/{2,}/g, "/");
     void router.replace(path + url.search + url.hash);
   }

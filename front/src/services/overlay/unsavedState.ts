@@ -1,6 +1,5 @@
 import type { MapImage, Project } from "@/types";
 import type { OverlayFieldName } from "@shared/validation/schemas";
-import { useContributionStore } from "@/stores/contributionStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { sameCorners } from "./transform";
 
@@ -55,10 +54,4 @@ export function hasUnsavedChanges() {
       return image && isOverlayUnsaved(image);
     })
   );
-}
-
-export function imageStatusKey(image: MapImage) {
-  if (isOverlayUnsaved(image)) return "approvalStatus.draft";
-  if (useContributionStore().getOwnProposal(image.id)) return "contribute.pendingEdit";
-  return image.status === "approved" ? "contribute.published" : `approvalStatus.${image.status}`;
 }

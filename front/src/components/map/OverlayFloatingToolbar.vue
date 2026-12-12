@@ -17,10 +17,10 @@
   >
     <!-- Overlay name, shown above the controls when the overlay has a caption -->
     <div
-      v-if="(overlayName || statusLabel) && !placement?.crop"
+      v-if="overlayName && !placement?.crop"
       class="max-w-60 truncate bg-content-background border border-surface rounded-md py-0.5 px-2 shadow-[0_4px_12px_rgba(0,0,0,0.2)] text-[13px] font-medium text-color"
     >
-      {{ overlayName }} <span v-if="statusLabel" class="text-muted-color">{{ statusLabel }}</span>
+      {{ overlayName }}
     </div>
     <div
       class="flex items-center gap-0.5 bg-content-background border border-surface rounded-lg py-1 px-1.5 shadow-[0_4px_12px_rgba(0,0,0,0.2)] whitespace-nowrap"
@@ -64,7 +64,7 @@
         </template>
 
         <button
-          v-if="!canEditPlacement && !uiStore.editingOverlayId && uiStore.mapMode !== 'moderation'"
+          v-if="!uiStore.editingOverlayId && uiStore.mapMode !== 'moderation'"
           :title="t('contribute.editImage')"
           :aria-label="t('contribute.editImage')"
           class="overlay-tool"
@@ -124,7 +124,6 @@ import OverlayPlacement from "./OverlayPlacement.vue";
 
 import { editImage } from "@/services/overlay/navigation";
 import { undo, redo } from "@/services/overlay/history";
-import { imageStatusKey } from "@/services/overlay/unsavedState";
 import { overlayMinZoom } from "@/constants/mapConstants";
 
 const { t } = useI18n();
@@ -262,13 +261,6 @@ onUnmounted(() => {
 const overlayName = computed(
   () => selectedOverlay.value && displayedCaption(selectedOverlay.value),
 );
-const statusLabel = computed(selectedStatus);
-function selectedStatus() {
-  const image = selectedOverlay.value;
-  if (!image || !canEditPlacement.value || uiStore.activeTab === "contribute") return null;
-  return t(imageStatusKey(image));
-}
-
 const canCrop = computed(() => selectedOverlay.value?.status === "draft");
 
 const canUndo = computed(() => overlayStore.history(overlayId)?.canUndo ?? false);

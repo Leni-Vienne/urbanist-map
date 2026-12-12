@@ -2,13 +2,11 @@ import { expect, spyOn, test } from "bun:test";
 import ToastEventBus from "primevue/toasteventbus";
 import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "@/stores/authStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { usePublishedStore } from "@/stores/publishedStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
 import { editImage } from "@/services/overlay/navigation";
-import { isMobile } from "@/services/core/viewport";
 
 const OVERLAY_ID = "image-1";
 const PROJECT_ID = "project-1";
@@ -43,62 +41,84 @@ function ingestMapOverlay(projectId = PROJECT_ID, version = 1): void {
 }
 
 function selectOverlay(): void {
-  useFocusStore().setSelectionTarget({
+  useUiStore().select({
     kind: "overlay",
     overlayId: OVERLAY_ID,
     projectId: PROJECT_ID,
   });
 }
 
-test("a map image opens inline in Contribute and a desktop OSM edit replaces the card", async () => {
-  const originalMobile = isMobile.value;
+test("a map image opens inline in Contribute and OSM suspends the edit until Back", async () => {
   setActivePinia(createPinia());
   signIn();
   const ui = useUiStore();
-  const focus = useFocusStore();
 
-  try {
-    isMobile.value = false;
-    ingestMapOverlay();
-    const selection = { kind: "overlay", overlayId: OVERLAY_ID, projectId: PROJECT_ID } as const;
-    focus.setSelectionTarget(selection);
-    expect(ui.detailVisible).toBe(true);
-    await editImage(OVERLAY_ID);
-    expect(ui.activeTab).toBe("contribute");
-    expect(ui.mapMode).toBe("contributions");
-    expect(focus.selection).toEqual(selection);
-    expect(ui.inlineOverlayId).toBe(OVERLAY_ID);
-    expect(ui.detailVisible).toBe(true);
-    await editImage(OVERLAY_ID, "replace");
-    expect(ui.editor?.type).toBe("upload");
-    expect(ui.editingOverlayId).toBeNull();
-    expect(ui.inlineOverlayId).toBe(OVERLAY_ID);
-    const upload = ui.editor;
-    expect(ui.closeEditor(upload)).toBe(true);
-    expect(ui.inlineOverlayId).toBe(OVERLAY_ID);
-    expect(ui.editingOverlayId).toBe(OVERLAY_ID);
+  ingestMapOverlay();
+  const selection = { kind: "overlay", overlayId: OVERLAY_ID, projectId: PROJECT_ID } as const;
+  ui.select(selection);
+  expect(ui.detailVisible).toBe(true);
+  await editImage(OVERLAY_ID);
+  expect(ui.activeTab).toBe("contribute");
+  expect(ui.mapMode).toBe("contributions");
+  expect(ui.selection).toEqual({ ...selection, kind: "edit" });
+  expect(ui.inlineOverlayId).toBe(OVERLAY_ID);
+  expect(ui.detailVisible).toBe(true);
+  await editImage(OVERLAY_ID, "replace");
+  expect(ui.editor?.type).toBe("upload");
+  expect(ui.editingOverlayId).toBeNull();
+  expect(ui.inlineOverlayId).toBe(OVERLAY_ID);
+  const upload = ui.editor;
+  expect(ui.closeEditor(upload)).toBe(true);
+  expect(ui.inlineOverlayId).toBe(OVERLAY_ID);
+  expect(ui.editingOverlayId).toBe(OVERLAY_ID);
 
-    ui.openOsmEditor(123);
-    expect(ui.closeEditor(upload)).toBe(false);
-    expect(ui.inlineOsmEditor).toBe(true);
-    expect(ui.editingOverlayId).toBeNull();
-    expect(ui.inlineOverlayId).toBeNull();
-    expect(ui.dockedEditor).toBeNull();
-    expect(ui.detailVisible).toBe(false);
-    isMobile.value = true;
-    expect(ui.dockedEditor?.type).toBe("osm");
-    expect(ui.inlineOsmEditor).toBe(false);
-    expect(ui.closeOsmEditor()).toBe(true);
-    expect(ui.editingOverlayId).toBe(OVERLAY_ID);
-    expect(ui.detailVisible).toBe(true);
-    expect(focus.selectedProjectId).toBe(PROJECT_ID);
+  ui.openOsmEditor(123);
+  expect(ui.closeEditor(upload)).toBe(false);
+  expect(ui.editingOverlayId).toBeNull();
+  expect(ui.inlineOverlayId).toBeNull();
+  expect(ui.detailVisible).toBe(false);
+  expect(ui.osmEditorOpen).toBe(true);
+  expect(ui.closeOsmEditor()).toBe(true);
+  expect(ui.editingOverlayId).toBe(OVERLAY_ID);
+  expect(ui.detailVisible).toBe(true);
+  expect(ui.selectedProjectId).toBe(PROJECT_ID);
 
-    isMobile.value = false;
-    ui.openOsmEditor(null);
-    expect(ui.inlineOsmEditor).toBe(false);
-  } finally {
-    isMobile.value = originalMobile;
-  }
+  ui.openOsmEditor(null);
+  expect(ui.editor).toEqual({ type: "osm", wayId: null, locateOnOpen: false });
+  expect(ui.detailVisible).toBeFalse();
+});
+
+test("moderation never inherits an image or leaks a review selection back to Explore", () => {
+  setActivePinia(createPinia());
+  signIn();
+  const auth = useAuthStore();
+  if (!auth.user) throw new Error("Missing test user");
+  auth.user.role = "admin";
+  ingestMapOverlay();
+  const ui = useUiStore();
+  ui.openOverlayEditor(OVERLAY_ID);
+  ui.selectTab("moderation");
+  expect(ui.selection).toBeNull();
+  selectOverlay();
+  expect(ui.openOverlayEditor(OVERLAY_ID)).toBeFalse();
+  expect(ui.detailVisible).toBeFalse();
+  ui.selectTab("explore");
+  expect(ui.selection).toBeNull();
+});
+
+test("a later tab change cancels a pending edit even after returning to the same tab", async () => {
+  setActivePinia(createPinia());
+  signIn();
+  ingestMapOverlay();
+  const ui = useUiStore();
+  selectOverlay();
+  const opening = editImage(OVERLAY_ID);
+  ui.selectTab("contribute");
+  ui.selectTab("explore");
+  await opening;
+  expect(ui.activeTab).toBe("explore");
+  expect(ui.editingOverlayId).toBeNull();
+  expect(ui.selectedOverlayId).toBe(OVERLAY_ID);
 });
 
 test("updating a caption while a replacement opens preserves navigation", async () => {
@@ -135,8 +155,7 @@ test("closing and reopening the same overlay cancels an earlier replacement", as
   await opening;
   expect(ui.editor).toBeNull();
   expect(ui.editingOverlayId).toBe(OVERLAY_ID);
-  expect(ui.dockedEditor).toEqual({ type: "overlay", id: OVERLAY_ID });
-  expect(ui.activeTab).toBe("explore");
+  expect(ui.activeTab).toBe("contribute");
 });
 
 test("a newer image linked to another project leaves the old card's inline editor", () => {
@@ -151,21 +170,35 @@ test("a newer image linked to another project leaves the old card's inline edito
 
   ingestMapOverlay("project-2", 2);
   expect(ui.inlineOverlayId).toBeNull();
-  expect(ui.dockedEditor).toEqual({ type: "overlay", id: OVERLAY_ID });
+  expect(ui.selection).toEqual({ kind: "project", projectId: PROJECT_ID });
 });
 
-test("a replacement failure after navigation shows its error", async () => {
+test("a refresh cannot leave a replacement open against the wrong project", async () => {
   setActivePinia(createPinia());
   signIn();
   ingestMapOverlay();
   const ui = useUiStore();
+  await editImage(OVERLAY_ID, "replace");
+  expect(ui.editor?.type).toBe("upload");
+  ingestMapOverlay("project-2", 2);
+  expect(ui.editor).toBeNull();
+  expect(ui.selection).toEqual({ kind: "project", projectId: PROJECT_ID });
+});
+
+test("a replacement failure leaves the selection intact and shows its error", async () => {
+  setActivePinia(createPinia());
+  signIn();
+  ingestMapOverlay();
+  const ui = useUiStore();
+  selectOverlay();
   const toast = spyOn(ToastEventBus, "emit");
   const unsubscribe = ui.$onAction(({ name }) => {
-    if (name === "openImageUpload") throw new Error("Replacement failed");
+    if (name === "openOverlayEditor") throw new Error("Replacement failed");
   });
   try {
     await editImage(OVERLAY_ID, "replace");
-    expect(ui.editingOverlayId).toBe(OVERLAY_ID);
+    expect(ui.selectedOverlayId).toBe(OVERLAY_ID);
+    expect(ui.editor).toBeNull();
     expect(toast).toHaveBeenCalledWith(
       "add",
       expect.objectContaining({ summary: "Replacement failed" }),

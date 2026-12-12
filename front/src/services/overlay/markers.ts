@@ -1,16 +1,13 @@
 import { watchEffect } from "vue";
 import * as maplibregl from "maplibre-gl";
-import type { LngLatBounds } from "maplibre-gl";
 import { getMap } from "@/services/core/map";
 import { createOverlayMarkerElement, updateOverlayMarkerColor } from "@/services/core/markersSvg";
-import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import { displayedMapImage, resolveOverlayCorners } from "@/services/overlay/data";
 import { useUiStore } from "@/stores/uiStore";
 import type { MapImage, MarkerColor } from "@/types/index";
 import { t } from "@/locales";
 import * as registry from "@/services/overlay/mapLayers";
-import { openOverlayDetail } from "@/services/overlay/selection";
-import { useFocusStore } from "@/stores/focusStore";
+import { openOverlayDetail } from "@/services/overlay/navigation";
 import {
   calculateCentroidFromCorners,
   fitsOverlaySizeLimit,
@@ -18,7 +15,6 @@ import {
 } from "@shared/overlayValidation";
 import { hasOpenChangeRequest, showsSuggestedState } from "@/services/overlay/positionState";
 import { isOverlayUnsaved } from "@/services/overlay/unsavedState";
-import { buildLngLatBounds } from "@/utils/cornersBounds";
 
 export function createOverlayMarker(overlay: MapImage): void {
   const mlMap = getMap();
@@ -42,13 +38,14 @@ export function createOverlayMarker(overlay: MapImage): void {
     onMarkerClick(overlay.id);
   });
 
-  const focus = useFocusStore();
-  element.addEventListener("mouseenter", () =>
-    focus.setHoverTarget({ kind: "project", projectId: overlay.projectId }),
-  );
-  element.addEventListener("mouseleave", () => focus.setHoverTarget(null));
-
   const ui = useUiStore();
+  element.addEventListener("mouseenter", () => {
+    ui.hover = { kind: "project", projectId: overlay.projectId };
+  });
+  element.addEventListener("mouseleave", () => {
+    ui.hover = null;
+  });
+
   const id = overlay.id;
   const stop = watchEffect(() => {
     const current = displayedMapImage(id);
@@ -60,33 +57,11 @@ export function createOverlayMarker(overlay: MapImage): void {
   registry.setMarker(id, marker, stop);
 }
 
-// Selection + change-request preview + camera flight for a marker click. Selection runs first
-// because it drives the toolbar and edit handles and must not depend on the camera, which can
-// skip on degenerate bounds.
-function onMarkerClick(overlayId: string): void {
-  if (useUiStore().osmEditorOpen) return;
-  const overlayObject = displayedMapImage(overlayId);
-  if (!overlayObject) return;
-
-  // Second click on the selected marker deselects.
-  if (useFocusStore().selectedOverlayId === overlayId) {
-    useFocusStore().setSelectionTarget(null);
-    return;
-  }
-
-  openOverlayDetail(overlayId);
-
-  const bounds = getOverlayBounds(overlayObject);
-  if (bounds) mobileAwareFlyToBounds(bounds);
-}
-
-/**
- * Bounds for an overlay, for camera navigation. Returns null when the overlay has no valid
- * geometry so callers skip navigation instead of feeding NaN bounds to the camera.
- */
-export function getOverlayBounds(overlay: MapImage): LngLatBounds | null {
-  const corners = resolveOverlayCorners(overlay);
-  return corners ? buildLngLatBounds(corners) : null;
+function onMarkerClick(id: string) {
+  const ui = useUiStore();
+  if (ui.osmEditorOpen) return;
+  if (ui.selectedOverlayId === id) ui.select(null);
+  else openOverlayDetail(id, "frame");
 }
 
 const statusColors = { approved: "green", pending: "yellow", rejected: "red" } as const;

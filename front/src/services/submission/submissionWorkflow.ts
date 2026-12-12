@@ -1,4 +1,3 @@
-import { useFocusStore } from "@/stores/focusStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { computed } from "vue";
 import { useOverlayStore } from "@/stores/overlayStore";
@@ -47,16 +46,8 @@ export async function confirmSubmission(): Promise<void> {
     const outcome = await submitDraft(draft);
     if (submissionStore.pendingSubmission !== pending) return;
     const ui = useUiStore();
-    const overlays = useOverlayStore();
-    const { projectId } = draft;
-    for (const id of ui.overlayEditors.keys()) {
-      if (overlays.getMapImage(id)?.projectId === projectId) ui.closeOverlayEditor(id);
-    }
-    const focus = useFocusStore();
-    if (focus.selectedProjectId === projectId && focus.selectedOverlayId) {
-      const image = overlays.getMapImage(focus.selectedOverlayId);
-      if (image && image.status !== "approved") focus.selectProject(projectId);
-    }
+    if (ui.selectedProjectId === draft.projectId && ui.selectedOverlayId)
+      ui.closeOverlayEditor(ui.selectedOverlayId);
     const sentForReview = outcome.createdEntities > 0 || outcome.changeRequests > 0;
     toastSuccess(t(sentForReview ? "submission.sentForReview" : "submission.changesSaved"));
     submissionStore.clearPendingSubmission();

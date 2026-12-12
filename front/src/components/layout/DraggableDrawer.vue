@@ -94,11 +94,7 @@ const isCompact = computed(() => {
   return currentHeight.value <= minHeightPercent.value;
 });
 
-watch(getPeekTarget, updatePeek);
-
-function getPeekTarget(): string | null {
-  return props.peekTarget;
-}
+watch(() => props.peekTarget, updatePeek);
 
 function peekHeightPercent(): number {
   return Math.min(MAX_HEIGHT_PERCENT, (PEEK_HEIGHT_PX / viewportHeight.value) * 100);

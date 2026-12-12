@@ -13,13 +13,12 @@ import type {
 import type { TileProperties } from "@/types/index";
 import { getMap, getMapOrNull } from "@/services/core/map";
 import { overlayMinZoom } from "@/constants/mapConstants";
-import { openOverlayDetail, selectRenderedOverlayAtPoint } from "@/services/overlay/selection";
+import { openOverlayDetail, selectRenderedOverlayAtPoint } from "@/services/overlay/navigation";
 import { usePublishedStore } from "@/stores/publishedStore";
 import { FOOTPRINTS_SOURCE, VECTOR_QUERY_LAYERS } from "@/services/map/tiles/queryLayers";
 import { useUiStore } from "@/stores/uiStore";
 import { watch } from "vue";
 
-import { useFocusStore } from "@/stores/focusStore";
 import {
   triggerProjectHover,
   triggerClusterHover,
@@ -187,9 +186,6 @@ function getPointRadiusExpression(hovered: boolean): ExpressionSpecification {
   ];
 }
 
-// True when the feature carries the cursor "hover" state or the pinned "selected" state. Hover and
-// selected are tracked as two independent feature-state keys (see setCursorHoverState /
-// setSelectedHoverState) so a click-pinned project stays lit even after the cursor moves away.
 function hoverOrSelectedCondition(): ExpressionSpecification {
   return [
     "any",
@@ -524,159 +520,60 @@ function queryFeaturesAtPoint(
 
 const VECTOR_SOURCE = "project-sources";
 
-// Per "source|sourceLayer|stateKey", the set of feature ids that currently carry that state.
-// Lets each update be a minimal diff (setFeatureState for newly-active ids, removeFeatureState for
-// the ones that dropped out) instead of re-asserting every id. setFeatureState repaints the already
-// parsed tiles in place, so hover no longer reloads the visible tiles the way setFilter did.
-// Cleared in addProjectDataToMlMap, since a style switch recreates the sources from scratch.
-const appliedFeatureStates = new Map<string, Set<string>>();
+type MapHit = { id: string; feature: MapGeoJSONFeature } & (
+  | { kind: "shape" | "point" }
+  | { kind: "overlay"; projectId: string }
+  | { kind: "cluster"; count: number; center: { lat: number; lng: number } }
+);
 
-function featureStateTarget(
-  source: string,
-  sourceLayer: string | undefined,
-  id: string,
-): { source: string; sourceLayer?: string; id: string } {
-  return sourceLayer ? { source, sourceLayer, id } : { source, id };
-}
-
-function diffFeatureState(
-  mlMap: MaplibreMap,
-  source: string,
-  sourceLayer: string | undefined,
-  stateKey: "hover" | "selected" | "hideFill",
-  nextIds: Set<string>,
-): void {
-  const trackingKey = `${source}|${sourceLayer ?? ""}|${stateKey}`;
-  const prev = appliedFeatureStates.get(trackingKey) ?? new Set<string>();
-  for (const id of nextIds) {
-    if (!prev.has(id)) {
-      mlMap.setFeatureState(featureStateTarget(source, sourceLayer, id), { [stateKey]: true });
-    }
+function hitAt(event: MapMouseEvent, map: MaplibreMap): MapHit | null {
+  const features = queryFeaturesAtPoint(event.point, map);
+  const feature = features.find((item) => item.layer.id === "project-points") ?? features[0];
+  if (!feature) return null;
+  const id = String(feature.properties.id ?? feature.id ?? "");
+  if (!id) return null;
+  if (feature.source === FOOTPRINTS_SOURCE) {
+    const projectId = getFeatureProperty(feature, "project_id");
+    return projectId ? { kind: "overlay", id, projectId, feature } : null;
   }
-  for (const id of prev) {
-    if (!nextIds.has(id)) {
-      mlMap.removeFeatureState(featureStateTarget(source, sourceLayer, id), stateKey);
-    }
-  }
-  appliedFeatureStates.set(trackingKey, nextIds);
+  if (feature.geometry.type !== "Point") return { kind: "shape", id, feature };
+  const count = Number(feature.properties.cell_count ?? 1);
+  const [lng, lat] = feature.geometry.coordinates;
+  if (count > 1 && lng !== undefined && lat !== undefined)
+    return { kind: "cluster", count, center: { lng, lat }, id, feature };
+  return { kind: "point", id, feature };
 }
 
-// Collect ids into a set, dropping empties.
-function idSet(...ids: (string | null | undefined)[]): Set<string> {
-  const set = new Set<string>();
-  for (const id of ids) {
-    if (id) set.add(id);
-  }
-  return set;
+export function queryProjectTile(event: MapMouseEvent, map: MaplibreMap) {
+  const hit = hitAt(event, map);
+  return hit?.kind === "shape" || hit?.kind === "point" ? hit : null;
 }
 
-// Cursor-driven highlight, replaced wholesale on each mousemove. Hovering a footprint also lights
-// its parent project's shape (project_id), matching the previous setFilter behaviour.
-function setCursorHoverState(
-  mlMap: MaplibreMap,
-  vectorFeature: MapGeoJSONFeature | null,
-  pointId: string | number | null,
-): void {
-  let shapeId: string | null = null;
-  let overlayId: string | null = null;
-  if (vectorFeature) {
-    if (getFeatureSourceLayer(vectorFeature) === FOOTPRINTS_SOURCE) {
-      shapeId = getFeatureProperty(vectorFeature, "project_id");
-      overlayId = getFeatureProperty(vectorFeature, "id");
-    } else {
-      shapeId = getFeatureProperty(vectorFeature, "id");
-    }
-  }
+const appliedFeatureStates = new Map<string, string | undefined>();
 
-  const pointIds = idSet(pointId !== null ? String(pointId) : null);
-
-  diffFeatureState(mlMap, VECTOR_SOURCE, "project-shapes", "hover", idSet(shapeId));
-  diffFeatureState(mlMap, VECTOR_SOURCE, "project-points", "hover", pointIds);
-  diffFeatureState(mlMap, FOOTPRINTS_SOURCE, undefined, "hover", idSet(overlayId));
+function highlight(
+  map: MaplibreMap,
+  layer: "project-shapes" | "project-points" | typeof FOOTPRINTS_SOURCE,
+  key: "hover" | "selected" | "hideFill",
+  id: string | null | undefined,
+) {
+  const slot = `${layer}:${key}`;
+  const previous = appliedFeatureStates.get(slot);
+  if (previous === (id ?? undefined)) return;
+  const target =
+    layer === FOOTPRINTS_SOURCE ? { source: layer } : { source: VECTOR_SOURCE, sourceLayer: layer };
+  if (previous) map.removeFeatureState({ ...target, id: previous }, key);
+  if (id) map.setFeatureState({ ...target, id }, { [key]: true });
+  appliedFeatureStates.set(slot, id ?? undefined);
 }
 
-// Pinned/external highlight (selected overlay, open project detail, sidebar card, detail pin).
-// Tracked under its own "selected" key so it survives mousemove/mouseout independent of the cursor.
-function setSelectedHoverState(mlMap: MaplibreMap): void {
-  const focusStore = useFocusStore();
-  // The OSM editor draws its own outline. Keep the focus selection for project navigation.
-  const selectedProjectIds = idSet(
-    useUiStore().osmEditorOpen ? null : focusStore.highlightedProjectId,
-  );
-
-  const overlayIds = idSet(focusStore.highlightedOverlayId);
-
-  diffFeatureState(mlMap, VECTOR_SOURCE, "project-shapes", "selected", selectedProjectIds);
-  diffFeatureState(mlMap, VECTOR_SOURCE, "project-points", "selected", selectedProjectIds);
-  diffFeatureState(mlMap, FOOTPRINTS_SOURCE, undefined, "selected", overlayIds);
-}
-
-function getVectorFeatureFromFeatures(
-  features: readonly MapGeoJSONFeature[],
-): MapGeoJSONFeature | null {
-  const vectorFeature = features.find((feature) => {
-    const sourceLayer = getFeatureSourceLayer(feature);
-    return sourceLayer === FOOTPRINTS_SOURCE || sourceLayer === "project-shapes";
-  });
-
-  return vectorFeature ?? null;
-}
-
-function handleVectorFeatureClick(feature: MapGeoJSONFeature): void {
-  const isFootprint = getFeatureSourceLayer(feature) === FOOTPRINTS_SOURCE;
-  const projectId = isFootprint
-    ? getFeatureProperty(feature, "project_id")
-    : getFeatureProperty(feature, "id");
-
-  if (projectId === null) {
-    return;
-  }
-  // A clicked feature is on-screen by definition: desktop docks the detail in a side column beside
-  // the map, mobile shows it in a persistent bottom sheet the tap came through. Neither covers the
-  // tapped feature, so the camera stays put on both, which lets features be clicked in rapid
-  // succession to read each one. Only cluster expansion (handlePointFeatureClick) moves the camera.
-
-  if (isFootprint) {
-    const overlayId = getFeatureProperty(feature, "id");
-    if (overlayId !== null) {
-      openOverlayDetail(overlayId);
-    }
-  } else {
-    useFocusStore().selectProject(projectId);
-  }
-}
-
-function handlePointFeatureClick(pointFeature: MapGeoJSONFeature): void {
-  const projectId = String(pointFeature.properties.id ?? pointFeature.id ?? "");
-  if (projectId.length === 0) return;
-
-  const props: TileProperties = pointFeature.properties;
-  const geometry = pointFeature.geometry;
-  const [lng, lat] = geometry.type === "Point" ? geometry.coordinates : [];
-
-  // Zoom in on a cluster to spread the projects in its cell apart.
-  const cellCount = Number(props.cell_count ?? 1);
-  if (lng !== undefined && lat !== undefined && cellCount > 1) {
-    mobileAwareFlyTo([lat, lng], getMap().getZoom() + CLUSTER_EXPAND_ZOOM_STEP);
-    return;
-  }
-
-  // A dot opens the project details with the camera in place.
-  useFocusStore().selectProject(projectId);
-}
-
-function watchSelectedHoverState(): () => void {
-  const focusStore = useFocusStore();
-  const uiStore = useUiStore();
-  return watch(
-    [
-      () => focusStore.highlightedProjectId,
-      () => focusStore.highlightedOverlayId,
-      () => focusStore.selection,
-      () => uiStore.osmEditorOpen,
-    ],
-    syncTileLayerState,
-  );
+export function setHoveredProjectTile(map: MaplibreMap, hit: MapHit | null) {
+  const shape = hit?.kind === "shape" || hit?.kind === "overlay";
+  const point = hit?.kind === "point" || hit?.kind === "cluster";
+  const projectId = hit?.kind === "overlay" ? hit.projectId : hit?.id;
+  highlight(map, "project-shapes", "hover", shape ? projectId : null);
+  highlight(map, "project-points", "hover", point ? projectId : null);
+  highlight(map, FOOTPRINTS_SOURCE, "hover", hit?.kind === "overlay" ? hit.id : null);
 }
 
 export function watchTileLayerState(): void {
@@ -689,42 +586,24 @@ export function watchTileLayerState(): void {
       if (map) applyTagFiltersToVectorLayers(map);
     },
   );
-  watchSelectedHoverState();
+  watch([() => ui.selection, () => ui.hover, () => ui.osmEditorOpen], syncTileLayerState);
 }
 
 export function syncTileLayerState(): void {
   const mlMap = getMapOrNull();
   if (!mlMap?.getLayer("project-shapes-fill")) return;
-  setSelectedHoverState(mlMap);
-  const { selection } = useFocusStore();
-  const ids = idSet(selection?.kind === "overlay" ? selection.projectId : null);
-  diffFeatureState(mlMap, VECTOR_SOURCE, "project-shapes", "hideFill", ids);
-}
-
-// A dot or cluster takes precedence over the shape behind it for hover and click.
-function queryInteractionFeatures(event: MapMouseEvent, mlMap: MaplibreMap) {
-  const features = queryFeaturesAtPoint(event.point, mlMap);
-
-  const pointFeature = features.find((f) => f.layer.id === "project-points");
-
-  return { features, pointFeature };
-}
-
-export function queryProjectTile(event: MapMouseEvent, mlMap: MaplibreMap) {
-  const { features, pointFeature } = queryInteractionFeatures(event, mlMap);
-  if (pointFeature && Number(getFeatureProperty(pointFeature, "cell_count") ?? 1) > 1) return null;
-  const shape = pointFeature ? null : getVectorFeatureFromFeatures(features);
-  if (shape && getFeatureSourceLayer(shape) !== "project-shapes") return null;
-  const feature = pointFeature ?? shape;
-  const id = feature && getFeatureProperty(feature, "id");
-  return id ? { id, shape } : null;
-}
-
-export function setHoveredProjectTile(
-  mlMap: MaplibreMap,
-  project: ReturnType<typeof queryProjectTile>,
-): void {
-  setCursorHoverState(mlMap, project?.shape ?? null, project && !project.shape ? project.id : null);
+  const ui = useUiStore();
+  const project = ui.osmEditorOpen ? null : (ui.selectedProjectId ?? ui.hover?.projectId);
+  const overlay = ui.selectedOverlayId ?? ui.hover?.overlayId;
+  highlight(mlMap, "project-shapes", "selected", project);
+  highlight(mlMap, "project-points", "selected", project);
+  highlight(mlMap, FOOTPRINTS_SOURCE, "selected", overlay);
+  highlight(
+    mlMap,
+    "project-shapes",
+    "hideFill",
+    ui.selectedOverlayId ? ui.selectedProjectId : null,
+  );
 }
 
 function registerMapInteractionListeners(mlMap: MaplibreMap): void {
@@ -735,32 +614,27 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
   // Throttling to ~30fps caps the cost to ~8ms/s instead of ~460ms/s.
   // Position updates are exempt from throttling so the card follows the cursor smoothly.
   function processHover(event: MapMouseEvent, clientX: number, clientY: number): void {
-    if (editorOwnsMap()) return;
+    if (uiStore.osmEditorOpen) return;
     // A DOM thumbnail owns hover above the canvas. Check the current pointer target as well
     // as stopping its mousemove events, so a queued canvas hover cannot cover its preview.
     if (document.elementFromPoint(clientX, clientY)?.closest(".render-image-marker")) {
       clearHoverPreview();
       return;
     }
-    const { features, pointFeature } = queryInteractionFeatures(event, mlMap);
-
-    mlMap.getContainer().classList.toggle("cursor-pointer", features.length > 0);
-    const vectorFeature = pointFeature ? null : getVectorFeatureFromFeatures(features);
-    const pointId = pointFeature
-      ? (getFeatureProperty(pointFeature, "id") ?? pointFeature.id ?? null)
-      : null;
-    setCursorHoverState(mlMap, vectorFeature, pointId);
-    // Re-assert the pinned/external highlight every frame so a project selected without a cursor
-    // move (sidebar hover, detail open) stays lit; the diff makes an unchanged set a no-op.
-    setSelectedHoverState(mlMap);
-
-    // Hover preview card, only on pointer devices (no touch)
-    updateHoverPreview(vectorFeature, pointFeature, clientX, clientY);
+    const hit = hitAt(event, mlMap);
+    mlMap.getContainer().classList.toggle("cursor-pointer", Boolean(hit));
+    setHoveredProjectTile(mlMap, hit);
+    if (!hit) clearHoverPreview();
+    else if (hit.kind === "cluster") showClusterHover(hit.feature, hit.count, clientX, clientY);
+    else {
+      const projectId = hit.kind === "overlay" ? hit.projectId : hit.id;
+      triggerProjectHover(projectId, getHoverDataFromFeature(hit.feature), clientX, clientY);
+    }
   }
   const throttledHover = throttle(processHover, 32);
 
   mlMap.on("mousemove", (event: MapMouseEvent) => {
-    if (editorOwnsMap()) return;
+    if (uiStore.osmEditorOpen) return;
     const orig = event.originalEvent;
     if ("pointerType" in orig && (orig as PointerEvent).pointerType === "touch") {
       return;
@@ -780,19 +654,16 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
     mlMap.getContainer().classList.remove("cursor-pointer");
     clearHoverPreview();
 
-    // Clear only the cursor-driven hover. The pinned/external highlight lives in its own
-    // "selected" feature-state and persists; its popup-close watcher handles cleanup.
-    setCursorHoverState(mlMap, null, null);
+    setHoveredProjectTile(mlMap, null);
   }
 
   mlMap.on("mouseout", clearProjectHover);
-  function pauseProjectHover(open: boolean): void {
-    if (open) clearProjectHover();
-  }
-  function editorOwnsMap(): boolean {
-    return uiStore.osmEditorOpen;
-  }
-  const stopEditorWatch = watch(editorOwnsMap, pauseProjectHover);
+  const stopEditorWatch = watch(
+    () => uiStore.osmEditorOpen,
+    (open) => {
+      if (open) clearProjectHover();
+    },
+  );
 
   // Camera gestures keep the card hidden for their whole duration. Rotate and pitch keep firing
   // mousemove while the map turns under a still cursor, so a one-shot clear at gesture start is
@@ -806,34 +677,19 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
   }
 
   mlMap.on("click", (event: MapMouseEvent) => {
-    if (editorOwnsMap()) return;
+    if (uiStore.osmEditorOpen) return;
     throttledHover.cancel();
     clearHoverPreview();
 
-    const contributions = uiStore.mapMode === "contributions";
-    if (
-      (contributions || uiStore.overlayEditors.size > 0) &&
-      selectRenderedOverlayAtPoint(event.lngLat, contributions ? "contributions" : "open-editors")
-    )
-      return;
-    const { features, pointFeature } = queryInteractionFeatures(event, mlMap);
-    if (pointFeature) {
-      handlePointFeatureClick(pointFeature);
-      return;
-    }
-
-    const vectorFeature = getVectorFeatureFromFeatures(features);
-    if (vectorFeature) {
-      handleVectorFeatureClick(vectorFeature);
-      return;
-    }
-
-    if (
-      uiStore.mapMode === "moderation" &&
-      selectRenderedOverlayAtPoint(event.lngLat, "moderation")
-    )
-      return;
-    useFocusStore().setSelectionTarget(null);
+    if (uiStore.mapMode === "contributions" && selectRenderedOverlayAtPoint(event.lngLat)) return;
+    const hit = hitAt(event, mlMap);
+    if (!hit) {
+      if (uiStore.mapMode === "moderation" && selectRenderedOverlayAtPoint(event.lngLat)) return;
+      uiStore.select(null);
+    } else if (hit.kind === "cluster") {
+      mobileAwareFlyTo(hit.center, mlMap.getZoom() + CLUSTER_EXPAND_ZOOM_STEP);
+    } else if (hit.kind === "overlay") openOverlayDetail(hit.id);
+    else uiStore.select({ kind: "project", projectId: hit.id });
   });
 
   function onRemove(): void {
@@ -897,55 +753,12 @@ function showClusterHover(
   triggerClusterHover(cellCount, clientX, clientY, name, buildClusterTagCounts(props));
 }
 
-/**
- * Determine which hover preview to show based on the features under the cursor.
- * Extracted to keep the mousemove handler below the complexity limit.
- */
-function updateHoverPreview(
-  vectorFeature: MapGeoJSONFeature | null,
-  pointFeature: MapGeoJSONFeature | undefined,
-  clientX: number,
-  clientY: number,
-): void {
-  if (pointFeature) {
-    const cellCount = Number(pointFeature.properties.cell_count ?? 1);
-    const projectId = String(pointFeature.properties.id ?? pointFeature.id ?? "");
-    if (cellCount > 1) {
-      showClusterHover(pointFeature, cellCount, clientX, clientY);
-    } else if (projectId.length > 0) {
-      triggerProjectHover(projectId, getHoverDataFromFeature(pointFeature), clientX, clientY);
-    } else {
-      clearHoverPreview();
-    }
-    return;
-  }
-
-  if (vectorFeature) {
-    const projectId =
-      getFeatureSourceLayer(vectorFeature) === FOOTPRINTS_SOURCE
-        ? getFeatureProperty(vectorFeature, "project_id")
-        : getFeatureProperty(vectorFeature, "id");
-    if (projectId !== null) {
-      triggerProjectHover(projectId, getHoverDataFromFeature(vectorFeature), clientX, clientY);
-      return;
-    }
-  }
-
-  clearHoverPreview();
-}
-
 // Tile properties are scalars, so a missing key and a blank value both mean "no value here".
 function getFeatureProperty(feature: MapGeoJSONFeature, key: string): string | null {
   const value: unknown = feature.properties[key];
   if (value === null || value === undefined) return null;
   const text = String(value);
   return text.length > 0 ? text : null;
-}
-
-// The source layer sits on the feature for MVT features and in the properties for the GeoJSON
-// pending sources.
-function getFeatureSourceLayer(feature: MapGeoJSONFeature): string {
-  return feature.sourceLayer ?? String(feature.properties.sourceLayer ?? "");
 }
 
 /** Extract hover card data from a vector tile feature's properties. */

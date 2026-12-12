@@ -13,7 +13,6 @@ import { useProjectStore } from "@/stores/projectStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { projectFixture } from "@/testUtils/projectFixture";
 import { projectPreview } from "@/testUtils/published";
 import { getProjectImageEdits, isOverlayUnsaved } from "@/services/overlay/unsavedState";
@@ -131,7 +130,7 @@ beforeEach(() => {
     role: null,
     emailVerified: true,
   };
-  useUiStore().activeTab = "contribute";
+  useUiStore().selectTab("contribute");
 });
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -317,7 +316,7 @@ describe("submission acknowledgement", () => {
       projectId: PROJECT_ID,
       replacesOverlayId: OVERLAY_ID,
     });
-    expect(ui.overlayEditors.has(OVERLAY_ID)).toBeTrue();
+    expect(ui.inlineOverlayId).toBe(OVERLAY_ID);
     ui.closeEditor();
     expect(ui.editingOverlayId).toBe(OVERLAY_ID);
   });
@@ -630,14 +629,14 @@ describe("submission acknowledgement", () => {
     useAuthStore().user = nextUser;
     const nextProject = projectFixture({ id: "another-project", name: "Next project" });
     prepareSubmission(nextProject);
-    useFocusStore().setSelectionTarget({ kind: "project", projectId: nextProject.id });
+    useUiStore().select({ kind: "project", projectId: nextProject.id });
     delayed.resolve(response(receipt()));
     await request;
     expect(useProjectStore().getProjectById(PROJECT_ID)).toBeNull();
     expect(useOverlayStore().getMapImage(OVERLAY_ID)).toBeNull();
     expect(useContributionStore().entries).toEqual([]);
     expect(useSubmissionStore().pendingSubmission?.projectId).toBe(nextProject.id);
-    expect(useFocusStore().selectedProjectId).toBe(nextProject.id);
+    expect(useUiStore().selectedProjectId).toBe(nextProject.id);
     expect(useSubmissionStore().isSubmitting).toBeFalse();
   });
 });

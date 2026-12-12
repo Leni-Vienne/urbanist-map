@@ -14,7 +14,7 @@ export function displayedMapImage(id: string): MapImage | null {
 }
 
 export function displayedCaption(image: MapImage) {
-  return useUiStore().showsOverlayDraft(image.id)
+  return useUiStore().mapMode === "contributions"
     ? useOverlayStore().caption(image)
     : image.caption;
 }
@@ -26,8 +26,7 @@ export function resolveOverlayCorners(image: MapImage): Quad | null {
     if (preview?.side === "suggested" && preview.change.entityId === image.id)
       return preview.change.newValue;
   }
-  const corners = ui.showsOverlayDraft(image.id)
-    ? useOverlayStore().draftCorners(image)
-    : image.corners;
+  const corners =
+    ui.mapMode === "contributions" ? useOverlayStore().draftCorners(image) : image.corners;
   return isValidQuad(corners) ? corners : null;
 }

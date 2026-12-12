@@ -13,7 +13,7 @@ export function hasOpenChangeRequest(overlay: MapImage): boolean {
 
 export function showsSuggestedState(overlay: MapImage): boolean {
   const ui = useUiStore();
-  if (ui.showsOverlayDraft(overlay.id)) {
+  if (ui.mapMode === "contributions") {
     return !useOverlayStore().showsApproved(overlay.id);
   }
   if (ui.mapMode !== "moderation") return false;

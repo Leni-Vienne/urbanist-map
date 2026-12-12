@@ -5,7 +5,7 @@
         type="button"
         class="relative size-10 shrink-0 overflow-hidden rounded-md bg-(--p-content-hover-background) cursor-pointer hover:outline-2 hover:outline-primary-color"
         :aria-label="`${$t(image.kind === 'map' && image.status !== 'draft' ? 'project.centerOnMap' : 'overlay.viewFullImage')} (${image.header})`"
-        :aria-current="image.id === focus.selectedOverlayId ? 'true' : undefined"
+        :aria-current="image.id === ui.selectedOverlayId ? 'true' : undefined"
         @click="$emit('open')"
       >
         <img
@@ -57,7 +57,7 @@
         @click="actions?.toggle($event)"
       />
     </div>
-    <OverlayEditor v-if="editing" class="mt-3" :overlay-id="image.id" inline />
+    <OverlayEditor v-if="editing" class="mt-3" :overlay-id="image.id" />
     <component
       :is="editing ? 'div' : Popover"
       v-if="hasActions"
@@ -122,7 +122,7 @@ import Popover, { type PopoverMethods } from "primevue/popover";
 import type { ProjectImage } from "@/composables/project/useProjectImages";
 import { useImageErrors } from "@/composables/ui/useImageErrors";
 import OverlayEditor from "@/components/map/OverlayEditor.vue";
-import { useFocusStore } from "@/stores/focusStore";
+import { useUiStore } from "@/stores/uiStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { imageRequiresCredentials } from "@/utils/imageUrl";
 import WithdrawOverlayChangesButton from "./WithdrawOverlayChangesButton.vue";
@@ -140,7 +140,7 @@ const emit = defineEmits<{
   remove: [];
 }>();
 
-const focus = useFocusStore();
+const ui = useUiStore();
 const overlays = useContributionStore();
 const { imageErrors, handleImageError } = useImageErrors();
 const thumbnailUrl = computed(() => image.thumbnailUrl ?? image.url);

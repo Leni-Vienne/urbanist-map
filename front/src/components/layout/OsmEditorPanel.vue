@@ -2,18 +2,15 @@
   <OsmEditorFrame
     :target="target"
     :copy-language="copyLanguage"
-    :has-base="showDraft && Boolean(draft?.base)"
-    :creating="newWayDraft"
-    :loading="initializing"
+    :view="editorView"
     :publishing="publishing"
-    :review-action="showDraft"
     :review-disabled="!reviewInput || publishing"
     :error-message="showReview ? '' : errorMessage"
     :back="backAction"
     @review="openReview"
   >
     <OsmSignInButton
-      v-if="signInRequired"
+      v-if="editorView === 'signIn'"
       :label="auth.isAuthenticated ? t('ui.authorize') : t('ui.signIn')"
       :before-redirect="saveBeforeAuthorization"
     >
@@ -33,8 +30,8 @@
         {{ t("ui.changeset") }}
       </a>
     </div>
-    <template v-else-if="editorAvailable">
-      <p v-if="!errorMessage && (choosingWay || nearbyWays)" class="mb-3 text-sm" role="status">
+    <template v-else-if="editorView === 'picker' || editorView === 'choices'">
+      <p v-if="!errorMessage" class="mb-3 text-sm" role="status">
         {{ t(nearbyWays ? "ui.selectHint" : "ui.chooseEditArea") }}
       </p>
       <ul v-if="nearbyWays?.length" class="mb-3 flex flex-wrap gap-2">
@@ -50,7 +47,7 @@
         </li>
       </ul>
       <Button
-        v-if="choosingWay && !openedFromProject"
+        v-if="editorView === 'picker' && target.wayId === null"
         size="small"
         severity="secondary"
         outlined
@@ -293,7 +290,6 @@ import { LngLatBounds, type Map as MaplibreMap } from "maplibre-gl";
 import { TRPCClientError } from "@trpc/client";
 import { trpc, type RouterInput, type RouterOutput } from "@/client";
 import { useAuthStore } from "@/stores/authStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore, type OsmEditorTarget } from "@/stores/uiStore";
@@ -401,7 +397,6 @@ type ProjectLookupRejection = {
 const auth = useAuthStore();
 const ui = useUiStore();
 const props = defineProps<{ target: OsmEditorTarget }>();
-const openedFromProject = computed(() => props.target.wayId !== null);
 const { locale, t: tApp } = useI18n({ useScope: "global" });
 const language = ref(loadOsmEditorLocale());
 const appLanguage = computed(() => (locale.value === "fr" ? "fr" : "en"));
@@ -442,29 +437,23 @@ const uncertainPublication = computed(() =>
   typeof publication.value === "object" ? publication.value : null,
 );
 const publishing = computed(() => publication.value === "publishing");
-const initializing = ref(true);
-const needsAuthorization = ref(false);
-const signInRequired = computed(() => needsAuthorization.value || !auth.isAuthenticated);
+const access = ref<"loading" | "signIn" | "ready">("loading");
 const draft = ref<Draft | null>(null);
 const reviewing = ref(false);
-const showReview = computed(
-  () =>
-    reviewing.value && Boolean(draft.value) && !signInRequired.value && !uncertainPublication.value,
-);
-const editorAvailable = computed(
-  () => !initializing.value && !signInRequired.value && !uncertainPublication.value,
-);
-const showDraft = computed(
-  () => editorAvailable.value && draft.value !== null && nearbyWays.value === null,
-);
-const choosingWay = computed(() => editorAvailable.value && !draft.value && !nearbyWays.value);
-const backAction = computed(() => {
-  if (editorAvailable.value && nearbyWays.value) return closeCandidates;
-  return editorAvailable.value && !openedFromProject.value && draft.value
-    ? returnToPicker
-    : undefined;
+const editorView = computed(() => {
+  if (access.value !== "ready") return access.value;
+  if (uncertainPublication.value) return "unknown";
+  if (nearbyWays.value) return "choices";
+  if (!draft.value) return "picker";
+  return draft.value.base ? "edit" : "draw";
 });
-const newWayDraft = computed(() => editorAvailable.value && draft.value?.base === null);
+const newWayDraft = computed(() => editorView.value === "draw");
+const showDraft = computed(() => newWayDraft.value || editorView.value === "edit");
+const showReview = computed(() => reviewing.value && showDraft.value);
+const backAction = computed(() => {
+  if (editorView.value === "choices") return closeCandidates;
+  return showDraft.value && props.target.wayId === null ? returnToPicker : undefined;
+});
 const tileLoader = createOsmEditorTileLoader<OsmAreaWay[]>(
   (tile, signal) => trpc.osmEditor.snappingTile.query(tile, { ...requestOptions, signal }),
   (view) => {
@@ -473,7 +462,12 @@ const tileLoader = createOsmEditorTileLoader<OsmAreaWay[]>(
 );
 const pickerBusy = computed(() => publishing.value || lookupRequest.value !== null);
 const canLookupWay = computed(
-  () => editorAvailable.value && !newWayDraft.value && !publishing.value && !showReview.value,
+  () =>
+    (editorView.value === "picker" ||
+      editorView.value === "choices" ||
+      editorView.value === "edit") &&
+    !publishing.value &&
+    !showReview.value,
 );
 const areaStatus = computed(readAreaStatus);
 const geometry = computed(() => draft.value?.polygon?.current);
@@ -742,8 +736,7 @@ function readReviewInput(): RouterInput["osmEditor"]["publish"] | null {
   const current = draft.value;
   if (
     !current ||
-    initializing.value ||
-    signInRequired.value ||
+    !showDraft.value ||
     (!current.base && !featureKind.value) ||
     tagTypeError.value ||
     current.newTagKey ||
@@ -774,14 +767,14 @@ function setError(key: OsmEditorMessageKey | null, detail = ""): void {
 
 function report(error: unknown, display: (key: OsmEditorMessageKey) => void = setError): void {
   if (error instanceof TRPCClientError && error.data?.code === "UNAUTHORIZED") {
-    needsAuthorization.value = true;
+    access.value = "signIn";
     return;
   }
   const message = error instanceof Error ? error.message : "";
   if (message.startsWith("osmEditor.")) {
     const key = message.slice("osmEditor.".length);
     if (isOsmEditorMessageKey(key)) {
-      if (key === "authorize") needsAuthorization.value = true;
+      if (key === "authorize") access.value = "signIn";
       else display(key);
       return;
     }
@@ -829,9 +822,8 @@ function handleGeometryShortcut(event: KeyboardEvent): boolean {
   const polygon = draft.value?.polygon;
   if (
     !polygon ||
-    publishing.value ||
+    !newWayDraft.value ||
     showReview.value ||
-    signInRequired.value ||
     publication.value ||
     !editor.value ||
     editor.value.isDragging() ||
@@ -905,9 +897,8 @@ function openCandidate(way: WayCandidate): void {
   if (draft.value?.base?.base.id !== way.base.id) {
     if (!mayDiscard()) return;
     setWay(way);
-    const focus = useFocusStore();
-    if (way.projectId) focus.selectProject(way.projectId);
-    else focus.setSelectionTarget(null);
+    if (way.projectId) ui.select({ kind: "project", projectId: way.projectId });
+    else ui.select(null);
   }
   nearbyWays.value = null;
 }
@@ -967,7 +958,7 @@ async function lookupWayAt(input: OsmMapLookup): Promise<void> {
   cancelLookup();
   const request = new AbortController();
   lookupRequest.value = request;
-  const ownsNavigation = useFocusStore().beginNavigation();
+  const ownsNavigation = ui.beginNavigation();
   const isCurrent = () => !request.signal.aborted && ownsNavigation();
   const options = { ...requestOptions, signal: request.signal };
   if (!draft.value) setError(null);
@@ -1044,9 +1035,9 @@ async function finishPublication(result: Extract<PublishResult, { status: "publi
   if (projectId) {
     feed.isOsmIncluded = true;
     ui.selectTab("explore");
-    useFocusStore().selectProject(projectId);
+    ui.select({ kind: "project", projectId });
   } else {
-    if (sync === "removed") useFocusStore().clearAllState();
+    if (sync === "removed") ui.select(null);
     ui.closeOsmEditor();
   }
   const toast = sync === "deferred" ? toastWarn : toastSuccess;
@@ -1130,22 +1121,24 @@ async function initialize(): Promise<void> {
   await auth.initialize();
   if (lifecycle.signal.aborted) return;
   const userId = auth.user?.id;
-  if (userId) {
-    try {
-      const authorized = await trpc.osmEditor.authorization.query(undefined, requestOptions);
-      if (lifecycle.signal.aborted) return;
-      needsAuthorization.value = !authorized;
-      const restored = authorized && (await restoreDraft(userId));
-      const id = props.target.wayId;
-      if (authorized && !restored && id !== null && !lifecycle.signal.aborted) {
-        const way = await trpc.osmEditor.way.query({ id }, requestOptions);
-        if (!lifecycle.signal.aborted) setWay(way, props.target.locateOnOpen);
-      }
-    } catch (error) {
-      if (!lifecycle.signal.aborted) report(error);
+  try {
+    if (!userId || !(await trpc.osmEditor.authorization.query(undefined, requestOptions))) {
+      access.value = "signIn";
+      return;
     }
+    if (lifecycle.signal.aborted) return;
+    const restored = await restoreDraft(userId);
+    const id = props.target.wayId;
+    if (!restored && id !== null && !lifecycle.signal.aborted) {
+      const way = await trpc.osmEditor.way.query({ id }, requestOptions);
+      if (!lifecycle.signal.aborted) setWay(way, props.target.locateOnOpen);
+    }
+    access.value = "ready";
+  } catch (error) {
+    if (lifecycle.signal.aborted) return;
+    access.value = "ready";
+    report(error);
   }
-  initializing.value = false;
 }
 
 function attach(): void {

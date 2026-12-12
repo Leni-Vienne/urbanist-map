@@ -76,18 +76,18 @@ import { hoverPreview, hoverPreviewX, hoverPreviewY } from "@/services/map/hover
 import { PROJECT_TAG_MAP, DEFAULT_TAG_COLOR } from "@/constants/projectTags";
 import LinePreview from "@/components/common/LinePreview.vue";
 import TagChip from "@/components/common/TagChip.vue";
-import { useFocusStore } from "@/stores/focusStore";
+import { useUiStore } from "@/stores/uiStore";
 import { getProjectDisplayName } from "@/utils/projectDisplayName";
 
 const i18n = useI18n();
 const { te: $te, t: $t } = i18n;
-const focusStore = useFocusStore();
+const ui = useUiStore();
 
 // Suppress when a persistent detail panel is already open for the hovered project
 const suppress = computed(() => {
   const preview = hoverPreview.value;
   if (!preview || preview.type !== "project") return false;
-  return focusStore.selectedProjectId === preview.projectId;
+  return ui.selectedProjectId === preview.projectId;
 });
 
 // Cluster tag breakdown ordered by descending count, so the chip listed first matches the cluster

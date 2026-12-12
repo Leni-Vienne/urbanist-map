@@ -12,7 +12,7 @@
     @mousemove.stop
     @dblclick.stop
     @mouseenter="hoverProject"
-    @mouseleave="focus.setHoverTarget(null)"
+    @mouseleave="ui.hover = null"
   >
     <div class="render-pin-frame">
       <button
@@ -66,7 +66,7 @@ import { useI18n } from "vue-i18n";
 import type { RenderImagePinData } from "@/services/map/renderImagePin";
 import { imageRequiresCredentials } from "@/utils/imageUrl";
 import { clearHoverPreview } from "@/services/map/hoverPreviewState";
-import { useFocusStore } from "@/stores/focusStore";
+import { useUiStore } from "@/stores/uiStore";
 import { isMobile } from "@/services/core/viewport";
 
 const props = defineProps<{ data: RenderImagePinData; selected: boolean }>();
@@ -75,7 +75,7 @@ const emit = defineEmits<{
   "image-visibility-change": [visible: boolean];
 }>();
 const { t } = useI18n();
-const focus = useFocusStore();
+const ui = useUiStore();
 const failed = ref(false);
 const loaded = ref(false);
 const previewDimensions = ref({ width: 56, height: 42 });
@@ -113,12 +113,12 @@ function handleImageError(): void {
 
 function hoverProject(): void {
   clearHoverPreview();
-  focus.setHoverTarget({ kind: "project", projectId: props.data.projectId });
+  ui.hover = { kind: "project", projectId: props.data.projectId };
 }
 
 function openProject(): void {
   clearHoverPreview();
-  focus.selectProject(props.data.projectId, "render");
+  ui.select({ kind: "render", projectId: props.data.projectId });
 }
 </script>
 

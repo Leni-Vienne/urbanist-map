@@ -22,7 +22,7 @@ const originalFetch = globalThis.fetch;
 beforeEach(() => {
   setActivePinia(createPinia());
   // Drive requests explicitly so debounce timers cannot start background requests.
-  useUiStore().activeTab = "filter";
+  useUiStore().selectTab("filter");
   selectedProjectTags.value = [];
 });
 
@@ -408,7 +408,7 @@ test("disposing the feed cancels its scheduled filter refresh", async () => {
   feed.isOsmIncluded = true;
   await nextTick();
   const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected request"));
-  useUiStore().activeTab = "explore";
+  useUiStore().selectTab("explore");
   selectedProjectTags.value = ["rail"];
   // Let the watcher schedule its debounce before disposing its owning store.
   await nextTick();

@@ -2,7 +2,6 @@ import { useSubmissionStore } from "@/stores/submissionStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useModerationStore } from "@/stores/moderationStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -20,7 +19,6 @@ export function signOut() {
   useOverlayStore().clearAllState();
   useModerationStore().clearAllState();
   useContributionStore().clearAllState();
-  useFocusStore().clearAllState();
 
   return signOutRequest;
 }

@@ -6,8 +6,8 @@
     <template v-for="tab in TABS" :key="tab.labelKey">
       <button
         v-if="
-          (!tab.mobileOnly || variant === 'mobile') &&
-          (!tab.requiresModerator || authStore.isModerator)
+          (tab.key !== 'filter' || variant === 'mobile') &&
+          (tab.key !== 'moderation' || authStore.isModerator)
         "
         type="button"
         :class="[
@@ -22,7 +22,13 @@
         :aria-current="isSelected(tab) ? 'true' : undefined"
         @click="selectTab(tab)"
       >
-        {{ $t(variant === "desktop" ? (tab.desktopLabelKey ?? tab.labelKey) : tab.labelKey) }}
+        {{
+          $t(
+            variant === "desktop" && tab.key === "explore" && !tab.includesOsm
+              ? "project.images"
+              : tab.labelKey,
+          )
+        }}
       </button>
     </template>
 
@@ -67,31 +73,22 @@ const showFilterDot = computed(
   () => activeFilterCount.value > 0 || feedStore.mapArea !== null || !filtersSeen.value,
 );
 
-type Tab = {
-  key: PanelTab;
-  labelKey: string;
-  desktopLabelKey?: string;
-  includesOsm?: boolean;
-  mobileOnly?: boolean;
-  requiresModerator?: boolean;
-};
+type Tab = { labelKey: string } & (
+  | { key: "explore"; includesOsm: boolean }
+  | { key: Exclude<PanelTab, "explore"> }
+);
 
 const TABS: Tab[] = [
-  {
-    key: "explore",
-    labelKey: "navigation.urbanistmap",
-    desktopLabelKey: "project.images",
-    includesOsm: false,
-  },
+  { key: "explore", labelKey: "navigation.urbanistmap", includesOsm: false },
   { key: "explore", labelKey: "project.osmSource", includesOsm: true },
-  { key: "filter", labelKey: "navigation.filter", mobileOnly: true },
+  { key: "filter", labelKey: "navigation.filter" },
   { key: "contribute", labelKey: "navigation.contribute" },
-  { key: "moderation", labelKey: "moderation.title", requiresModerator: true },
+  { key: "moderation", labelKey: "moderation.title" },
 ];
 
 const props = defineProps<{
   activeTab: PanelTab | null;
-  variant?: "desktop" | "mobile";
+  variant: "desktop" | "mobile";
   filtersOpen?: boolean;
 }>();
 
@@ -103,13 +100,13 @@ const emit = defineEmits<{
 function isSelected(tab: Tab): boolean {
   return (
     props.activeTab === tab.key &&
-    (tab.includesOsm === undefined || tab.includesOsm === feedStore.isOsmIncluded)
+    (tab.key !== "explore" || tab.includesOsm === feedStore.isOsmIncluded)
   );
 }
 
 function selectTab(tab: Tab): void {
   if (!uiStore.selectTab(tab.key)) return;
-  if (tab.includesOsm !== undefined) feedStore.isOsmIncluded = tab.includesOsm;
+  if (tab.key === "explore") feedStore.isOsmIncluded = tab.includesOsm;
   emit("select");
 }
 </script>

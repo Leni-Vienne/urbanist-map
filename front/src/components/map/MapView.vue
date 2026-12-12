@@ -44,9 +44,9 @@
       <SatellitePreview />
       <RenderImageMarkers />
       <OverlayFloatingToolbar
-        v-if="focusStore.selectedOverlayId && !uiStore.osmEditorOpen"
-        :key="focusStore.selectedOverlayId"
-        :overlay-id="focusStore.selectedOverlayId"
+        v-if="uiStore.selectedOverlayId && !uiStore.osmEditorOpen"
+        :key="uiStore.selectedOverlayId"
+        :overlay-id="uiStore.selectedOverlayId"
       />
     </div>
   </div>
@@ -65,7 +65,6 @@ import { installPropertyPointDevTools } from "@/services/dev/propertyPoints";
 
 import { useI18n } from "vue-i18n";
 import { useUiStore } from "@/stores/uiStore";
-import { useFocusStore } from "@/stores/focusStore";
 
 import SatellitePreview from "@/components/map/SatellitePreview.vue";
 import ZoomControls from "@/components/map/ZoomControls.vue";
@@ -81,7 +80,6 @@ const CitySearch = defineAsyncComponent(() => mapUIBundle.then((m) => m.CitySear
 const SettingsButton = defineAsyncComponent(() => mapUIBundle.then((m) => m.SettingsButton));
 
 const uiStore = useUiStore();
-const focusStore = useFocusStore();
 
 const { t } = useI18n();
 const isLoading = ref(true);

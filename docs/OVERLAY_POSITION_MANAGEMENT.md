@@ -7,7 +7,7 @@
 
 `overlayStore.commitOverlayEdit` pushes one state, skips unchanged entries and drops the redo branch. Cropping commits its pixels and corners together. `resetHistoryBaseline` clears the history and restores the resting corners and pristine image. The editor offers approved/suggested comparison before a geometry edit creates history.
 
-In Explore, closing an image editor restores the approved corners on the map and keeps the draft. After undoing back to the start, the editor and submission both follow the latest resting position. The original history baseline can be older than a server refresh.
+Returning to Explore restores approved corners and keeps the draft. Closing the inline editor in Contribute keeps draft positions visible. After undoing back to the start, the editor and submission both follow the latest resting position. The original history baseline can be older than a server refresh.
 
 Returning to the starting corners is clean even when redo remains available. New uploads are always unsaved.
 

@@ -4,9 +4,8 @@ import { displayedMapImage } from "@/services/overlay/data";
 import { useUiStore } from "@/stores/uiStore";
 import { useModerationStore } from "@/stores/moderationStore";
 import { getMapOrNull } from "@/services/core/map";
-import { getOverlayBounds } from "@/services/overlay/markers";
 import { getRasterCorners } from "@/services/overlay/mapLayers";
-import { openOverlayDetail } from "@/services/overlay/selection";
+import { openOverlayDetail } from "@/services/overlay/navigation";
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import type { PositionChangeRequest } from "@/types/index";
 import { toastError } from "@/services/core/toast";
@@ -19,7 +18,7 @@ export function previewGeometry(change: PositionChangeRequest, type: "old" | "ne
   const corners = type === "old" ? change.oldValue : change.newValue;
 
   const overlayId = change.entityId;
-  const wasRendered = getRasterCorners(overlayId) !== null;
+  const rendered = getRasterCorners(overlayId);
   const isToggling = moderation.previewState?.change.id === change.id;
   const overlay = displayedMapImage(overlayId);
   if (!overlay) {
@@ -28,9 +27,8 @@ export function previewGeometry(change: PositionChangeRequest, type: "old" | "ne
   }
 
   try {
-    // Capture the displayed bounds before changing intent or the edit position.
-    const bounds = wasRendered && !isToggling ? getOverlayBounds(overlay) : null;
-    const targetBounds = bounds ?? new LngLatBounds();
+    const targetBounds = new LngLatBounds();
+    if (rendered && !isToggling) for (const corner of rendered) targetBounds.extend(corner);
     for (const corner of corners) targetBounds.extend(corner);
 
     moderation.previewIntent = { changeId: change.id, side };

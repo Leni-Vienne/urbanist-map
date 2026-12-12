@@ -197,7 +197,6 @@ import { toastError, toastSuccess } from "@/services/core/toast";
 
 import { ref, shallowRef, computed, onScopeDispose } from "vue";
 import { useI18n } from "vue-i18n";
-import { useFocusStore } from "@/stores/focusStore";
 import { usePublishedStore } from "@/stores/publishedStore";
 import { useUiStore, type ImageUploadTarget } from "@/stores/uiStore";
 import { useContributionStore } from "@/stores/contributionStore";
@@ -212,7 +211,6 @@ type ImageSelection =
   | { type: "error"; message: string };
 
 const { t } = useI18n();
-const focus = useFocusStore();
 const uiStore = useUiStore();
 const submissionStore = useSubmissionStore();
 const drafts = useOverlayStore();
@@ -354,8 +352,8 @@ function handleConfirm() {
       previewUrl: selection.value.previewUrl,
     });
     handleClose();
-    if (focus.selectedProjectId === projectId && uiStore.activeTab === "contribute") {
-      focus.selectProject(projectId, "render");
+    if (uiStore.selectedProjectId === projectId && uiStore.activeTab === "contribute") {
+      uiStore.select({ kind: "render", projectId });
       return;
     }
     toastSuccess(t("imageUpload.renderStaged"), t("imageUpload.renderStagedDetail"));

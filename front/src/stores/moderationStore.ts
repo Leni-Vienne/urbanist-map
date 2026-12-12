@@ -1,5 +1,4 @@
 import { useAuthStore } from "@/stores/authStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
 import { t } from "@/locales";
 import { toastError } from "@/services/core/toast";
@@ -18,7 +17,6 @@ type PreviewState = { change: PositionChangeRequest; side: "current" | "suggeste
 
 export const useModerationStore = defineStore("moderation", () => {
   const authStore = useAuthStore();
-  const focusStore = useFocusStore();
   const uiStore = useUiStore();
   let moderationFetchToken = 0;
   const projectsById = shallowRef<Record<string, ProjectPreview>>({});
@@ -28,7 +26,7 @@ export const useModerationStore = defineStore("moderation", () => {
 
   const previewState = computed<PreviewState>(() => {
     if (uiStore.mapMode !== "moderation") return null;
-    const overlayId = focusStore.selectedOverlayId;
+    const overlayId = uiStore.selectedOverlayId;
     if (overlayId === null) return null;
     const matchesSelection = (change: PendingChangeRequest): change is PositionChangeRequest =>
       change.entityId === overlayId && change.fieldName === "corners" && !change.invalid;

@@ -3,7 +3,6 @@ import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "@/stores/authStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useFocusStore } from "@/stores/focusStore";
 import * as crop from "./crop";
 import * as layers from "./mapLayers";
 import { usePlacementSession } from "./placementSession";
@@ -39,7 +38,7 @@ function openPlacement() {
     corners,
     caption: null,
   });
-  useFocusStore().setSelectionTarget({ kind: "overlay", overlayId: id, projectId });
+  useUiStore().select({ kind: "overlay", overlayId: id, projectId });
   expect(useUiStore().openOverlayEditor(id)).toBeTrue();
   return usePlacementSession(id, ({ x, y }) => ({ lng: x / 100000, lat: -y / 100000 }));
 }

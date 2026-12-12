@@ -20,7 +20,7 @@
 
     <div class="relative flex-1 flex flex-col min-h-0">
       <div
-        v-if="uiStore.contributionTabActive && !uiStore.detailVisible && !uiStore.dockedEditor"
+        v-if="uiStore.contributionTabActive && !uiStore.detailVisible && !uiStore.osmEditorOpen"
         class="flex min-h-11 shrink-0 items-center justify-between gap-2 px-4"
       >
         <h2 class="text-sm font-semibold">{{ $t("project.images") }}</h2>
@@ -48,7 +48,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, watch } from "vue";
 import { DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT, useUiStore } from "@/stores/uiStore";
-import { useFocusStore } from "@/stores/focusStore";
 
 import DraggableDrawer from "./DraggableDrawer.vue";
 import PanelContent from "./PanelContent.vue";
@@ -59,32 +58,24 @@ import SatellitePreview from "@/components/map/SatellitePreview.vue";
 const ProjectDetailPanel = defineAsyncComponent(() => import("./ProjectDetailPanel.vue"));
 
 const uiStore = useUiStore();
-const focusStore = useFocusStore();
 
-const peekTarget = computed(getPeekTarget);
+const peekTarget = computed(() =>
+  uiStore.detailVisible ? (uiStore.selectedOverlayId ?? uiStore.selectedProjectId) : null,
+);
 
-function expandDrawer(collapsed: boolean): void {
+function expandDrawer(collapsed: boolean) {
   if (collapsed) uiStore.mobileDrawerHeightPercent = DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT;
 }
 
-function expandForPanel(minimum: number): void {
-  uiStore.mobileDrawerHeightPercent = Math.max(uiStore.mobileDrawerHeightPercent, minimum);
-}
-
-function minimumPanelHeight(): number {
-  if (uiStore.osmEditorOpen || uiStore.editingOverlayId) {
-    return DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT;
-  }
-  return 0;
-}
-
-watch(minimumPanelHeight, expandForPanel, { immediate: true, flush: "post" });
-
-function getPeekTarget(): string | null {
-  const selection = focusStore.selection;
-  if (!uiStore.detailVisible || !selection) return null;
-  return selection.kind === "overlay"
-    ? `overlay:${selection.overlayId}`
-    : `project:${selection.projectId}`;
-}
+watch(
+  () => uiStore.osmEditorOpen || Boolean(uiStore.editingOverlayId),
+  (editing) => {
+    if (editing)
+      uiStore.mobileDrawerHeightPercent = Math.max(
+        uiStore.mobileDrawerHeightPercent,
+        DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT,
+      );
+  },
+  { immediate: true, flush: "post" },
+);
 </script>

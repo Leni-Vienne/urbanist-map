@@ -2,7 +2,7 @@ import { usePublishedStore } from "@/stores/publishedStore";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
 import superjson from "superjson";
-import { useFocusStore } from "@/stores/focusStore";
+import { useUiStore } from "@/stores/uiStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useAuthStore } from "./authStore";
 import { projectFixture } from "@/testUtils/projectFixture";
@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 function select(projectId: string): void {
-  useFocusStore().setSelectionTarget({ kind: "project", projectId });
+  useUiStore().select({ kind: "project", projectId });
 }
 
 function project(id: string): ProjectDetailWire {
@@ -84,7 +84,7 @@ describe("project detail loading", () => {
       .mockResolvedValueOnce(response(current));
     const route = new AbortController();
     try {
-      const lookup = handleProjectDeepLink(id, (key) => key, route.signal);
+      const lookup = handleProjectDeepLink(id, route.signal);
       await started.promise;
       await store.loadProjectDetail(id);
       pending.resolve(
@@ -94,7 +94,7 @@ describe("project detail loading", () => {
         }),
       );
       await lookup;
-      expect(useFocusStore().selectedProjectId).toBe(id);
+      expect(useUiStore().selectedProjectId).toBe(id);
       expect(store.getProjectById(id)?.name).toBe(current.name);
     } finally {
       route.abort();
@@ -158,7 +158,7 @@ describe("project detail loading", () => {
         expect(Boolean(store.getProjectById(id))).toBe(cached);
         await detail.retry();
         expect(detail.loadStatus.value).toBe("ready");
-        expect(useFocusStore().selectedProjectId).toBe(id);
+        expect(useUiStore().selectedProjectId).toBe(id);
         expect(store.getProjectById(id)?.name).toBe("Example project");
         expect(fetchSpy).toHaveBeenCalledTimes(2);
       } finally {

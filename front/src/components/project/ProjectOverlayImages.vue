@@ -7,7 +7,7 @@
           :editing="image.id === ui.inlineOverlayId"
           :busy="busy"
           class="min-w-0 rounded-lg px-1.5 py-2"
-          :class="{ 'bg-primary-color/10': image.id === focus.selectedOverlayId }"
+          :class="{ 'bg-primary-color/10': image.id === ui.selectedOverlayId }"
           @open="openImage(image)"
           @edit="editFromGallery(image.id)"
           @close="closeEditor(image.id)"
@@ -37,9 +37,8 @@ import {
   type ProjectRenderImage,
 } from "@/composables/project/useProjectImages";
 import type { WikidataEntity } from "@/composables/project/useWikidataEntity";
-import { closeImageEditor, editImage, showOverlayOnMap } from "@/services/overlay/navigation";
+import { editImage, showOverlayOnMap } from "@/services/overlay/navigation";
 import { confirmAndDeleteOverlay } from "@/services/entity/entityRemoval";
-import { useFocusStore } from "@/stores/focusStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -53,7 +52,6 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ preview: [image: ProjectImage] }>();
 const { t } = useI18n();
-const focus = useFocusStore();
 const overlays = useOverlayStore();
 const submission = useSubmissionStore();
 const ui = useUiStore();
@@ -74,7 +72,7 @@ const busy = computed(
     submission.isSubmitting,
 );
 const originalImageId = computed(() => {
-  const id = focus.selectedOverlayId;
+  const id = ui.selectedOverlayId;
   const image = id && overlays.getMapImage(id);
   return image && image.status === "pending" ? image.replacesOverlayId : null;
 });
@@ -99,7 +97,7 @@ async function editFromGallery(id: string): Promise<void> {
 }
 
 async function closeEditor(id: string): Promise<void> {
-  closeImageEditor(id);
+  ui.closeOverlayEditor(id);
   await nextTick();
   if (!ui.editingOverlayId) document.getElementById(`project-image-actions-${id}`)?.focus();
 }

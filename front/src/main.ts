@@ -12,7 +12,6 @@ import {
   setI18nInstance,
 } from "./locales";
 import { initializeKeyboardCommands } from "./services/core/keyboardCommands";
-import { startDetailWatcher } from "./services/map/projectDetailWatcher";
 import { installBundleReport } from "./services/dev/bundleReport";
 import { installAppLifecycle } from "./services/core/appLifecycle";
 import { initTheme } from "./composables/core/useTheme";
@@ -44,10 +43,6 @@ updateTranslationSettings(currentLocale);
 const app = createApp(App);
 
 app.use(createPinia());
-
-// Detail watcher drives detail-state-driven side effects across the map. Initialize once
-// after Pinia is installed so click handlers only need to toggle detail state.
-startDetailWatcher();
 
 // One document-level keydown owner; map-owned commands register with the map runtime.
 initializeKeyboardCommands();

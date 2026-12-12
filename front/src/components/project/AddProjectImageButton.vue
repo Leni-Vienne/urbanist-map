@@ -30,7 +30,7 @@ const submission = useSubmissionStore();
 
 function addImage(): void {
   if (!auth.isAuthenticated) {
-    ui.openAuthModal();
+    ui.authModalVisible = true;
     return;
   }
   ui.openImageUpload({ type: "upload", projectId: props.project.id, step: "choose" });

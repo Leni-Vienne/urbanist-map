@@ -20,7 +20,7 @@
           type="button"
           :aria-label="$t('common.close')"
           :class="headerButtonClass"
-          @click="focusStore.setSelectionTarget(null)"
+          @click="uiStore.select(null)"
         >
           <i class="pi pi-times" aria-hidden="true"></i>
         </button>
@@ -156,7 +156,7 @@
                 type="button"
                 :aria-label="$t('common.close')"
                 :class="headerButtonClass"
-                @click="focusStore.setSelectionTarget(null)"
+                @click="uiStore.select(null)"
               >
                 <i class="pi pi-times" aria-hidden="true"></i>
               </button>
@@ -288,7 +288,6 @@ import { useWikidataEntity } from "@/composables/project/useWikidataEntity";
 import { useImageErrors } from "@/composables/ui/useImageErrors";
 
 import { useAuthStore } from "@/stores/authStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT, useUiStore } from "@/stores/uiStore";
 
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
@@ -319,7 +318,6 @@ const titleBar = useTemplateRef<HTMLElement>("titleBar");
 const lightbox = useTemplateRef<InstanceType<typeof ImageLightbox>>("lightbox");
 
 const authStore = useAuthStore();
-const focusStore = useFocusStore();
 const uiStore = useUiStore();
 const canContribute = computed(() => uiStore.activeTab === "contribute");
 const { project, loadStatus, retry } = useDetailProject();
@@ -338,9 +336,7 @@ function replaceProjectSummary(): void {
 watchPostEffect(replaceProjectSummary);
 const osmEditTarget = computed(() => {
   const current = displayedProject.value;
-  return current && loadStatus.value === "ready"
-    ? getOsmEditTarget(current, authStore.osmSandbox)
-    : null;
+  return current ? getOsmEditTarget(current, authStore.osmSandbox) : null;
 });
 const canEditOsm = computed(() => typeof osmEditTarget.value === "number");
 const hasImageChanges = computed(() =>
@@ -352,10 +348,7 @@ const { entity: wikidataEntity } = useWikidataEntity(
 );
 const projectRender = useProjectRender(displayedProject, canContribute);
 const { imageErrors, handleImageError } = useImageErrors();
-const showSelectedRender = computed(() => {
-  const selection = focusStore.selection;
-  return selection?.kind === "project" && selection.media === "render";
-});
+const showSelectedRender = computed(() => uiStore.selection?.kind === "render");
 const squareLogoUrl = ref<string | null>(null);
 watch(
   () => wikidataEntity.value?.logoUrl,
@@ -363,12 +356,12 @@ watch(
     squareLogoUrl.value = null;
     if (!url) return;
     const probe = new Image();
-    probe.onload = () => {
+    probe.addEventListener("load", () => {
       if (url !== wikidataEntity.value?.logoUrl) return;
       // allowing only square logos, others don't really fit and are often text-heavy
       if (probe.naturalWidth > 0 && probe.naturalWidth === probe.naturalHeight)
         squareLogoUrl.value = url;
-    };
+    });
     probe.src = url;
   },
   { immediate: true },
@@ -543,7 +536,7 @@ function resetDetailScroll(): void {
 watch(
   [
     () => displayedProject.value?.id,
-    () => (canContribute.value ? null : focusStore.selectedOverlayId),
+    () => (canContribute.value ? null : uiStore.selectedOverlayId),
     () => (projectRender.value?.status === "draft" ? projectRender.value.id : undefined),
     showSelectedRender,
     canContribute,
@@ -589,19 +582,19 @@ async function showImages(): Promise<void> {
 async function editOsmWay(): Promise<void> {
   const wayId = osmEditTarget.value;
   if (typeof wayId !== "number") return;
-  const ownsNavigation = focusStore.beginNavigation();
-  if (!(await authStore.initialize()) || !ownsNavigation() || osmEditTarget.value !== wayId) return;
-  uiStore.openOsmEditor(wayId);
+  const current = uiStore.beginNavigation();
+  if ((await authStore.initialize()) && current() && osmEditTarget.value === wayId)
+    uiStore.openOsmEditor(wayId);
 }
 
 async function handleRetry(): Promise<void> {
-  const projectId = focusStore.selectedProjectId;
+  const projectId = uiStore.selectedProjectId;
   const restoreFocus = detailPanel.value?.contains(document.activeElement);
   await retry();
   await nextTick();
   if (
     restoreFocus &&
-    focusStore.selectedProjectId === projectId &&
+    uiStore.selectedProjectId === projectId &&
     document.activeElement === document.body
   ) {
     closeButton.value?.focus();

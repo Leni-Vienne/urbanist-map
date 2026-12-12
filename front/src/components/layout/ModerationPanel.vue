@@ -56,7 +56,7 @@
           <div
             class="flex items-start gap-3"
             :class="{
-              'border-l-2 border-primary-color pl-2': focusStore.selectedOverlayId === image.id,
+              'border-l-2 border-primary-color pl-2': ui.selectedOverlayId === image.id,
             }"
           >
             <button
@@ -228,8 +228,7 @@ import { useModerationStore } from "@/stores/moderationStore";
 import { useAuthStore } from "@/stores/authStore";
 import type { ReviewImage, UserStatsPayload } from "@/types/index";
 import { trpc } from "@/client";
-import { handleOverlayClickNavigation } from "@/services/overlay/clickHandler";
-import { useFocusStore } from "@/stores/focusStore";
+import { useUiStore } from "@/stores/uiStore";
 import { previewGeometry } from "@/services/overlay/changeRequestPreview";
 import { showOverlayOnMap } from "@/services/overlay/navigation";
 import { getProjectDisplayName } from "@/utils/projectDisplayName";
@@ -254,7 +253,7 @@ const authStore = useAuthStore();
 const { setOverlayStatus, fetchPendingSubmissions, refreshAfterDecision } = useModeration();
 onMounted(fetchPendingSubmissions);
 
-const focusStore = useFocusStore();
+const ui = useUiStore();
 const lightbox = useTemplateRef<InstanceType<typeof ImageLightbox>>("lightbox");
 const isLoading = computed(() => moderationStore.isLoading);
 const positionSides = [
@@ -324,7 +323,7 @@ watch(
   },
 );
 async function handleViewOverlayPosition(image: ReviewImage) {
-  if (await handleOverlayClickNavigation(image)) viewedOverlayVersions.set(image.id, image.version);
+  if (await showOverlayOnMap(image.id)) viewedOverlayVersions.set(image.id, image.version);
 }
 
 function showReviewConflict(id: string) {

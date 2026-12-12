@@ -11,7 +11,6 @@ import { useSubmissionStore } from "./submissionStore";
 
 import { useOverlayStore } from "./overlayStore";
 import { useProjectStore } from "./projectStore";
-import { useFocusStore } from "./focusStore";
 import { getMapOverlayPlacements } from "@/services/map/viewportRenderLoop";
 import { polygonFromCorners } from "@shared/geometry";
 import { useLatestContributionsStore } from "./latestContributionsStore";
@@ -21,6 +20,7 @@ import { useAuthStore } from "./authStore";
 import { useUiStore } from "./uiStore";
 import { useUserContributions } from "@/composables/project/useUserContributions";
 import { useModeration } from "@/composables/moderation/useModeration";
+import { showOverlayOnMap } from "@/services/overlay/navigation";
 import { restoreOsmEditor } from "@/services/core/osmEditorNavigation";
 import { projectFixture } from "@/testUtils/projectFixture";
 import { getProjectImageEdits, isOverlayUnsaved } from "@/services/overlay/unsavedState";
@@ -177,15 +177,6 @@ test("withdrawing a caption suggestion leaves the published overlay in place", a
 });
 
 test("a late overlay navigation cannot replace a later project selection", async () => {
-  const originalMatchMedia = globalThis.matchMedia;
-  globalThis.matchMedia = (media) =>
-    Object.assign(new EventTarget(), {
-      media,
-      matches: false,
-      onchange: null,
-      addListener() {},
-      removeListener() {},
-    });
   const pending = Promise.withResolvers<Response>();
   const started = Promise.withResolvers<void>();
   const originalFetch = globalThis.fetch;
@@ -201,21 +192,19 @@ test("a late overlay navigation cannot replace a later project selection", async
   // Only map identity is needed: retired navigation must never reach camera or layer methods.
   const currentMap = spyOn(map, "getMapOrNull").mockReturnValue({} as MaplibreMap);
   try {
-    const { navigateToOverlay } = await import("@/services/overlay/navigation");
-    const request = navigateToOverlay("overlay-1");
+    const request = showOverlayOnMap("overlay-1");
     await started.promise;
-    useFocusStore().selectProject("project-2");
+    useUiStore().select({ kind: "project", projectId: "project-2" });
     pending.resolve(
       Response.json([
         { result: { data: superjson.serialize([makeBackendOverlay("Old response")]) } },
       ]),
     );
     expect(await request).toBeFalse();
-    expect(useFocusStore().selectedProjectId).toBe("project-2");
+    expect(useUiStore().selectedProjectId).toBe("project-2");
   } finally {
     fetchSpy.mockRestore();
     currentMap.mockRestore();
-    globalThis.matchMedia = originalMatchMedia;
   }
 });
 
@@ -247,8 +236,8 @@ test("deleting a pending upload removes its row even if the contribution list do
   const contributions = useContributionStore();
   contributions.applyImageUpdates({ [image.id]: image });
   const overlays = useOverlayStore();
-  const focus = useFocusStore();
-  focus.setSelectionTarget({ kind: "overlay", overlayId: image.id, projectId: image.projectId });
+  const focus = useUiStore();
+  focus.select({ kind: "overlay", overlayId: image.id, projectId: image.projectId });
   const logError = spyOn(console, "error").mockImplementation(() => undefined);
   const fetchRequest = spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json([{ result: { data: superjson.serialize(undefined) } }]))
@@ -330,14 +319,14 @@ test("editing a caption keeps other overlays and their history snapshots stable"
 test("Explore can select an offscreen published image before loading project tiles", () => {
   const image = makeMap("feed-image");
   publish(image);
-  useFocusStore().setSelectionTarget({
+  useUiStore().select({
     kind: "overlay",
     overlayId: image.id,
     projectId: image.projectId,
   });
-  expect(useFocusStore().selectedOverlayId).toBe(image.id);
+  expect(useUiStore().selectedOverlayId).toBe(image.id);
   expect(useOverlayStore().getMapImage(image.id)?.corners).toEqual(image.corners);
-  useFocusStore().setSelectionTarget(null);
+  useUiStore().select(null);
   expect(usePublishedStore().byId.has(image.id)).toBeTrue();
 });
 function overlayDraftTest() {
@@ -357,15 +346,15 @@ function overlayDraftTest() {
 
 function projectStateOwnership() {
   test("selects an uncached project immediately by id and clears the hovered overlay", () => {
-    const focus = useFocusStore();
-    focus.selectProject("project-a");
-    focus.setHoverTarget({ kind: "overlay", overlayId: "overlay-1", projectId: "project-a" });
-    expect(focus.highlightedOverlayId).toBe("overlay-1");
+    const focus = useUiStore();
+    focus.select({ kind: "project", projectId: "project-a" });
+    focus.hover = { kind: "overlay", overlayId: "overlay-1", projectId: "project-a" };
+    expect(focus.hover?.kind).toBe("overlay");
 
-    focus.selectProject("project-b");
+    focus.select({ kind: "project", projectId: "project-b" });
 
     expect(focus.selectedProjectId).toBe("project-b");
-    expect(focus.highlightedOverlayId).toBeNull();
+    expect(focus.hover).toBeNull();
   });
 }
 
@@ -548,13 +537,13 @@ function overlayStateOwnership() {
         },
       ],
     });
-    useFocusStore().setSelectionTarget({
+    ui.selectTab("moderation");
+    ui.select({
       kind: "overlay",
       overlayId: baseline.id,
       projectId: baseline.projectId,
     });
     useModerationStore().previewIntent = { changeId: "foreign-change", side: "suggested" };
-    ui.selectTab("moderation");
     expect(resolveOverlayCorners(overlay)).toEqual(foreignCorners);
     const placement = getMapOverlayPlacements().get(overlay.id);
     expect(placement?.corners).toEqual(foreignCorners);
@@ -622,7 +611,7 @@ function overlayStateOwnership() {
   test("keeps unrelated map selections out of personal contributions", () => {
     authenticateTestUser();
     const projectStore = useProjectStore();
-    const focusStore = useFocusStore();
+    const ui = useUiStore();
     const externalProject = {
       ...makePersistedProject("External", "Description"),
       id: "external-project",
@@ -630,7 +619,7 @@ function overlayStateOwnership() {
     };
     projectStore.ingestProjectDetail(externalProject);
     publish(makeMap("external-overlay", "external-project"));
-    focusStore.setSelectionTarget({ kind: "project", projectId: "external-project" });
+    ui.select({ kind: "project", projectId: "external-project" });
 
     const contributions = useUserContributions();
     expect(contributions.value).toEqual({ drafts: [], pending: [], history: [] });
@@ -791,15 +780,13 @@ describe("project state ownership", projectStateOwnership);
 describe("overlay state ownership", overlayStateOwnership);
 describe("moderation state ownership", moderationStateOwnership);
 
-test("opens Add image in Explore and starts replacement from an open image editor", function addImageEditor() {
+test("opens Add image in Explore and binds a replacement to the selected editor", function addImageEditor() {
   const ui = useUiStore();
   const target = { type: "upload", projectId: "project-1", step: "choose" } as const;
   expect(ui.openImageUpload(target)).toBe(false);
 
   authenticateTestUser();
-  expect(ui.openImageUpload({ ...target, step: "overlay", replacesOverlayId: "overlay-1" })).toBe(
-    false,
-  );
+  expect(ui.openOverlayEditor("overlay-1", "replace")).toBe(false);
   expect(ui.openImageUpload(target)).toBe(true);
   expect(ui.editor).toEqual(target);
   expect(ui.activeTab).toBe("explore");
@@ -808,11 +795,10 @@ test("opens Add image in Explore and starts replacement from an open image edito
   expect(ui.editor).toBeNull();
 
   ui.selectTab("explore");
-  expect(ui.openOverlayEditor("overlay-1")).toBe(true);
-  expect(ui.openImageUpload({ ...target, step: "overlay", replacesOverlayId: "overlay-1" })).toBe(
-    true,
-  );
-  expect(ui.mapMode).toBe("view");
+  publish(makeMap("overlay-1"));
+  expect(ui.openOverlayEditor("overlay-1", "replace")).toBe(true);
+  expect(ui.editor).toEqual({ ...target, step: "overlay", replacesOverlayId: "overlay-1" });
+  expect(ui.mapMode).toBe("contributions");
   ui.closeEditor();
 
   ui.openOsmEditor(123);
@@ -825,21 +811,18 @@ test.each(["explore", "contribute"] as const)(
   (tab) => {
     authenticateTestUser();
     const ui = useUiStore();
-    const focus = useFocusStore();
     const overlays = useOverlayStore();
     const first = makeLocalOverlay("first", "project-1");
     const second = makeLocalOverlay("second", "project-1");
     for (const image of [first, second]) {
       overlays.addLocalOverlay(image);
-      focus.setSelectionTarget({ kind: "overlay", overlayId: image.id, projectId: "project-1" });
       expect(ui.openOverlayEditor(image.id)).toBe(true);
       overlays.setCaption(image.id, image.id);
     }
-    expect(ui.overlayEditors.size).toBe(2);
-    expect(ui.mapMode).toBe("view");
+    expect(ui.editingOverlayId).toBe(second.id);
+    expect(ui.mapMode).toBe("contributions");
 
     expect(ui.selectTab(tab)).toBe(true);
-    expect(ui.overlayEditors.size).toBe(0);
     expect(ui.editingOverlayId).toBeNull();
     expect(ui.mapMode).toBe(tab === "explore" ? "view" : "contributions");
     expect(overlays.getMapImage(first.id)?.caption).toBe(first.id);
@@ -847,36 +830,41 @@ test.each(["explore", "contribute"] as const)(
   },
 );
 
-test("changing projects closes the previous image editors and keeps a newly opened editor", () => {
+test("leaving Contribute drops a private image selection but keeps its parent project", () => {
   authenticateTestUser();
   const ui = useUiStore();
-  const focus = useFocusStore();
+  const image = makeLocalOverlay("private", "project-1");
+  useOverlayStore().addLocalOverlay(image);
+  ui.selectTab("contribute");
+  ui.select({ kind: "overlay", overlayId: image.id, projectId: image.projectId });
+  expect(getMapOverlayPlacements().has(image.id)).toBeTrue();
+  ui.selectTab("explore");
+  expect(getMapOverlayPlacements().has(image.id)).toBeFalse();
+  expect(ui.selection).toEqual({ kind: "project", projectId: image.projectId });
+});
+
+test("switching images keeps only the active editor pinned and a stale close cannot dismiss it", () => {
+  authenticateTestUser();
+  const ui = useUiStore();
   const overlays = useOverlayStore();
   const first = makeLocalOverlay("first", "project-1");
   const next = makeLocalOverlay("next", "project-2");
   overlays.addLocalOverlay(first);
   overlays.addLocalOverlay(next);
-  const firstSelection = { kind: "overlay", overlayId: first.id, projectId: "project-1" } as const;
-
-  focus.setSelectionTarget(firstSelection);
   ui.openOverlayEditor(first.id);
-  focus.setSelectionTarget({ kind: "project", projectId: firstSelection.projectId });
-  expect(ui.overlayEditors.has(first.id)).toBe(true);
-
-  focus.setSelectionTarget({ kind: "project", projectId: "project-2" });
-  expect(ui.overlayEditors.size).toBe(0);
-  expect(ui.mapMode).toBe("view");
-  expect(overlays.history(first.id)).toBeUndefined();
-
-  focus.setSelectionTarget(firstSelection);
-  ui.openOverlayEditor(first.id);
-  expect(ui.openOverlayEditor(next.id)).toBe(true);
-  focus.setSelectionTarget({ kind: "overlay", overlayId: next.id, projectId: "project-2" });
-  expect([...ui.overlayEditors.keys()]).toEqual([next.id]);
+  ui.openOverlayEditor(next.id);
+  ui.closeOverlayEditor(first.id);
+  expect(ui.selectedProjectId).toBe(next.projectId);
   expect(ui.editingOverlayId).toBe(next.id);
+  const placements = getMapOverlayPlacements();
+  expect(placements.get(first.id)?.pinned).toBeFalse();
+  expect(placements.get(next.id)?.pinned).toBeTrue();
+  ui.select({ kind: "project", projectId: next.projectId });
+  expect(ui.editingOverlayId).toBeNull();
+  expect(overlays.history(first.id)).toBeUndefined();
 });
 
-test("Explore shows proposed positions only for open images and preserves edits on close", () => {
+test("returning to Explore restores published positions and keeps drafts and history", () => {
   authenticateTestUser();
   const store = useOverlayStore();
   const ui = useUiStore();
@@ -893,9 +881,10 @@ test("Explore shows proposed positions only for open images and preserves edits 
   const unrelated = store.getMapImage("unrelated")!;
   publish(baseline);
   setProposals(baseline.id, [ownRequest(baseline.id, "corners", proposed)]);
-  ui.openOverlayEditor(baseline.id);
-  expect(ui.mapMode).toBe("view");
   expect(resolveOverlayCorners(unrelated)).toEqual(published);
+  ui.openOverlayEditor(baseline.id);
+  expect(ui.mapMode).toBe("contributions");
+  expect(resolveOverlayCorners(unrelated)).toEqual(proposed);
   expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(proposed);
 
   store.comparePosition(baseline.id, true);
@@ -905,7 +894,7 @@ test("Explore shows proposed positions only for open images and preserves edits 
 
   store.comparePosition(baseline.id, true);
   store.commitOverlayEdit(baseline.id, edited);
-  ui.closeOverlayEditor(baseline.id);
+  ui.selectTab("explore");
   expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(published);
   ui.openOverlayEditor(baseline.id);
   expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(edited);
@@ -938,9 +927,8 @@ test.each<{ query: LocationQuery; wayId: number | null; locateOnOpen: boolean }>
 
 test("edits a selected overlay's OSM project in Contribute and returns to the selection", function osmEditorTab() {
   const ui = useUiStore();
-  const focus = useFocusStore();
   const selection = { kind: "overlay", overlayId: "overlay-1", projectId: "project-1" } as const;
-  focus.setSelectionTarget(selection);
+  ui.select(selection);
   ui.openOsmEditor(123);
   expect(ui.activeTab).toBe("contribute");
   expect(ui.editor).toEqual({ type: "osm", wayId: 123, locateOnOpen: false });
@@ -963,7 +951,7 @@ test("edits a selected overlay's OSM project in Contribute and returns to the se
   expect(ui.hasUnsavedOsmWork()).toBe(false);
   expect(ui.closeOsmEditor()).toBe(true);
   expect(ui.activeTab).toBe("contribute");
-  expect(focus.selection).toEqual(selection);
+  expect(ui.selection).toEqual(selection);
   expect(ui.editor).toBeNull();
 });
 

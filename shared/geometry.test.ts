@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { MultiPolygon } from "geojson";
-import { polygonAtPoint } from "./geometry";
+import { polygonAtPoint, polygonContains, polygonFromCorners } from "./geometry";
 
 test("a multipart footprint highlights only the component under the pointer", () => {
   const first = [
@@ -45,4 +45,16 @@ test("a footprint can be selected in a wrapped copy of the map", () => {
   const tile: MultiPolygon = { type: "MultiPolygon", coordinates: [[ring]] };
   expect(polygonAtPoint(tile, [180.01, 0.5])).toEqual({ type: "Polygon", coordinates: [ring] });
   expect(polygonAtPoint(tile, [0, 0.5])).toBeUndefined();
+});
+
+test("image clicks use the same footprint across wrapped map copies", () => {
+  const { coordinates } = polygonFromCorners([
+    { lng: 179, lat: 1 },
+    { lng: 181, lat: 1 },
+    { lng: 181, lat: 0 },
+    { lng: 179, lat: 0 },
+  ]);
+  expect(polygonContains(coordinates, [-179.5, 0.5])).toBeTrue();
+  expect(polygonContains(coordinates, [539.5, 0.5])).toBeTrue();
+  expect(polygonContains(coordinates, [0, 0.5])).toBeFalse();
 });

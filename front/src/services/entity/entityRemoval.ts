@@ -1,7 +1,6 @@
 import { useContributionStore } from "@/stores/contributionStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -12,12 +11,11 @@ import { toastSuccess, toastError } from "@/services/core/toast";
 
 export function removeOverlayFromState(overlayId: string) {
   const overlayStore = useOverlayStore();
-  useUiStore().closeOverlayEditor(overlayId);
 
-  const focus = useFocusStore();
-  if (focus.selectedOverlayId === overlayId) {
-    const projectId = focus.selectedProjectId;
-    focus.setSelectionTarget(projectId ? { kind: "project", projectId } : null);
+  const ui = useUiStore();
+  if (ui.selectedOverlayId === overlayId) {
+    const projectId = ui.selectedProjectId;
+    ui.select(projectId ? { kind: "project", projectId } : null);
   }
 
   overlayStore.removeOverlay(overlayId);

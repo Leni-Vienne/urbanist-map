@@ -32,17 +32,19 @@ function ringContains(ring: Position[], [longitude, latitude]: [number, number])
   return inside;
 }
 
+export function polygonContains(rings: Position[][], point: [number, number]): boolean {
+  const outer = rings[0];
+  return (
+    outer !== undefined &&
+    ringContains(outer, point) &&
+    !rings.slice(1).some((hole) => ringContains(hole, point))
+  );
+}
+
 export function polygonAtPoint(
   geometry: MultiPolygon,
   point: [number, number],
 ): Polygon | undefined {
-  const coordinates = geometry.coordinates.find((rings) => {
-    const outer = rings[0];
-    return (
-      outer !== undefined &&
-      ringContains(outer, point) &&
-      !rings.slice(1).some((hole) => ringContains(hole, point))
-    );
-  });
+  const coordinates = geometry.coordinates.find((rings) => polygonContains(rings, point));
   return coordinates && { type: "Polygon", coordinates };
 }

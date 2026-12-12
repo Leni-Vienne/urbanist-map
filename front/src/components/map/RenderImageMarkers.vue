@@ -2,7 +2,7 @@
   <Teleport v-for="pin in pins" :key="pin.data.projectId" :to="pin.element">
     <RenderImagePin
       :data="pin.data"
-      :selected="focus.selectedProjectId === pin.data.projectId"
+      :selected="ui.selectedProjectId === pin.data.projectId"
       @open-image="openImage(pin.data)"
       @image-visibility-change="setImageVisibility(pin.data.projectId, $event)"
     />
@@ -19,7 +19,7 @@ import { overlayMinZoom } from "@/constants/mapConstants";
 import { isMobile } from "@/services/core/viewport";
 import { decodeRenderImagePin, type RenderImagePinData } from "@/services/map/renderImagePin";
 import { imageRequiresCredentials } from "@/utils/imageUrl";
-import { useFocusStore } from "@/stores/focusStore";
+import { useUiStore } from "@/stores/uiStore";
 import { clearHoverPreview } from "@/services/map/hoverPreviewState";
 import { PROJECT_SHAPE_QUERY_LAYERS } from "@/services/map/tiles/queryLayers";
 import RenderImagePin from "@/components/map/RenderImagePin.vue";
@@ -34,7 +34,7 @@ interface Pin {
 }
 
 const { t } = useI18n();
-const focus = useFocusStore();
+const ui = useUiStore();
 const pins = shallowRef<Pin[]>([]);
 const lightbox = useTemplateRef<InstanceType<typeof ImageLightbox>>("lightbox");
 const markers = new Map<string, Pin>();

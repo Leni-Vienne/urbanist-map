@@ -1,11 +1,9 @@
 import { defineStore, acceptHMRUpdate } from "pinia";
-import { computed, ref, shallowReactive, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import type { PanelTab } from "@/types/index";
 import { useAuthStore } from "@/stores/authStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { isMobile } from "@/services/core/viewport";
 
 export const DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT = 40;
 
@@ -14,25 +12,38 @@ export type OsmEditorTarget = Readonly<{
   wayId: number | null;
   locateOnOpen: boolean;
 }>;
-export type ImageUploadTarget = Readonly<
-  { type: "upload"; projectId: string } & (
-    | { step: "choose" | "render" }
-    | { step: "overlay"; replacesOverlayId: string }
-  )
->;
+type Upload = Readonly<{ type: "upload"; projectId: string; step: "choose" | "render" }>;
+export type ImageUploadTarget =
+  | Upload
+  | Readonly<{
+      type: "upload";
+      projectId: string;
+      step: "overlay";
+      replacesOverlayId: string;
+    }>;
 type OsmEditorGuard = { mayClose: () => boolean; hasUnsavedWork: () => boolean };
-export type MapMode = "view" | "contributions" | "moderation";
+type MapMode = "view" | "contributions" | "moderation";
+
+type ProjectTarget = { kind: "project" | "render"; projectId: string; overlayId?: never };
+type ImageTarget = { kind: "overlay" | "edit"; projectId: string; overlayId: string };
+type Selection = ProjectTarget | ImageTarget;
+export type FocusTarget = ProjectTarget | (ImageTarget & { kind: "overlay" });
 
 export const useUiStore = defineStore("ui", () => {
   const auth = useAuthStore();
-  const focus = useFocusStore();
   const submission = useSubmissionStore();
-  const authModalVisible = ref(false);
+  const overlays = useOverlayStore();
   const activeTab = ref<PanelTab>("explore");
-  const mobileDrawerHeightPercent = ref(DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT);
-  const overlayEditors = shallowReactive(new Set<string>());
+  const selection = shallowRef<Selection | null>(null);
+  const hover = shallowRef<FocusTarget | null>(null);
   const editor = shallowRef<OsmEditorTarget | ImageUploadTarget | null>(null);
   let osmEditorGuard: OsmEditorGuard | undefined;
+  let revision = 0;
+
+  function beginNavigation(signal = auth.currentSession().signal) {
+    const current = ++revision;
+    return () => revision === current && !signal.aborted;
+  }
 
   const osmEditorOpen = computed(() => editor.value?.type === "osm");
   const contributionTabActive = computed(
@@ -42,158 +53,151 @@ export const useUiStore = defineStore("ui", () => {
     if (contributionTabActive.value && !osmEditorOpen.value) return "contributions";
     return activeTab.value === "moderation" && auth.isModerator ? "moderation" : "view";
   });
-  const selectedEditorId = computed(() => {
-    const id = focus.selectedOverlayId;
-    return id && overlayEditors.has(id) ? id : null;
-  });
-  const editingOverlayId = computed(() => (editor.value ? null : selectedEditorId.value));
-  const inlineOverlayId = computed(() => {
-    const id = selectedEditorId.value;
-    if (!id || osmEditorOpen.value || activeTab.value !== "contribute" || !focus.selectedProjectId)
-      return null;
-    return useOverlayStore().getMapImage(id)?.projectId === focus.selectedProjectId ? id : null;
-  });
-  const inlineOsmEditor = computed(
-    () => editor.value?.type === "osm" && editor.value.wayId !== null && !isMobile.value,
-  );
-  const dockedEditor = computed(() => {
-    if (editor.value?.type === "osm" && !inlineOsmEditor.value) return editor.value;
-    if (editingOverlayId.value && !inlineOverlayId.value)
-      return { type: "overlay", id: editingOverlayId.value } as const;
-    return null;
-  });
-  const detailVisible = computed(
-    () =>
-      focus.selection !== null &&
-      !osmEditorOpen.value &&
-      !dockedEditor.value &&
-      mapMode.value !== "moderation",
+  const inlineOverlayId = computed(() =>
+    selection.value?.kind === "edit" && !osmEditorOpen.value ? selection.value.overlayId : null,
   );
 
-  watch([editor, editingOverlayId], focus.cancelNavigation, { flush: "sync" });
+  function select(target: Selection | null) {
+    revision++;
+    const previous = selection.value;
+    if (
+      previous?.kind === "edit" &&
+      (target?.kind !== "edit" || previous.overlayId !== target.overlayId)
+    )
+      overlays.resetUneditedPositionComparison(previous.overlayId);
+    selection.value = target;
+    hover.value = null;
+  }
 
-  const canOpenEditor = computed(
-    () => !osmEditorOpen.value && !submission.isSubmitting && !submission.showSubmissionDialog,
-  );
-  const canEditImages = computed(
-    () => canOpenEditor.value && auth.isAuthenticated && mapMode.value !== "moderation",
-  );
+  function closeOverlayEditor(id: string) {
+    const current = selection.value;
+    if (current?.overlayId !== id) return;
+    select(
+      overlays.getMapImage(id)?.status === "approved"
+        ? { kind: "overlay", overlayId: id, projectId: current.projectId }
+        : { kind: "project", projectId: current.projectId },
+    );
+  }
 
-  function openOverlayEditor(id: string): boolean {
-    if (!canEditImages.value) return false;
-    overlayEditors.add(id);
-    editor.value = null;
+  const editorBlocked = () =>
+    editor.value !== null || submission.isSubmitting || submission.showSubmissionDialog;
+  const canEditImages = () =>
+    !editorBlocked() && auth.isAuthenticated && mapMode.value !== "moderation";
+
+  function openOverlayEditor(id: string, action: "edit" | "replace" = "edit") {
+    const image = overlays.getMapImage(id);
+    if (
+      !image ||
+      !canEditImages() ||
+      (action === "replace" && image.status !== "approved") ||
+      (image.status === "pending" && image.authorId !== auth.user?.id)
+    )
+      return false;
+    const { projectId } = image;
+    activeTab.value = "contribute";
+    select({ kind: "edit", overlayId: id, projectId });
+    if (action === "replace")
+      editor.value = { type: "upload", step: "overlay", projectId, replacesOverlayId: id };
     return true;
   }
 
-  function openImageUpload(target: ImageUploadTarget): boolean {
-    if (
-      !canEditImages.value ||
-      (target.step === "overlay" && !overlayEditors.has(target.replacesOverlayId))
-    )
-      return false;
+  function openImageUpload(target: Upload) {
+    if (!canEditImages()) return false;
+    revision++;
     editor.value = target;
     return true;
   }
 
-  function closeOverlayEditor(id: string): void {
-    if (overlayEditors.delete(id)) useOverlayStore().resetUneditedPositionComparison(id);
-  }
-
-  function openOsmEditor(wayId: number | null, locateOnOpen = false): void {
-    if (!canOpenEditor.value) return;
+  function openOsmEditor(wayId: number | null, locateOnOpen = false) {
+    if (editorBlocked()) return;
+    if (activeTab.value === "moderation") select(null);
+    revision++;
     editor.value = { type: "osm", wayId, locateOnOpen };
     activeTab.value = "contribute";
   }
 
-  function registerOsmEditorGuard(guard: OsmEditorGuard): () => void {
-    osmEditorGuard = guard;
-    return () => {
-      if (osmEditorGuard === guard) osmEditorGuard = undefined;
-    };
-  }
-
-  function closeEditor(target = editor.value): boolean {
-    if (target !== editor.value) return false;
-    if (target?.type === "osm" && osmEditorGuard?.mayClose() === false) return false;
+  function closeEditor(target = editor.value) {
+    if (target !== editor.value || (target?.type === "osm" && osmEditorGuard?.mayClose() === false))
+      return false;
+    revision++;
     editor.value = null;
     return true;
   }
 
-  function closeOsmEditor(): boolean {
-    return !osmEditorOpen.value || closeEditor();
-  }
-
-  function selectTab(tab: PanelTab): boolean {
-    if (!closeOsmEditor()) return false;
-    focus.cancelNavigation();
-    overlayEditors.forEach(closeOverlayEditor);
-    if (tab !== activeTab.value) editor.value = null;
+  function selectTab(tab: PanelTab) {
+    if (!closeEditor()) return false;
+    if ((tab === "moderation") !== (activeTab.value === "moderation")) select(null);
+    else if (activeTab.value === "contribute" && selection.value?.overlayId)
+      closeOverlayEditor(selection.value.overlayId);
     activeTab.value = tab;
     return true;
   }
 
-  function clearEditors(): void {
-    focus.cancelNavigation();
-    overlayEditors.forEach(closeOverlayEditor);
+  function clearAllState() {
     editor.value = null;
+    select(null);
+    activeTab.value = "explore";
   }
 
   watch(
     () => auth.user?.id,
-    (_, previousId) => {
-      if (previousId) clearEditors();
-    },
-    { flush: "sync" },
-  );
-  watch(
-    () => focus.selectedProjectId,
-    (projectId) => {
-      for (const id of overlayEditors) {
-        if (useOverlayStore().getMapImage(id)?.projectId !== projectId) closeOverlayEditor(id);
-      }
+    (_, previous) => {
+      if (previous) clearAllState();
     },
     { flush: "sync" },
   );
 
-  function hasOpenOverlayEditor(id: string): boolean {
-    return !osmEditorOpen.value && overlayEditors.has(id);
-  }
+  // A refresh can retire the image or link it to a different project.
+  watch(
+    () => {
+      const target = selection.value;
+      return (
+        target?.kind === "edit" &&
+        overlays.getMapImage(target.overlayId)?.projectId !== target.projectId
+      );
+    },
+    (stale) => {
+      if (!stale || !selection.value) return;
+      if (editor.value?.type === "upload" && editor.value.step === "overlay") editor.value = null;
+      select({ kind: "project", projectId: selection.value.projectId });
+    },
+    { flush: "sync" },
+  );
 
   return {
-    activeTab,
-    authModalVisible,
-    mobileDrawerHeightPercent,
+    activeTab: computed(() => activeTab.value),
+    authModalVisible: ref(false),
+    mobileDrawerHeightPercent: ref(DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT),
+    hover,
+    selection: computed(() => selection.value),
+    selectedProjectId: computed(() => selection.value?.projectId ?? null),
+    selectedOverlayId: computed(() => selection.value?.overlayId ?? null),
+    beginNavigation,
+    select: (target: FocusTarget | null) => select(target),
+    selectTab,
     mapMode,
     contributionTabActive,
     editor: computed(() => editor.value),
-    overlayEditors,
-    editingOverlayId,
     inlineOverlayId,
+    editingOverlayId: computed(() => (editor.value ? null : inlineOverlayId.value)),
     osmEditorOpen,
-    inlineOsmEditor,
-    dockedEditor,
-    detailVisible,
-    canEditImages,
+    detailVisible: computed(
+      () => selection.value !== null && !osmEditorOpen.value && mapMode.value !== "moderation",
+    ),
     openOverlayEditor,
     closeOverlayEditor,
     openImageUpload,
     closeEditor,
     openOsmEditor,
-    closeOsmEditor,
-    selectTab,
-    hasOpenOverlayEditor,
-    registerOsmEditorGuard,
+    closeOsmEditor: () => !osmEditorOpen.value || closeEditor(),
+    registerOsmEditorGuard(guard: OsmEditorGuard) {
+      osmEditorGuard = guard;
+      return () => {
+        if (osmEditorGuard === guard) osmEditorGuard = undefined;
+      };
+    },
     hasUnsavedOsmWork: () => osmEditorOpen.value && osmEditorGuard?.hasUnsavedWork() === true,
-    showsOverlayDraft: (id: string) =>
-      mapMode.value === "contributions" || hasOpenOverlayEditor(id),
-    openAuthModal() {
-      authModalVisible.value = true;
-    },
-    clearAllState() {
-      clearEditors();
-      activeTab.value = "explore";
-    },
+    clearAllState,
   };
 });
 

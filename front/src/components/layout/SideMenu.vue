@@ -17,7 +17,7 @@
           {{ $t("app.title") }}
         </h2>
         <Button
-          v-if="authStore.isAuthenticated && !uiStore.osmEditorOpen && !uiStore.dockedEditor"
+          v-if="authStore.isAuthenticated && !uiStore.osmEditorOpen"
           size="small"
           severity="secondary"
           text
@@ -29,23 +29,17 @@
 
       <div class="flex min-h-0 flex-1 flex-col [container-type:size]">
         <div
-          v-if="uiStore.inlineOsmEditor || uiStore.detailVisible"
+          v-if="uiStore.detailVisible"
           class="mx-3 mt-3 mb-1.5 flex min-h-0 max-h-(--project-card-max-height) shrink-0 flex-col overflow-hidden rounded-lg border border-project-card-border bg-project-card"
           style="--project-card-max-height: max(50cqh, calc(100cqh - 192px))"
           :style="{
             maxHeight:
-              !uiStore.inlineOsmEditor && uiStore.activeTab === 'contribute'
+              uiStore.activeTab === 'contribute'
                 ? 'min(450px, var(--project-card-max-height))'
                 : undefined,
-            height: uiStore.inlineOsmEditor ? '70%' : undefined,
           }"
         >
-          <div
-            v-if="uiStore.inlineOsmEditor"
-            id="osm-editor-desktop"
-            class="flex min-h-0 flex-1 flex-col"
-          />
-          <ProjectDetailPanel v-else />
+          <ProjectDetailPanel />
         </div>
 
         <PanelTabs
@@ -104,7 +98,7 @@ const ProjectDetailPanel = defineAsyncComponent(() => import("./ProjectDetailPan
 const authStore = useAuthStore();
 const uiStore = useUiStore();
 const filtersOpen = ref(uiStore.activeTab === "filter");
-if (filtersOpen.value) uiStore.activeTab = "explore";
+if (filtersOpen.value) uiStore.selectTab("explore");
 
 const filterPanel = useTemplateRef<HTMLElement>("filterPanel");
 let filterTrigger: HTMLElement | null = null;

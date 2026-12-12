@@ -83,10 +83,11 @@
       >
         <template #option="{ option: row }">
           <div
-            :ref="(element) => setRowElement(row.contribution.id, element)"
+            :id="`feed-row-${row.contribution.id}`"
+            @vue:unmounted="clearContributionHover(row.contribution.id)"
             class="flex h-full min-w-0 w-full items-center gap-3 py-2 pr-2 transition-colors duration-150 hover:bg-black/5 dark:hover:bg-white/10"
             :class="isMobile ? 'pl-2' : 'pl-4'"
-            @mouseenter="handleContributionHover(row.contribution, row.color)"
+            @mouseenter="handleContributionHover(row)"
             @mouseleave="clearContributionHover(row.contribution.id)"
           >
             <img
@@ -221,8 +222,7 @@ import PanelEmptyState from "@/components/common/PanelEmptyState.vue";
 import ProjectTagIcon from "@/components/common/ProjectTagIcon.vue";
 import { boundaryLocationParts, formatBoundaryLocation } from "@/utils/locationDisplay";
 import { useImageErrors } from "@/composables/ui/useImageErrors";
-import { useFocusStore, type FocusTarget } from "@/stores/focusStore";
-import { useUiStore } from "@/stores/uiStore";
+import { useUiStore, type FocusTarget } from "@/stores/uiStore";
 import { isMobile } from "@/services/core/viewport";
 
 import { useScrollAnchor } from "@/composables/ui/useScrollAnchor";
@@ -249,7 +249,6 @@ const { activateLatestContributions, loadMoreLatestContributions, clearMapArea }
 
 const { t, te, locale } = useI18n();
 const uiStore = useUiStore();
-const focusStore = useFocusStore();
 const { detailVisible } = storeToRefs(uiStore);
 const explorePanel = useTemplateRef<HTMLElement>("explorePanel");
 
@@ -267,7 +266,7 @@ const filterChipClass =
 // A nameless contribution is identified by where it is: the deepest known place becomes its title
 // and the rest of the breadcrumb its subtitle. Only one that is nameless and placeless falls back
 // to a placeholder.
-function getHeadings(contribution: LatestContribution) {
+function getHeadings(contribution: LatestContribution, target: FocusTarget) {
   if (contribution.name) {
     const location = formatBoundaryLocation(contribution, locale.value);
     return {
@@ -284,8 +283,7 @@ function getHeadings(contribution: LatestContribution) {
       subtitle: ancestors.join(", "),
     };
   }
-  const fallback =
-    targetOf(contribution).kind === "overlay" ? "overlay.untitled" : "project.unnamed";
+  const fallback = target.kind === "overlay" ? "overlay.untitled" : "project.unnamed";
   return { title: t(fallback), isPlaceholder: true, subtitle: t("project.noLocation") };
 }
 
@@ -294,9 +292,11 @@ const rows = computed(() =>
     const { filename } = contribution;
     const tag = contribution.tags[0];
     const thumbnailUrl = filename ? buildThumbnailUrl(filename) : null;
-    const { title, isPlaceholder, subtitle } = getHeadings(contribution);
+    const target = targetOf(contribution);
+    const { title, isPlaceholder, subtitle } = getHeadings(contribution, target);
     return {
       contribution,
+      target,
       thumbnailUrl,
       title,
       subtitle,
@@ -340,45 +340,18 @@ function filterLabel(filter: ActiveFilter): string {
 
 function targetOf(contribution: LatestContribution): FocusTarget {
   const { projectId } = contribution;
-  if (contribution.type === "overlay") {
-    if (contribution.kind === "map")
-      return { kind: "overlay", overlayId: contribution.id, projectId };
-    if (contribution.kind === "render") return { kind: "project", projectId, media: "render" };
-  }
-  return { kind: "project", projectId };
-}
-
-function handleContributionClick(contribution: LatestContribution) {
-  if (isMobile.value) {
-    clearContributionHover();
-  }
-
-  if (contribution.type === "overlay" && contribution.kind === "map") {
-    void showOverlayOnMap(contribution.id);
-    return;
-  }
-  const media =
-    contribution.type === "overlay" && contribution.kind === "render" ? "render" : undefined;
-  focusStore.selectProject(contribution.projectId, media);
-  if (contribution.bounds) {
-    mobileAwareFlyToBounds(new LngLatBounds(contribution.bounds), { maxZoom: 18 });
-  }
-}
-
-// The row whose detail is shown above the list, so the list still says which one the panel
-// describes. An overlay selection carries its parent project id too, so match on the row's own kind.
-function isSelectedRow(contribution: LatestContribution): boolean {
-  const target = targetOf(contribution);
-  if (target.kind === "overlay") return target.overlayId === focusStore.selectedOverlayId;
-  return target.projectId === focusStore.selectedProjectId;
+  if (contribution.type !== "overlay") return { kind: "project", projectId };
+  return contribution.kind === "map"
+    ? { kind: "overlay", overlayId: contribution.id, projectId }
+    : { kind: "render", projectId };
 }
 
 let hoveredContributionId: string | null = null;
 let locationBeacon: Marker | null = null;
 
-function handleContributionHover(contribution: LatestContribution, color: string): void {
+function handleContributionHover({ contribution, color, target }: (typeof rows.value)[number]) {
   hoveredContributionId = contribution.id;
-  focusStore.setHoverTarget(targetOf(contribution));
+  uiStore.hover = target;
 
   locationBeacon?.remove();
   locationBeacon = null;
@@ -398,27 +371,13 @@ function clearContributionHover(contributionId?: string): void {
   if (!hoveredContributionId) return;
   if (contributionId && contributionId !== hoveredContributionId) return;
   hoveredContributionId = null;
-  focusStore.setHoverTarget(null);
+  uiStore.hover = null;
   locationBeacon?.remove();
   locationBeacon = null;
 }
 
 const projectList = useTemplateRef<ComponentPublicInstance>("projectList");
 const feedResults = useTemplateRef<HTMLElement>("feedResults");
-const rowElements = new Map<string, HTMLElement>();
-
-function setRowElement(
-  contributionId: string,
-  element: Element | ComponentPublicInstance | null,
-): void {
-  if (element instanceof HTMLElement) {
-    rowElements.set(contributionId, element);
-  } else {
-    rowElements.delete(contributionId);
-    clearContributionHover(contributionId);
-  }
-}
-
 const listElement = computed(() => {
   const element: unknown = projectList.value?.$el;
   return element instanceof HTMLElement ? element : null;
@@ -427,9 +386,15 @@ const scrollAreaRef = computed(
   () => listElement.value?.querySelector<HTMLElement>(".contribution-scroll-area") ?? null,
 );
 const { captureRow, clearAnchor } = useScrollAnchor(scrollAreaRef);
-const selectedRowId = computed(
-  () => rows.value.find((row) => isSelectedRow(row.contribution))?.contribution.id ?? null,
-);
+const selectedRowId = computed(() => {
+  const { selectedOverlayId, selectedProjectId } = uiStore;
+  const row = rows.value.find(({ target }) =>
+    target.kind === "overlay"
+      ? target.overlayId === selectedOverlayId
+      : target.projectId === selectedProjectId,
+  );
+  return row?.contribution.id ?? null;
+});
 
 const virtualScrollerOptions = computed(() => ({
   itemSize: isMobile.value ? 68 : 76,
@@ -440,16 +405,24 @@ const virtualScrollerOptions = computed(() => ({
 
 function handleRowChange(event: ListboxChangeEvent): void {
   if (event.value === null) {
-    focusStore.setSelectionTarget(null);
+    uiStore.select(null);
     return;
   }
   const row = rows.value.find((item) => item.contribution.id === event.value);
   if (!row) return;
-  if (!isMobile.value) {
-    const option = rowElements.get(row.contribution.id);
+  const { target, contribution } = row;
+  if (isMobile.value) clearContributionHover();
+  else {
+    const option = document.getElementById(`feed-row-${contribution.id}`);
     if (option) captureRow(option);
   }
-  handleContributionClick(row.contribution);
+  if (target.kind === "overlay") {
+    void showOverlayOnMap(target.overlayId);
+    return;
+  }
+  uiStore.select(target);
+  if (contribution.bounds)
+    mobileAwareFlyToBounds(new LngLatBounds(contribution.bounds), { maxZoom: 18 });
 }
 
 function loadMoreForRange(range: VirtualScrollerLazyEvent): void {
@@ -485,59 +458,37 @@ async function retryFeed(): Promise<void> {
   }
 }
 
-function resetScrollForRefresh(loading: boolean): void {
-  if (loading) {
-    clearAnchor();
-    scrollAreaRef.value?.scrollTo({ top: 0 });
-  }
-}
+watch(isLoading, (loading) => {
+  if (!loading) return;
+  clearAnchor();
+  scrollAreaRef.value?.scrollTo({ top: 0 });
+});
 
-watch(isLoading, resetScrollForRefresh);
-
-watch(isOsmIncluded, () => clearContributionHover());
-
-function anchorClosingDetail(visible: boolean): void {
-  if (!visible && !isMobile.value && uiStore.activeTab === "explore") captureTopFeedRow();
-}
-
-function captureTopFeedRow(): void {
+watch(detailVisible, (visible) => {
+  if (visible || uiStore.activeTab !== "explore") return;
+  if (document.activeElement?.closest("#project-detail-panel"))
+    void nextTick().then(focusProjectList);
   const area = scrollAreaRef.value;
-  if (!area) return;
+  if (!area || isMobile.value) return;
   const top = area.getBoundingClientRect().top;
   const row = [...area.querySelectorAll<HTMLElement>("[role=option]")].find(
     (option) => option.getBoundingClientRect().bottom > top,
   );
   if (row) captureRow(row);
-}
+});
 
-// Capture before Vue removes the panel, while the rows still have their old screen positions.
-watch(detailVisible, anchorClosingDetail);
-
-function handleDetailVisibilityChange(visible: boolean): void {
-  if (visible) return;
-  if (uiStore.activeTab === "explore" && document.activeElement?.closest("#project-detail-panel")) {
-    // Enter through Listbox's focus entry so its internal Tab sentinels are reset as well.
-    void nextTick().then(focusProjectList);
-  }
-}
-
-watch(detailVisible, handleDetailVisibilityChange);
-
-function handleActiveTabChange(activeTab: typeof uiStore.activeTab): void {
-  if (activeTab === "explore") {
-    void activateLatestContributions();
-  } else {
-    clearAnchor();
-    clearContributionHover();
-  }
-}
-
-function teardownExplorePanel(): void {
-  clearContributionHover();
-}
-
-watch(() => uiStore.activeTab, handleActiveTabChange, { immediate: true });
-onBeforeUnmount(teardownExplorePanel);
+watch(
+  () => uiStore.activeTab,
+  (tab) => {
+    if (tab === "explore") void activateLatestContributions();
+    else {
+      clearAnchor();
+      clearContributionHover();
+    }
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => clearContributionHover());
 </script>
 
 <style scoped>

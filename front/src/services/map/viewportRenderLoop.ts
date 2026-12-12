@@ -2,7 +2,6 @@ import { computed, watch } from "vue";
 import type { GeoJSONSource, LngLatBounds, Map as MaplibreMap } from "maplibre-gl";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { getMapOrNull } from "@/services/core/map";
 import type { MapImage, Project, ProjectPreview } from "@/types/index";
 import { createOverlayMarker, updateMarkerPosition } from "@/services/overlay/markers";
@@ -62,7 +61,6 @@ function buildFootprint(
     properties: {
       id: image.id,
       project_id: image.projectId,
-      sourceLayer: FOOTPRINTS_SOURCE,
       pending: image.status !== "approved" || border !== image.corners,
       name: project.name,
       construction: project.externalProperties?.construction,
@@ -87,13 +85,12 @@ export function getMapOverlayPlacements(): Map<string, OverlayPlacement> {
     for (const id of overlays.draftIds) ids.add(id);
   }
   if (ui.mapMode === "moderation") for (const id of useModerationStore().mapOverlayIds) ids.add(id);
-  for (const id of ui.overlayEditors) if (ui.hasOpenOverlayEditor(id)) ids.add(id);
 
   for (const id of ids) {
     const overlay = displayedMapImage(id);
     if (!overlay) continue;
     const project = projectForImage(overlay);
-    const open = ui.hasOpenOverlayEditor(id);
+    const open = ui.inlineOverlayId === id;
     if (!open && !matchesFilters(project)) continue;
     const corners = resolveOverlayCorners(overlay);
     if (!corners) continue;
@@ -102,7 +99,7 @@ export function getMapOverlayPlacements(): Map<string, OverlayPlacement> {
       corners,
       pinned: open,
       imageUrl: overlays.imageUrl(overlay),
-      showMarker: ui.mapMode !== "view" || open,
+      showMarker: ui.mapMode !== "view",
       footprint: project ? buildFootprint(overlay, corners, project) : undefined,
     });
   }
@@ -148,7 +145,7 @@ export function createViewportRenderLoop(target: MaplibreMap) {
   function reconcileOverlayExistence(bounds: LngLatBounds): void {
     const visible = new Set<string>();
     let newlyRenderedSelection: string | null = null;
-    const selected = useFocusStore().selectedOverlayId;
+    const selected = useUiStore().selectedOverlayId;
     if (target.getZoom() >= overlayMinZoom()) {
       for (const [id, placement] of placements.value) {
         const { overlay, corners, pinned, showMarker } = placement;

@@ -81,11 +81,10 @@ export function startMapRuntime(target: MaplibreMap): () => void {
       watch(
         [() => uiStore.mapMode, () => uiStore.contributionTabActive, () => authStore.user?.id],
         ([mode], [, wasContributing]) => {
-          if (mode !== "contributions" || contributions.loading) return;
-          if (contributions.loaded && (wasContributing || uiStore.editingOverlayId)) return;
-          void contributions.refresh().catch((error: unknown) => {
-            console.error("Contribution refresh failed", error);
-          });
+          if (mode !== "contributions") return;
+          if (wasContributing || uiStore.inlineOverlayId || contributions.loading)
+            void contributions.ensureLoaded();
+          else void contributions.refresh();
         },
         { immediate: true },
       );

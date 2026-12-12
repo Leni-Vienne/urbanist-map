@@ -13,7 +13,7 @@
         @click="goBack"
       />
       <h2 class="me-auto text-lg font-semibold">
-        {{ hasBase ? copy.edit : creating ? copy.add : copy.editMap }}
+        {{ view === "edit" ? copy.edit : view === "draw" ? copy.add : copy.editMap }}
       </h2>
       <span v-if="auth.osmSandbox" class="text-end text-xs text-muted-color">{{
         copy.sandbox
@@ -24,10 +24,13 @@
       class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 [scrollbar-gutter:stable]"
     >
       <Message v-if="errorMessage" severity="error" class="mb-3">{{ errorMessage }}</Message>
-      <p v-if="loading" role="status" class="text-sm">{{ copy.loading }}</p>
+      <p v-if="view === 'loading'" role="status" class="text-sm">{{ copy.loading }}</p>
       <slot v-else />
     </div>
-    <footer v-if="reviewAction" class="flex shrink-0 justify-end border-t border-surface px-4 py-2">
+    <footer
+      v-if="view === 'edit' || view === 'draw'"
+      class="flex shrink-0 justify-end border-t border-surface px-4 py-2"
+    >
       <Button
         type="button"
         size="small"
@@ -55,18 +58,15 @@ const props = withDefaults(
   defineProps<{
     target: OsmEditorTarget;
     copyLanguage?: OsmEditorCopyLocale;
-    hasBase?: boolean;
-    creating?: boolean;
-    loading?: boolean;
+    view?: "loading" | "signIn" | "unknown" | "picker" | "choices" | "edit" | "draw";
     publishing?: boolean;
-    reviewAction?: boolean;
     reviewDisabled?: boolean;
     errorMessage?: string;
     back?: () => void;
   }>(),
   {
     copyLanguage: undefined,
-    loading: true,
+    view: "loading",
     errorMessage: "",
     back: undefined,
   },
@@ -84,7 +84,6 @@ const language = computed(
     "en",
 );
 const copy = computed(() => editorCopy[language.value]);
-const editingExistingWay = computed(() => props.target.wayId !== null);
 const body = useTemplateRef<HTMLElement>("body");
 
 function goBack(): void {
@@ -92,7 +91,7 @@ function goBack(): void {
     props.back();
     return;
   }
-  if (ui.closeOsmEditor() && editingExistingWay.value) {
+  if (ui.closeOsmEditor() && props.target.wayId !== null) {
     void nextTick().then(() => {
       document.getElementById("project-detail-panel")?.focus({ preventScroll: true });
     });

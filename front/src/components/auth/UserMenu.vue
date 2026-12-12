@@ -102,7 +102,7 @@ const isMenuOpen = computed(() => userPopover.value?.visible ?? false);
 
 function openAccountControl(event: Event): void {
   if (user.value) userPopover.value?.toggle(event);
-  else uiStore.openAuthModal();
+  else uiStore.authModalVisible = true;
 }
 
 async function handleSignOut(): Promise<void> {

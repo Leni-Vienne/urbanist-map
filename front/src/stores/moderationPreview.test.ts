@@ -3,7 +3,6 @@ import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "@/stores/authStore";
 import { useModerationStore } from "@/stores/moderationStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useFocusStore } from "@/stores/focusStore";
 import type { PositionChangeRequest } from "@/types/index";
 import type { Quad } from "@shared/overlayValidation";
 
@@ -48,10 +47,10 @@ function makeFootprintChange(overlayId: string): PositionChangeRequest {
 
 function previewFollowsSelection(): void {
   const moderation = useModerationStore();
-  const focusStore = useFocusStore();
+  const ui = useUiStore();
   moderation.changeRequests = [makeFootprintChange("image-1"), makeFootprintChange("image-2")];
 
-  focusStore.setSelectionTarget({ kind: "overlay", overlayId: "image-2", projectId: "project-1" });
+  ui.select({ kind: "overlay", overlayId: "image-2", projectId: "project-1" });
   expect(moderation.previewState).toEqual({
     side: "current",
     change: makeFootprintChange("image-2"),
@@ -75,10 +74,10 @@ function previewFollowsSelection(): void {
     change: makeFootprintChange("image-2"),
   });
 
-  focusStore.setSelectionTarget(null);
+  ui.select(null);
   expect(moderation.previewState).toBeNull();
 
-  focusStore.setSelectionTarget({ kind: "project", projectId: "project-1" });
+  ui.select({ kind: "project", projectId: "project-1" });
   expect(moderation.previewState).toBeNull();
 }
 
@@ -97,7 +96,7 @@ function changeRequestPreviewOwnership(): void {
     };
     store.changeRequests = [invalid, valid];
     store.previewIntent = { changeId: invalid.id, side: "suggested" };
-    useFocusStore().setSelectionTarget({ kind: "overlay", overlayId: "image-1", projectId: "p" });
+    useUiStore().select({ kind: "overlay", overlayId: "image-1", projectId: "p" });
     expect(store.previewState).toEqual({ change: valid, side: "current" });
     store.changeRequests = [invalid];
     expect(store.previewState).toBeNull();
@@ -107,7 +106,7 @@ function changeRequestPreviewOwnership(): void {
     const first = makeFootprintChange("image-1");
     const competing = { ...first, id: "competing" };
     store.changeRequests = [first, competing];
-    useFocusStore().setSelectionTarget({
+    useUiStore().select({
       kind: "overlay",
       overlayId: "image-1",
       projectId: "project-1",

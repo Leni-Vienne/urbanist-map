@@ -74,7 +74,7 @@ import {
   type ImageGroup,
 } from "@/composables/project/useUserContributions";
 import { editImage } from "@/services/overlay/navigation";
-import { useFocusStore } from "@/stores/focusStore";
+import { useUiStore } from "@/stores/uiStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { getProjectDisplayName } from "@/utils/projectDisplayName";
@@ -90,7 +90,7 @@ const groupLabels: Record<ImageGroup, string> = {
 };
 const visibleGroups = computed(() => order.filter((key) => groups.value[key].length > 0));
 const contributions = useContributionStore();
-const focus = useFocusStore();
+const ui = useUiStore();
 const projects = useProjectStore();
 const i18n = useI18n();
 const openGroups = ref<Record<ImageGroup, boolean>>({
@@ -99,26 +99,24 @@ const openGroups = ref<Record<ImageGroup, boolean>>({
   history: false,
 });
 const lightbox = useTemplateRef<InstanceType<typeof ImageLightbox>>("lightbox");
-const selectedGroup = computed(() => order.find((group) => groups.value[group].some(isSelected)));
-
 watch(
-  [() => focus.selectedOverlayId, selectedGroup],
-  ([, group]) => {
+  [() => ui.selection, groups],
+  () => {
+    const group = order.find((key) => groups.value[key].some(isSelected));
     if (group) openGroups.value[group] = true;
   },
   { immediate: true },
 );
 
 function isSelected(image: ContributionImage) {
-  const selection = focus.selection;
+  const selection = ui.selection;
   if (image.kind === "render")
     return (
       image.group !== "history" &&
-      selection?.kind === "project" &&
-      selection.projectId === image.projectId &&
-      selection.media === "render"
+      selection?.kind === "render" &&
+      selection.projectId === image.projectId
     );
-  return image.id === focus.selectedOverlayId;
+  return image.id === ui.selectedOverlayId;
 }
 function isViewOnly(image: ContributionImage) {
   return (
@@ -148,7 +146,7 @@ function openImage(image: ContributionImage) {
       header: image.label || projectLabel(image.projectId),
       crossorigin: imageRequiresCredentials(image.url) ? "use-credentials" : undefined,
     });
-  else if (image.kind === "render") focus.selectProject(image.projectId, "render");
+  else if (image.kind === "render") ui.select({ kind: "render", projectId: image.projectId });
   else void editImage(image.id);
 }
 </script>

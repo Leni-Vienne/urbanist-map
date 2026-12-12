@@ -6,7 +6,6 @@ import { createPinia, setActivePinia } from "pinia";
 import { computed, nextTick, watch } from "vue";
 import { Evented, LngLatBounds, type Map as MaplibreMap } from "maplibre-gl";
 import { useAuthStore } from "@/stores/authStore";
-import { useFocusStore } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useContributionStore } from "@/stores/contributionStore";
@@ -62,7 +61,7 @@ test("published images and draft history request rendering without a mode sessio
       usePublishedStore().snapshot = [published];
     });
     await expectRender(() => useUiStore().selectTab("contribute"));
-    useFocusStore().setSelectionTarget({
+    useUiStore().select({
       kind: "overlay",
       overlayId: published.id,
       projectId: published.projectId,
@@ -258,10 +257,10 @@ test("an open editor keeps its raster when the camera leaves and restores it on 
     ui.openOverlayEditor(published.id);
     renderFrame();
     expect(registry.getRasterCorners(published.id)).toEqual(moved);
-    expect(registry.getRasterCorners(other.id)).toEqual(other.corners);
-    expect(createPin.mock.calls.map(([overlay]) => overlay.id)).toEqual([published.id]);
+    expect(registry.getRasterCorners(other.id)).toEqual(moved);
+    expect(createPin.mock.calls.map(([overlay]) => overlay.id)).toEqual([published.id, other.id]);
 
-    ui.closeOverlayEditor(published.id);
+    ui.selectTab("explore");
     renderFrame();
     expect(registry.getRasterCorners(published.id)).toEqual(published.corners);
     expect(addSource).toHaveBeenCalledTimes(2);

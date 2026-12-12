@@ -1,3 +1,4 @@
+import { polygonContains } from "@shared/geometry";
 import { ref, watch } from "vue";
 import type { FeatureCollection, MultiPolygon, Polygon } from "geojson";
 import type {
@@ -186,61 +187,6 @@ function isInBoundingBox(lat: number, lng: number, bbox: BoundingBox): boolean {
 }
 
 /**
- * Ray-casting algorithm for point-in-polygon detection.
- * @param lat Point latitude
- * @param lng Point longitude
- * @param ring Polygon ring as array of [lng, lat] coordinates
- */
-function isPointInPolygon(lat: number, lng: number, ring: number[][]): boolean {
-  let inside = false;
-  const x = lng;
-  const y = lat;
-  /* oxlint-disable no-non-null-assertion */
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
-    const [xi, yi] = ring[i]!;
-    const [xj, yj] = ring[j]!;
-
-    const intersect = yi! > y !== yj! > y && x < ((xj! - xi!) * (y - yi!)) / (yj! - yi!) + xi!;
-    if (intersect) inside = !inside;
-  }
-  /* oxlint-enable no-non-null-assertion */
-
-  return inside;
-}
-
-/**
- * Check if a point is inside a single polygon: within its outer ring (`rings[0]`) and outside
- * every hole that follows.
- */
-function isPointInRings(lat: number, lng: number, rings: number[][][]): boolean {
-  const outerRing = rings[0];
-  if (!outerRing || !isPointInPolygon(lat, lng, outerRing)) return false;
-  for (let i = 1; i < rings.length; i += 1) {
-    const hole = rings[i];
-    if (hole && isPointInPolygon(lat, lng, hole)) return false;
-  }
-  return true;
-}
-
-/**
- * Check if a point is inside any of the country's polygons (hole support included).
- */
-function isPointInCountry(
-  lat: number,
-  lng: number,
-  geojson: FeatureCollection<Polygon | MultiPolygon>,
-): boolean {
-  for (const feature of geojson.features) {
-    const polygons =
-      feature.geometry.type === "MultiPolygon"
-        ? feature.geometry.coordinates
-        : [feature.geometry.coordinates];
-    if (polygons.some((rings) => isPointInRings(lat, lng, rings))) return true;
-  }
-  return false;
-}
-
-/**
  * Detect which country contains the given coordinates.
  * Async because the GeoJSON border data is lazy-loaded on first call.
  */
@@ -256,7 +202,11 @@ async function detectCountryFromCoordinates(
       continue;
     }
 
-    if (isPointInCountry(lat, lng, country.geojson)) {
+    const inside = country.geojson.features.some(({ geometry }) => {
+      const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+      return polygons.some((rings) => polygonContains(rings, [lng, lat]));
+    });
+    if (inside) {
       return country.code;
     }
   }
