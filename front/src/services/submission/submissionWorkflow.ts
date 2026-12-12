@@ -2,23 +2,21 @@ import { useFocusStore } from "@/stores/focusStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { computed } from "vue";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
 import { getProjectImageEdits, isProjectUnsaved } from "@/services/overlay/unsavedState";
-import { getDraftDefaultCaption } from "@/services/overlay/defaultState";
 import { submitDraft, type SubmissionDraft } from "./submissionService";
 import { toastError, toastSuccess } from "@/services/core/toast";
 import { t } from "@/locales";
 import { buildSubmissionSummary, type RemovableChange } from "./submissionSummary";
 import { deleteOverlayDirect } from "@/services/entity/entityRemoval";
 
-import type { OverlayObject, Project } from "@/types/index";
+import type { Project } from "@/types/index";
 
 function buildSubmissionDraft(projectId: string): SubmissionDraft {
   return {
     projectId,
     edits: getProjectImageEdits(projectId),
-    pendingRender: useSubmissionStore().stagedRenders.get(projectId),
+    pendingRender: useOverlayStore().stagedRenders.get(projectId),
   };
 }
 
@@ -30,19 +28,12 @@ export function useSubmissionSummary() {
   });
 }
 
-export function prepareSubmission(project: Project | null, overlay?: OverlayObject): void {
-  const ui = useUiStore();
-  if (ui.editor) return;
-  if (useSubmissionStore().isSubmitting && useSubmissionStore().pendingSubmission) return;
-  const projectId = project?.id ?? overlay?.projectId;
-  if (!projectId) return;
-
-  const projectStore = useProjectStore();
-  const submissionProject = projectStore.getProjectById(projectId) ?? project;
-
-  useSubmissionStore().pendingSubmission = {
-    projectId,
-    entityName: submissionProject?.name ?? overlay?.caption ?? t("submission.newOverlay"),
+export function prepareSubmission(project: Project | null, caption?: string | null) {
+  const store = useSubmissionStore();
+  if (!project || useUiStore().editor || (store.isSubmitting && store.pendingSubmission)) return;
+  store.pendingSubmission = {
+    projectId: project.id,
+    entityName: project.name ?? caption ?? t("submission.newOverlay"),
   };
 }
 
@@ -59,12 +50,12 @@ export async function confirmSubmission(): Promise<void> {
     const overlays = useOverlayStore();
     const { projectId } = draft;
     for (const id of ui.overlayEditors.keys()) {
-      if (overlays.getOverlayById(id)?.projectId === projectId) ui.closeOverlayEditor(id);
+      if (overlays.getMapImage(id)?.projectId === projectId) ui.closeOverlayEditor(id);
     }
     const focus = useFocusStore();
     if (focus.selectedProjectId === projectId && focus.selectedOverlayId) {
-      const image = overlays.getOverlayById(focus.selectedOverlayId);
-      if (image?.projectId && image.status !== "approved") focus.selectProject(projectId);
+      const image = overlays.getMapImage(focus.selectedOverlayId);
+      if (image && image.status !== "approved") focus.selectProject(projectId);
     }
     const sentForReview = outcome.createdEntities > 0 || outcome.changeRequests > 0;
     toastSuccess(t(sentForReview ? "submission.sentForReview" : "submission.changesSaved"));
@@ -94,14 +85,12 @@ export async function handleRemoveChange(
   if (!pending) return;
 
   if (field === "render") {
-    useSubmissionStore().clearStagedRender(pending.projectId);
+    useOverlayStore().clearStagedRender(pending.projectId);
   } else if (overlayId) {
     const overlays = useOverlayStore();
-    const overlay = overlays.getOverlayById(overlayId);
-    if (overlay && field === "new_overlay") await deleteOverlayDirect(overlayId);
-    else if (overlay && field === "caption")
-      overlays.setCaption(overlayId, getDraftDefaultCaption(overlay));
-    else if (overlay) overlays.resetHistoryBaseline(overlayId);
+    if (field === "new_overlay") await deleteOverlayDirect(overlayId);
+    else if (field === "caption") overlays.setCaption(overlayId, undefined);
+    else overlays.resetHistoryBaseline(overlayId);
   }
 
   if (

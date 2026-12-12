@@ -63,6 +63,9 @@ test("renames a pending image whose upload and thumbnail are absent from local s
   expect(result.outcome).toEqual({ createdEntities: 0, changeRequests: 0 });
   const update = queries.mock.calls.find(([query]) => query.startsWith('update "overlays"'));
   expect(update?.[0]).not.toContain('"filename"');
+  expect(update?.[0]).not.toContain('"corners"');
+  expect(update?.[0]).not.toContain('"centroid"');
+  expect(update?.[0]).not.toContain('"replaces_overlay_id"');
   expect(update?.[1]).toContain(caption);
   expect(queries.mock.calls.some(([query]) => query.includes('from "uploaded_files"'))).toBe(false);
 });

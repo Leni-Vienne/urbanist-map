@@ -3,6 +3,8 @@ import ToastEventBus from "primevue/toasteventbus";
 import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "@/stores/authStore";
 import { useFocusStore } from "@/stores/focusStore";
+import { useContributionStore } from "@/stores/contributionStore";
+import { useImageStore } from "@/stores/imageStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
 import { editImage } from "@/services/overlay/navigation";
@@ -22,22 +24,21 @@ function signIn(): void {
 }
 
 function ingestMapOverlay(projectId = PROJECT_ID, version = 1): void {
-  useOverlayStore().ingestBackendOverlay({
+  useImageStore().ingest({
+    kind: "map",
     id: OVERLAY_ID,
     projectId,
     filename: "image.webp",
     status: "approved",
     authorId: "user-1",
     caption: "Server caption",
-    baselineCaption: "Server caption",
-    baselineCorners: [],
-    centroid: { lat: 0, lng: 0 },
+    corners: [],
     replacesOverlayId: null,
-    replacedByOverlayId: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
     version,
   });
+  useContributionStore().applyOwnRequests(OVERLAY_ID, []);
 }
 
 function selectOverlay(): void {

@@ -1,7 +1,7 @@
 import { t } from "@/locales";
 import { mobileAwareFlyTo, mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import { useOverlayStore } from "@/stores/overlayStore";
-import type { OverlayObject, TileOverlayData } from "@/types/index";
+import type { MapImage, PublicPlacement } from "@/types/index";
 import { openOverlayDetail } from "@/services/overlay/selection";
 import { getMarker } from "@/services/overlay/mapLayers";
 import { getOverlayBounds } from "@/services/overlay/markers";
@@ -13,7 +13,7 @@ import { useUiStore } from "@/stores/uiStore";
 import { getMapOrNull } from "@/services/core/map";
 
 // Helper to zoom to overlay bounds
-function zoomToOverlayBounds(overlay: OverlayObject): void {
+function zoomToOverlayBounds(overlay: MapImage): void {
   // Try to get bounds from overlay data (works whether the image layer exists or not)
   const overlayBounds = getOverlayBounds(overlay);
   if (overlayBounds) {
@@ -29,15 +29,14 @@ function zoomToOverlayBounds(overlay: OverlayObject): void {
   if (marker) mobileAwareFlyTo(marker.getLngLat(), 17);
 }
 
-async function ensureOverlayLoaded(overlayId: string): Promise<OverlayObject> {
+async function ensureOverlayLoaded(overlayId: string): Promise<MapImage> {
   const overlay = await useOverlayStore().loadOverlay(overlayId);
   if (!overlay) throw new Error(t("submission.overlayUnavailable"));
   return overlay;
 }
 
-function isEditableImage(image: OverlayObject, action: "edit" | "replace"): boolean {
-  if (image.projectId === null || image.status === "rejected" || image.status === "replaced")
-    return false;
+function isEditableImage(image: MapImage, action: "edit" | "replace"): boolean {
+  if (image.status === "rejected" || image.status === "replaced") return false;
   if (action === "replace") return image.status === "approved";
   if (image.status === "pending") return image.authorId === useAuthStore().user?.id;
   return true;
@@ -55,7 +54,7 @@ export async function editImage(id: string, action: "edit" | "replace" = "edit")
   }
   const focus = useFocusStore();
   const current = focus.beginNavigation();
-  let image: OverlayObject;
+  let image: MapImage;
   try {
     image = await ensureOverlayLoaded(id);
   } catch (error) {
@@ -69,7 +68,7 @@ export async function editImage(id: string, action: "edit" | "replace" = "edit")
     if (!ui.openOverlayEditor(id)) return;
     if (focus.selectedOverlayId !== id && getMapOrNull()) selectAndCenterOverlay(id);
     else openOverlayDetail(id);
-    if (action === "replace" && image.projectId) {
+    if (action === "replace") {
       ui.openImageUpload({
         type: "upload",
         step: "overlay",
@@ -87,10 +86,10 @@ export function closeImageEditor(id: string): void {
   const wasSelected = ui.editingOverlayId === id;
   ui.closeOverlayEditor(id);
   if (!wasSelected) return;
-  const image = useOverlayStore().getOverlayById(id);
+  const image = useOverlayStore().getMapImage(id);
   const focus = useFocusStore();
-  if (ui.activeTab === "contribute" && !image?.projectId) focus.setSelectionTarget(null);
-  else if (image?.projectId && image.status !== "approved")
+  if (ui.activeTab === "contribute" && !image) focus.setSelectionTarget(null);
+  else if (image && image.status !== "approved")
     focus.setSelectionTarget({ kind: "project", projectId: image.projectId });
 }
 
@@ -122,11 +121,11 @@ export async function showOverlayOnMap(overlayId: string): Promise<void> {
   }
 }
 
-export function selectAndCenterOverlay(image: string | TileOverlayData): boolean {
+export function selectAndCenterOverlay(image: string | PublicPlacement): boolean {
   if (!getMapOrNull()) return false;
   openOverlayDetail(image);
   const overlayId = typeof image === "string" ? image : image.id;
-  const overlay = useOverlayStore().getOverlayById(overlayId);
+  const overlay = useOverlayStore().getMapImage(overlayId);
   if (!overlay) return false;
   zoomToOverlayBounds(overlay);
   return true;

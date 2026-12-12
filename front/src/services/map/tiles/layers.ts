@@ -1,4 +1,4 @@
-import { useImageStore } from "@/stores/imageStore";
+import { useContributionStore } from "@/stores/contributionStore";
 import { PENDING_FOOTPRINTS_SOURCE } from "./pendingSources";
 import { usesDraftFootprint } from "@/services/overlay/mapContext";
 import type {
@@ -546,14 +546,14 @@ function computeHiddenOverlayIds(): string[] {
   const hidden = new Set<string>();
   const ui = useUiStore();
   const editingId = ui.editingOverlayId;
-  if (editingId && !store.getOverlayById(editingId)?.showApprovedPosition) hidden.add(editingId);
+  if (editingId && !store.showsApproved(editingId)) hidden.add(editingId);
   const ids = new Set(ui.overlayEditors.keys());
   if (ui.mapMode === "contributions") {
     for (const id of store.draftIds) ids.add(id);
-    for (const id of useImageStore().proposedPlacementIds) ids.add(id);
+    for (const id of useContributionStore().proposedPlacementIds) ids.add(id);
   }
   for (const id of ids) {
-    const overlay = store.getOverlayById(id);
+    const overlay = store.getMapImage(id);
     if (overlay && usesDraftFootprint(overlay)) hidden.add(id);
   }
   return [...hidden];

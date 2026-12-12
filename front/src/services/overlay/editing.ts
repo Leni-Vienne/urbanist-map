@@ -29,7 +29,7 @@ function loadImageAspect(imageUrl: string): Promise<number> {
   });
 }
 
-function defaultCorners(center: LatLng, aspect: number): LatLng[] {
+function defaultCorners(center: LatLng, aspect: number) {
   return transformToCorners({
     center,
     width: DEFAULT_OVERLAY_WIDTH_METERS,
@@ -52,9 +52,9 @@ function resolveNewOverlayPlacement(target: MaplibreMap, project: Project | null
 
 export async function createLocalOverlay(
   imageUrl: string,
+  file: File,
   projectId: string,
   replacesOverlayId?: string,
-  originalFilename?: string,
 ): Promise<void> {
   if (useSubmissionStore().isSubmitting) return;
   const session = useAuthStore().currentSession();
@@ -97,26 +97,20 @@ export async function createLocalOverlay(
     return;
 
   const corners = defaultCorners(placement.center, aspect);
-  const now = new Date();
   overlayStore.addLocalOverlay({
     id,
     projectId,
     imageUrl,
-    baselineCorners: corners,
-    status: null,
-    baselineCaption: null,
-    filename:
-      originalFilename ||
-      (imageUrl.startsWith("data:") ? `pending-${id}.webp` : (imageUrl.split("/").at(-1) ?? "")),
-    replacesOverlayId: replacesOverlayId ?? null,
+    file,
+    corners,
+    replacesOverlayId,
+    kind: "map",
+    status: "draft",
     caption: replacesOverlayId
       ? t("overlay.replacementCaption", {
-          name: overlayStore.getOverlayById(replacesOverlayId)?.caption ?? t("overlay.untitled"),
+          name: overlayStore.getMapImage(replacesOverlayId)?.caption ?? t("overlay.untitled"),
         })
       : null,
-    authorId: session.userId,
-    createdAt: now,
-    updatedAt: now,
   });
   if (focus.selection === previousSelection && ui.openOverlayEditor(id)) openOverlayDetail(id);
 }

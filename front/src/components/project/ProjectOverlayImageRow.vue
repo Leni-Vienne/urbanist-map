@@ -4,7 +4,7 @@
       <button
         type="button"
         class="relative size-10 shrink-0 overflow-hidden rounded-md bg-(--p-content-hover-background) cursor-pointer hover:outline-2 hover:outline-primary-color"
-        :aria-label="`${$t(image.kind === 'map' && image.status !== null ? 'project.centerOnMap' : 'overlay.viewFullImage')} (${image.header})`"
+        :aria-label="`${$t(image.kind === 'map' && image.status !== 'draft' ? 'project.centerOnMap' : 'overlay.viewFullImage')} (${image.header})`"
         :aria-current="image.id === focus.selectedOverlayId ? 'true' : undefined"
         @click="$emit('open')"
       >
@@ -123,7 +123,7 @@ import type { ProjectImage } from "@/composables/project/useProjectImages";
 import { useImageErrors } from "@/composables/ui/useImageErrors";
 import OverlayEditor from "@/components/map/OverlayEditor.vue";
 import { useFocusStore } from "@/stores/focusStore";
-import { useImageStore } from "@/stores/imageStore";
+import { useContributionStore } from "@/stores/contributionStore";
 import { imageRequiresCredentials } from "@/utils/imageUrl";
 import WithdrawOverlayChangesButton from "./WithdrawOverlayChangesButton.vue";
 
@@ -141,7 +141,7 @@ const emit = defineEmits<{
 }>();
 
 const focus = useFocusStore();
-const overlays = useImageStore();
+const overlays = useContributionStore();
 const { imageErrors, handleImageError } = useImageErrors();
 const thumbnailUrl = computed(() => image.thumbnailUrl ?? image.url);
 const actions = useTemplateRef<PopoverMethods & { visible: boolean }>("actions");
@@ -172,7 +172,8 @@ const status = computed(() => {
     return requests.value.some((request) => request.status === "conflicted")
       ? "approvalStatus.conflicted"
       : "contribute.pendingEdit";
-  return (image.kind === "render" && image.status === null) || (image.kind === "map" && image.draft)
+  return (image.kind === "render" && image.status === "draft") ||
+    (image.kind === "map" && image.draft)
     ? "approvalStatus.draft"
     : undefined;
 });

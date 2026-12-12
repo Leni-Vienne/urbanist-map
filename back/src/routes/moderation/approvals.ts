@@ -42,7 +42,7 @@ const setApprovalStatusWithVersionSchema = z.object({
 export const approvalProcedures = {
   setOverlayApprovalStatusWithVersion: moderatorProcedure
     .input(setApprovalStatusWithVersionSchema)
-    .mutation(async ({ input, ctx }): Promise<{ success: boolean }> => {
+    .mutation(async ({ input, ctx }) => {
       try {
         const pendingOverlay = await getOverlayForModeration(db, input.id, input.expectedVersion);
         const publishToR2 = input.status === "approved" && process.env.NODE_ENV === "production";
@@ -67,47 +67,23 @@ export const approvalProcedures = {
               overlay.authorId,
               input.rejectionReason,
             );
-            return { overlay, before: null };
+            return { overlay, before: null, replaced: [] };
           }
           const before = await captureProjectMapState(tx, [overlay.projectId]);
-          if (overlay.kind === "render") {
-            await tx
-              .update(overlays)
-              .set({
-                status: "replaced",
-                replacedByOverlayId: input.id,
-                version: sql`${overlays.version} + 1`,
-              })
-              .where(
-                and(
-                  eq(overlays.projectId, overlay.projectId),
-                  eq(overlays.kind, "render"),
-                  eq(overlays.status, "approved"),
-                ),
-              );
-          } else if (overlay.replacesOverlayId) {
-            await resolveReplacementConflicts(
-              tx,
-              overlay.replacesOverlayId,
-              input.id,
-              overlay.projectId,
-              ctx.user.id,
-            );
-          }
-
+          const replaced = await retirePreviousImages(tx, overlay, input.id, ctx.user.id);
           await approveOverlay(tx, input.id, input.expectedVersion, overlay.authorId);
 
-          return { overlay, before };
+          return { overlay, before, replaced };
         });
 
         if (publishToR2) await removePublishedLocalCopies(approval.overlay.filename);
 
         if (approval.before) await reconcileProjectChanges(approval.before);
 
-        return { success: true };
+        return { success: true as const, replaced: approval.replaced };
       } catch (error) {
         if (error instanceof ModerationConflictError) {
-          return { success: false };
+          return { success: false as const };
         }
         if (error instanceof TRPCError) throw error;
 
@@ -182,16 +158,17 @@ async function rejectOverlay(
   await incrementRejectedCount(tx, authorId);
 }
 
-// Retire the original and reject competing candidates. Their images follow the same
-// retention policy as their database rows.
-async function resolveReplacementConflicts(
+async function retirePreviousImages(
   tx: Transaction,
-  replacesOverlayId: string,
+  overlay: Awaited<ReturnType<typeof getOverlayForModeration>>,
   newOverlayId: string,
-  projectId: string,
   moderatorId: string,
-): Promise<void> {
-  const originalOverlays = await tx
+) {
+  const { projectId, kind } = overlay;
+  const originalId = kind === "map" ? overlay.replacesOverlayId : null;
+  if (kind === "map" && !originalId) return [];
+
+  const replaced = await tx
     .update(overlays)
     .set({
       status: "replaced",
@@ -200,15 +177,26 @@ async function resolveReplacementConflicts(
     })
     .where(
       and(
-        eq(overlays.id, replacesOverlayId),
         eq(overlays.projectId, projectId),
+        eq(overlays.kind, kind),
         eq(overlays.status, "approved"),
+        originalId ? eq(overlays.id, originalId) : undefined,
       ),
     )
-    .returning({ id: overlays.id });
-
-  const originalOverlay = originalOverlays[0];
-  if (!originalOverlay) {
+    .returning({
+      id: overlays.id,
+      kind: overlays.kind,
+      status: overlays.status,
+      projectId: overlays.projectId,
+      filename: overlays.filename,
+      caption: overlays.caption,
+      version: overlays.version,
+      updatedAt: overlays.updatedAt,
+      createdAt: overlays.createdAt,
+      authorId: overlays.authorId,
+    });
+  if (!originalId) return replaced;
+  if (replaced.length === 0) {
     throw new ModerationConflictError(
       "Original overlay is not an approved overlay from the same project",
     );
@@ -224,7 +212,7 @@ async function resolveReplacementConflicts(
     .where(
       and(
         supportedOverlayChange,
-        eq(changeRequests.entityId, replacesOverlayId),
+        eq(changeRequests.entityId, originalId),
         eq(changeRequests.status, "pending"),
       ),
     );
@@ -234,7 +222,7 @@ async function resolveReplacementConflicts(
     .set({ status: "rejected", version: sql`${overlays.version} + 1` })
     .where(
       and(
-        eq(overlays.replacesOverlayId, replacesOverlayId),
+        eq(overlays.replacesOverlayId, originalId),
         eq(overlays.projectId, projectId),
         eq(overlays.status, "pending"),
         ne(overlays.id, newOverlayId),
@@ -244,6 +232,7 @@ async function resolveReplacementConflicts(
   for (const competing of competingReplacements) {
     await incrementRejectedCount(tx, competing.authorId);
   }
+  return replaced;
 }
 
 async function approveOverlay(

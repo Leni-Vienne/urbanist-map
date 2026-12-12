@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "./authStore";
+import { useContributionStore } from "./contributionStore";
+import { useOverlayStore } from "./overlayStore";
 import { useImageStore } from "./imageStore";
 import type { PendingChangeRequest } from "@/types/index";
 import type { Quad } from "@shared/overlayValidation";
@@ -26,7 +28,7 @@ function overlay(id: string, version: number, caption: string) {
   return {
     id,
     kind: "map" as const,
-    placement: { corners: null, detail: false },
+    corners: null,
     version,
     filename: `${id}.webp`,
     caption,
@@ -94,21 +96,17 @@ describe("server record merge", () => {
     const store = useImageStore();
     const detail = {
       ...overlay("a", 2, "Detailed caption"),
-      placement: { corners, detail: true },
-      authorUsername: "Author",
-      authorApprovedCount: 1,
+      corners,
       replacesOverlayId: "removed-image",
     };
     store.ingest(detail);
     store.ingest({
       ...overlay("a", 2, "Summary caption"),
       projectId: "other-project",
-      authorApprovedCount: 2,
       replacesOverlayId: null,
     });
     expect(store.getServerOverlay("a")).toEqual({
       ...detail,
-      authorApprovedCount: 2,
       replacesOverlayId: null,
     });
   });
@@ -122,7 +120,6 @@ describe("server record merge", () => {
       store.ingest(overlay("a", 9, "late"));
       expect(store.getImage("a")).toBeNull();
       expect(store.getServerOverlay("a")).toBeUndefined();
-      expect(store.mapImageIds).not.toContain("a");
     },
   );
 
@@ -141,7 +138,6 @@ describe("server record merge", () => {
     expect(store.getRender(render.id)).toEqual(render);
     expect(store.getImage(render.id)).toEqual(render);
     expect(store.getServerOverlay(render.id)).toBeUndefined();
-    expect(store.mapImageIds).toEqual([]);
     store.removeImage(render.id, true);
     store.ingest({ ...render, version: 3 });
     expect(store.getRender(render.id)).toBeUndefined();
@@ -159,21 +155,35 @@ describe("server record merge", () => {
     store.ingest({ ...overlay("a", 1, "new"), replacesOverlayId: null, updatedAt: new Date(2) });
     store.ingest({ ...overlay("a", 1, "old"), replacesOverlayId: "stale", updatedAt: new Date(1) });
     expect(store.getServerOverlay("a")?.replacesOverlayId).toBeNull();
+    store.ingest({ ...overlay("a", 1, "old"), replacesOverlayId: "stale", updatedAt: new Date(2) });
+    expect(store.getServerOverlay("a")?.replacesOverlayId).toBeNull();
     expect(store.getServerOverlay("a")?.caption).toBe("new");
   });
+
+  test.each(["map", "render"] as const)(
+    "older equal-version %s cannot restore a deleted author",
+    (kind) => {
+      const store = useImageStore();
+      const row = { ...overlay("a", 3, "caption"), kind };
+      store.ingest({ ...row, authorId: null, updatedAt: new Date(2) });
+      store.ingest({ ...row, authorId: "old", updatedAt: new Date(1) });
+      expect(store.getImage("a")).toMatchObject({ authorId: null, updatedAt: new Date(2) });
+      store.ingest({ ...row, authorId: "stale", updatedAt: new Date(2) });
+      expect(store.getImage("a")?.authorId).toBeNull();
+    },
+  );
 
   test("removing an unconfirmed record frees the id", () => {
     const store = useImageStore();
     store.ingest(overlay("a", 1, "v1"));
     store.removeImage("a", false);
     expect(store.getServerOverlay("a")).toBeUndefined();
-    expect(store.mapImageIds).not.toContain("a");
   });
 });
 
 describe("own request snapshots", () => {
   test("an older read cannot replace a newer snapshot", () => {
-    const store = useImageStore();
+    const store = useContributionStore();
     const first = request("caption-1", "caption", "First");
     const second = request("caption-2", "caption", "Second");
     const order = store.beginOwnRequestRead();
@@ -185,7 +195,7 @@ describe("own request snapshots", () => {
   });
 
   test("a contribution snapshot drops requests for images it no longer contains", () => {
-    const store = useImageStore();
+    const store = useContributionStore();
     const order = store.beginOwnRequestRead();
     store.applyOwnRequests("a", [request("a-1", "caption", "A")], order);
     store.applyOwnRequests("b", [request("b-1", "caption", "B")], order);
@@ -195,7 +205,7 @@ describe("own request snapshots", () => {
   });
 
   test("the proposal is rebuilt from pending requests only", () => {
-    const store = useImageStore();
+    const store = useContributionStore();
     store.applyOwnRequests("a", [request("corners", "corners", corners)]);
     expect(store.getOwnProposal("a")).toEqual({ corners });
     expect(store.proposedPlacementIds).toContain("a");
@@ -208,7 +218,7 @@ describe("own request snapshots", () => {
   });
 
   test("withdrawing one request keeps the others", () => {
-    const store = useImageStore();
+    const store = useContributionStore();
     const caption = request("caption", "caption", "New");
     const placement = request("corners", "corners", corners);
     store.applyOwnRequests("a", [caption, placement]);
@@ -235,23 +245,27 @@ describe("account changes", () => {
     };
     store.ingest(render);
     store.ingest({ ...render, id: "published-render", status: "approved" });
-    store.applyOwnRequests("approved", [request("caption", "caption", "mine")]);
+    useContributionStore().applyOwnRequests("approved", [request("caption", "caption", "mine")]);
 
+    const drafts = useOverlayStore();
+    drafts.setStagedRender("p", { file: new File(["a"], "image.jpg"), previewUrl: "private" });
     auth.user = user("user-2");
+    expect(drafts.stagedRenders.size).toBe(0);
 
     expect(store.getServerOverlay("approved")).toBeDefined();
     expect(store.getServerOverlay("pending")).toBeUndefined();
     expect(store.getRender(render.id)).toBeUndefined();
     expect(store.getRender("published-render")).toBeDefined();
-    expect(store.getOwnRequestsForImage("approved")).toBeUndefined();
+    expect(useContributionStore().getOwnRequestsForImage("approved")).toBeUndefined();
   });
 
   test("clearing the store drops records and requests", () => {
     const store = useImageStore();
     store.ingest(overlay("a", 1, "v1"));
-    store.applyOwnRequests("a", [request("caption", "caption", "New")]);
+    useContributionStore().applyOwnRequests("a", [request("caption", "caption", "New")]);
     store.clearAllState();
-    expect(store.mapImageIds).toEqual([]);
-    expect(store.getOwnRequestsForImage("a")).toBeUndefined();
+    useContributionStore().clearAllState();
+    expect(store.getImage("a")).toBeUndefined();
+    expect(useContributionStore().getOwnRequestsForImage("a")).toBeUndefined();
   });
 });

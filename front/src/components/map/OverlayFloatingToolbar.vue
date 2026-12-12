@@ -104,6 +104,7 @@
 import { ref, shallowRef, computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 import type { Map as MaplibreMap } from "maplibre-gl";
 import { useI18n } from "vue-i18n";
+import { displayedCaption } from "@/services/overlay/data";
 import Crop from "@lucide/vue/dist/esm/icons/crop.mjs";
 
 import { useOverlayStore } from "@/stores/overlayStore";
@@ -131,9 +132,9 @@ const overlayStore = useOverlayStore();
 const uiStore = useUiStore();
 const submissionStore = useSubmissionStore();
 const { overlayId } = defineProps<{ overlayId: string }>();
-const selectedOverlay = computed(() => overlayStore.getOverlayById(overlayId));
+const selectedOverlay = computed(() => overlayStore.getMapImage(overlayId));
 const canEditPlacement = computed(
-  () => uiStore.editingOverlayId === overlayId && !selectedOverlay.value?.showApprovedPosition,
+  () => uiStore.editingOverlayId === overlayId && !overlayStore.showsApproved(overlayId),
 );
 const editableImage = computed(() =>
   canEditPlacement.value && !submissionStore.isSubmitting && getRasterCorners(overlayId)
@@ -258,14 +259,9 @@ onUnmounted(() => {
   toolbarMap.value = null;
 });
 
-const overlayName = computed(displayedCaption);
-function displayedCaption() {
-  const image = selectedOverlay.value;
-  if (!image) return null;
-  return uiStore.mapMode === "moderation" || uiStore.showsOverlayDraft(image.id)
-    ? image.caption
-    : image.baselineCaption;
-}
+const overlayName = computed(
+  () => selectedOverlay.value && displayedCaption(selectedOverlay.value),
+);
 const statusLabel = computed(selectedStatus);
 function selectedStatus() {
   const image = selectedOverlay.value;
@@ -273,10 +269,10 @@ function selectedStatus() {
   return t(imageStatusKey(image));
 }
 
-const canCrop = computed(() => selectedOverlay.value?.status === null);
+const canCrop = computed(() => selectedOverlay.value?.status === "draft");
 
-const canUndo = computed(() => selectedOverlay.value?.history?.canUndo ?? false);
-const canRedo = computed(() => selectedOverlay.value?.history?.canRedo ?? false);
+const canUndo = computed(() => overlayStore.history(overlayId)?.canUndo ?? false);
+const canRedo = computed(() => overlayStore.history(overlayId)?.canRedo ?? false);
 </script>
 
 <style scoped>

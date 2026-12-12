@@ -4,12 +4,7 @@ import { readOverlayChange, supportedOverlayChange } from "../../db/changeReques
 import { projects, overlays, changeRequests, users, userReports } from "../../db/schema";
 import { and, eq, sql, inArray, ne, or, isNull, notInArray, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import {
-  PROJECT_COLUMNS,
-  buildOverlayModerationQuery,
-  addConflictFlags,
-  fetchMapOverlaysById,
-} from "../../db/helpers";
+import { PROJECT_COLUMNS, buildOverlayModerationQuery, addConflictFlags } from "../../db/helpers";
 import { TRPCError } from "@trpc/server";
 import * as z from "zod";
 
@@ -142,14 +137,7 @@ export const queueProcedures = {
       const reviewImages = overlaysResult.filter(
         (image) => image.status === "pending" || changedOverlayIds.has(image.id),
       );
-      const mapOverlayIds = reviewImages
-        .filter((image) => image.kind === "map")
-        .map((overlay) => overlay.id);
-
-      return {
-        ...normalizeModerationCollections(projectsResult, reviewImages, changes, reportCounts),
-        mapOverlays: await fetchMapOverlaysById(db, mapOverlayIds),
-      };
+      return normalizeModerationCollections(projectsResult, reviewImages, changes, reportCounts);
     } catch (error) {
       console.error("Error fetching pending submissions:", error);
       if (error instanceof TRPCError) throw error;

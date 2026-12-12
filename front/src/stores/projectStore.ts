@@ -89,11 +89,10 @@ export const useProjectStore = defineStore("project", () => {
     if (superseded) return project;
     const images = useImageStore();
     if (render) images.ingest({ ...render, kind: "render", projectId: wire.id });
-    for (const { corners, ...image } of mapOverlays) {
+    for (const image of mapOverlays) {
       images.ingest({
         ...image,
         kind: "map",
-        placement: { corners, detail: false },
         projectId: wire.id,
         status: "approved",
       });

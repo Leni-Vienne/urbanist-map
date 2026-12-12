@@ -2,24 +2,23 @@ import { useOverlayStore } from "@/stores/overlayStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { getRenderedOverlayIdsTopToBottom, raiseOverlayImage } from "@/services/overlay/mapLayers";
 import type { Quad } from "./transform";
-import type { LatLng, TileOverlayData } from "@/types/index";
+import type { LatLng, PublicPlacement } from "@/types/index";
 import { resolveOverlayCorners } from "@/services/overlay/data";
 import { hasOpenChangeRequest, showsSuggestedState } from "@/services/overlay/positionState";
-import { isOverlayUnsaved } from "@/services/overlay/unsavedState";
 import { useUiStore } from "@/stores/uiStore";
 
 /**
  * Open overlay detail. The map highlight follows the focus store reactively; this owns the
  * non-reactive work of raising the image.
  */
-export function openOverlayDetail(image: string | TileOverlayData): void {
+export function openOverlayDetail(image: string | PublicPlacement): void {
   const overlayStore = useOverlayStore();
   const focus = useFocusStore();
   focus.cancelNavigation();
 
   const overlayId = typeof image === "string" ? image : image.id;
   if (typeof image !== "string") overlayStore.ingestPlacement(image);
-  const newlySelected = overlayStore.getOverlayById(overlayId);
+  const newlySelected = overlayStore.getMapImage(overlayId);
   if (!newlySelected) return;
   if (
     typeof image === "string" &&
@@ -64,7 +63,7 @@ export function selectRenderedOverlayAtPoint(
   const renderedIds = getRenderedOverlayIdsTopToBottom();
 
   for (const id of renderedIds) {
-    const overlay = overlayStore.getOverlayById(id);
+    const overlay = overlayStore.getMapImage(id);
     if (!overlay) continue;
     // Approved overlays at their backend position are clicked via the vector-tile path.
     // Point-in-polygon runs for overlays whose live image can sit elsewhere: staged edits, and an
@@ -73,7 +72,6 @@ export function selectRenderedOverlayAtPoint(
     if (
       scope === "moderation" &&
       overlay.status === "approved" &&
-      !isOverlayUnsaved(overlay) &&
       !(hasOpenChangeRequest(overlay) && showsSuggestedState(overlay))
     )
       continue;

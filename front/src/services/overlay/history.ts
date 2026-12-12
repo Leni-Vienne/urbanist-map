@@ -17,12 +17,7 @@ export function redo(): boolean {
 function applyHistoryAction(action: "undo" | "redo"): boolean {
   const id = useUiStore().editingOverlayId;
   const overlayStore = useOverlayStore();
-  if (
-    !id ||
-    overlayStore.getOverlayById(id)?.showApprovedPosition ||
-    !getRasterCorners(id) ||
-    preview.value?.id === id
-  )
+  if (!id || overlayStore.showsApproved(id) || !getRasterCorners(id) || preview.value?.id === id)
     return false;
   return overlayStore.stepHistory(id, action) !== null;
 }

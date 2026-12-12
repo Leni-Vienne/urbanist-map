@@ -56,14 +56,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watchEffect } from "vue";
 import type { Map as MapLibreMap } from "maplibre-gl";
-import type { OverlayObject, LatLng } from "@/types";
+import type { MapImage, LatLng } from "@/types";
 import { overlayMinZoom } from "@/constants/mapConstants";
 import { raiseOverlayImage } from "@/services/overlay/mapLayers";
 import { cropCorners, edgeMidpoints } from "@/services/overlay/crop";
 import { cornerIndices, mapQuad, type Corner } from "@/services/overlay/transform";
 import { usePlacementSession, type Point } from "@/services/overlay/placementSession";
 
-const { map, image } = defineProps<{ map: MapLibreMap; image: OverlayObject }>();
+const { map, image } = defineProps<{ map: MapLibreMap; image: MapImage }>();
 const svg = useTemplateRef<SVGSVGElement>("svg");
 const session = usePlacementSession(image.id, ({ x, y }) => map.unproject([x, y]));
 const { state, footprint, startCrop, applyCrop } = session;

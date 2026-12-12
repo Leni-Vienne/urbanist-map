@@ -21,7 +21,7 @@ export function previewGeometry(change: PositionChangeRequest, type: "old" | "ne
   const overlayId = change.entityId;
   const wasRendered = getRasterCorners(overlayId) !== null;
   const isToggling = moderation.previewState?.change.id === change.id;
-  const overlay = useOverlayStore().getOverlayById(overlayId);
+  const overlay = useOverlayStore().getMapImage(overlayId);
   if (!overlay) {
     toastError(t("overlay.previewFailed"), t("overlay.imageUnavailable"));
     return;

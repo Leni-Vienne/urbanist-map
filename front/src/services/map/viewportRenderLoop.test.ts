@@ -13,7 +13,7 @@ import { useContributionStore } from "@/stores/contributionStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { projectFixture } from "@/testUtils/projectFixture";
 import { selectedNameFilter } from "@/services/core/filters";
-import type { TileOverlayData } from "@/types/index";
+import type { PublicPlacement } from "@/types/index";
 
 import { createViewportRenderLoop, getMapOverlayPlacements } from "./viewportRenderLoop";
 import { startMapRuntime } from "./mapRuntime";
@@ -22,14 +22,13 @@ import * as registry from "@/services/overlay/mapLayers";
 import * as markers from "@/services/overlay/markers";
 import { initVectorTileSync } from "./tiles/sync";
 
-const tile: TileOverlayData & { baselineCorners: Quad } = {
+const tile: PublicPlacement & { corners: Quad } = {
   id: "overlay",
-  projectId: null,
+  projectId: "project",
   filename: "image.webp",
   caption: null,
-  status: "approved",
-  baselineCaption: null,
-  baselineCorners: [
+  version: 1,
+  corners: [
     { lat: 0, lng: 0 },
     { lat: 0, lng: 1 },
     { lat: 1, lng: 1 },
@@ -60,7 +59,11 @@ test("tile arrivals, selection and draft history request rendering without a mod
   try {
     await expectRender(() => overlays.replaceTileOverlays(new Map([[tile.id, tile]])));
     await expectRender(() =>
-      useFocusStore().setSelectionTarget({ kind: "overlay", overlayId: tile.id, projectId: null }),
+      useFocusStore().setSelectionTarget({
+        kind: "overlay",
+        overlayId: tile.id,
+        projectId: "project",
+      }),
     );
     await expectRender(() => useUiStore().selectTab("contribute"));
     await expectRender(() => {
@@ -68,9 +71,9 @@ test("tile arrivals, selection and draft history request rendering without a mod
     });
     await expectRender(() => useUiStore().closeOverlayEditor(tile.id));
 
-    const overlay = overlays.getOverlayById(tile.id);
+    const overlay = overlays.getMapImage(tile.id);
     if (!overlay) throw new Error("Tile overlay was not ingested");
-    const originalCorners = tile.baselineCorners;
+    const originalCorners = tile.corners;
     const editedCorners = originalCorners.map((corner) => ({ ...corner, lng: corner.lng + 1 }));
     await expectRender(() => overlays.commitOverlayEdit(tile.id, editedCorners));
     await expectRender(() => {
@@ -79,7 +82,16 @@ test("tile arrivals, selection and draft history request rendering without a mod
     await expectRender(() => {
       overlays.stepHistory(tile.id, "redo");
     });
-    await expectRender(() => overlays.addLocalOverlay({ ...overlay, id: "local", status: null }));
+    await expectRender(() =>
+      overlays.addLocalOverlay({
+        ...tile,
+        id: "local",
+        kind: "map",
+        status: "draft",
+        file: new File(["local"], "image.webp"),
+        imageUrl: "local",
+      }),
+    );
 
     await expectRender(() => overlays.removeOverlay("local"));
 
@@ -228,7 +240,7 @@ test("an open editor keeps its raster when the camera leaves and restores it on 
       [other.id, other],
     ]),
   );
-  const moved = mapQuad(tile.baselineCorners, (corner) => ({ ...corner, lng: corner.lng + 1 }));
+  const moved = mapQuad(tile.corners, (corner) => ({ ...corner, lng: corner.lng + 1 }));
   overlays.commitOverlayEdit(tile.id, moved);
   overlays.commitOverlayEdit(other.id, moved);
 
@@ -266,16 +278,16 @@ test("an open editor keeps its raster when the camera leaves and restores it on 
     const ui = useUiStore();
     renderFrame();
     expect(createPin).not.toHaveBeenCalled();
-    expect(registry.getRasterCorners(tile.id)).toEqual(tile.baselineCorners);
+    expect(registry.getRasterCorners(tile.id)).toEqual(tile.corners);
     ui.openOverlayEditor(tile.id);
     renderFrame();
     expect(registry.getRasterCorners(tile.id)).toEqual(moved);
-    expect(registry.getRasterCorners(other.id)).toEqual(other.baselineCorners);
+    expect(registry.getRasterCorners(other.id)).toEqual(other.corners);
     expect(createPin.mock.calls.map(([overlay]) => overlay.id)).toEqual([tile.id]);
 
     ui.closeOverlayEditor(tile.id);
     renderFrame();
-    expect(registry.getRasterCorners(tile.id)).toEqual(tile.baselineCorners);
+    expect(registry.getRasterCorners(tile.id)).toEqual(tile.corners);
     expect(addSource).toHaveBeenCalledTimes(2);
 
     ui.selectTab("contribute");

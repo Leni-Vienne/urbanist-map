@@ -16,15 +16,15 @@ interface SubmissionChange {
 
 export function buildSubmissionSummary(draft: SubmissionDraft, entityName: string | null) {
   const changes: SubmissionChange[] = [];
-  for (const { overlay, changedFields } of draft.edits) {
+  for (const { overlay, changedFields, caption, imageUrl } of draft.edits) {
     const overlayId = overlay.id;
-    if (overlay.status === null) {
+    if (overlay.status === "draft") {
       changes.push({
         field: "new_overlay",
         displayLabel: t("submission.newOverlay"),
         overlayId,
-        thumbnailUrl: overlay.imageUrl,
-        newValue: overlay.caption,
+        thumbnailUrl: imageUrl,
+        newValue: caption,
       });
       continue;
     }
@@ -37,8 +37,8 @@ export function buildSubmissionSummary(draft: SubmissionDraft, entityName: strin
         displayLabel: t(
           field === "caption" ? "submission.overlayCaption" : "submission.overlayPosition",
         ),
-        oldValue: overlay.baselineCaption,
-        newValue: field === "caption" ? overlay.caption : undefined,
+        oldValue: overlay.caption,
+        newValue: field === "caption" ? caption : undefined,
       });
     }
   }
@@ -54,6 +54,8 @@ export function buildSubmissionSummary(draft: SubmissionDraft, entityName: strin
     changes,
     requiresModeration:
       Boolean(draft.pendingRender) ||
-      draft.edits.some(({ overlay }) => overlay.status === null || overlay.status === "approved"),
+      draft.edits.some(
+        ({ overlay }) => overlay.status === "draft" || overlay.status === "approved",
+      ),
   };
 }

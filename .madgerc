@@ -5,7 +5,7 @@
     "vue"
   ],
   "tsConfig": "./tsconfig.json",
-  "excludeRegExp": ["^node_modules/", "^dist/", "junk", "components.d.ts", "back"],
+  "excludeRegExp": ["^node_modules/", "^dist/", "junk", "components.d.ts", "back", "\\.test\\.ts$"],
   "detectiveOptions": {
     "ts": {
       "skipTypeImports": true

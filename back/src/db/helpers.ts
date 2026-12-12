@@ -1,5 +1,5 @@
-import { sql, eq, and, inArray, type SQL } from "drizzle-orm";
-import { db, type Database, type DatabaseExecutor } from "../database";
+import { sql, eq, type SQL } from "drizzle-orm";
+import { db, type DatabaseExecutor } from "../database";
 import { projects, overlays, users, userReports, importSources } from "./schema";
 import { overlayCornersJsonSql } from "./geometry";
 import { boundaryPathSql } from "./projectLocation";
@@ -28,24 +28,13 @@ export const OVERLAY_COLUMNS = {
   projectId: overlays.projectId,
   authorId: overlays.authorId,
   replacesOverlayId: overlays.replacesOverlayId,
-  replacedByOverlayId: overlays.replacedByOverlayId,
-  // Extract corners from polygon geometry as array of {lat, lng}
   corners: overlayCornersJsonSql(overlays.corners),
-  centroid: sql<{ lat: number; lng: number }>`
-    json_build_object('lat', ST_Y(${overlays.centroid}), 'lng', ST_X(${overlays.centroid}))
-  `,
   createdAt: overlays.createdAt,
   updatedAt: overlays.updatedAt,
 };
 
-export function buildOverlayQuery(database: Database) {
-  return database
-    .select({
-      ...OVERLAY_COLUMNS,
-      projectName: projects.name,
-    })
-    .from(overlays)
-    .leftJoin(projects, eq(overlays.projectId, projects.id));
+export function buildOverlayQuery(database: DatabaseExecutor) {
+  return database.select(OVERLAY_COLUMNS).from(overlays);
 }
 
 // Public source metadata, excluding importer scheduling and synchronization state.
@@ -100,31 +89,14 @@ export function buildProjectWithLocationQuery(database: DatabaseExecutor, reques
     .from(projects);
 }
 
-/**
- * Build overlay query with minimal fields for moderation lists
- * Includes location data but not full geometry extraction
- */
-export const OVERLAY_MODERATION_COLUMNS = {
-  id: overlays.id,
-  caption: mapImageCaption,
-  filename: overlays.filename,
-  status: overlays.status,
-  kind: overlays.kind,
-  version: overlays.version,
-  projectId: overlays.projectId,
-  authorId: overlays.authorId,
-  authorUsername: users.username,
-  authorApprovedCount: users.approvedCount,
-  authorRejectedCount: users.rejectedCount,
-  replacesOverlayId: overlays.replacesOverlayId,
-  replacedByOverlayId: overlays.replacedByOverlayId,
-  rejectionReason: overlays.rejectionReason,
-  updatedAt: overlays.updatedAt,
-};
-
 export function buildOverlayModerationQuery(database: DatabaseExecutor) {
   return database
-    .select(OVERLAY_MODERATION_COLUMNS)
+    .select({
+      ...OVERLAY_COLUMNS,
+      authorUsername: users.username,
+      authorApprovedCount: users.approvedCount,
+      authorRejectedCount: users.rejectedCount,
+    })
     .from(overlays)
     .leftJoin(users, eq(overlays.authorId, users.id));
 }
@@ -163,16 +135,6 @@ type UserContext =
 export function buildOverlayVisibilityCondition(user: UserContext): SQL {
   if (!user) return eq(overlays.status, "approved");
   return sql`(${overlays.status} = 'approved' OR (${overlays.authorId} = ${user.id} AND ${overlays.status} = 'pending'))`;
-}
-
-export async function fetchMapOverlaysById(database: DatabaseExecutor, overlayIds: string[]) {
-  if (overlayIds.length === 0) return [];
-
-  return database
-    .select(OVERLAY_COLUMNS)
-    .from(overlays)
-    .where(and(eq(overlays.kind, "map"), inArray(overlays.id, overlayIds)))
-    .orderBy(overlays.createdAt);
 }
 
 // Blocked if banned OR reported by >= threshold distinct moderators.

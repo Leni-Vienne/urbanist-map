@@ -1,67 +1,64 @@
-import { useSubmissionStore } from "@/stores/submissionStore";
-import type { OverlayObject, Project } from "@/types/index";
+import type { MapImage, Project } from "@/types";
 import type { OverlayFieldName } from "@shared/validation/schemas";
+import { useContributionStore } from "@/stores/contributionStore";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { getDraftDefaultCaption } from "@/services/overlay/defaultState";
-import { sameCorners } from "@/services/overlay/transform";
+import { sameCorners } from "./transform";
 
-export interface OverlayEdit {
-  overlay: OverlayObject;
-  changedFields: OverlayFieldName[];
-}
-
-function readOverlayEdit(overlay: OverlayObject): OverlayEdit | null {
-  const changedFields: OverlayFieldName[] = [];
-  if (overlay.status === null) return { overlay, changedFields };
-  if (overlay.caption !== getDraftDefaultCaption(overlay)) changedFields.push("caption");
-  const history = overlay.history;
-  if (history && !sameCorners(history.baseline.corners, history.current.corners)) {
-    changedFields.push("corners");
-  }
-  return changedFields.length > 0 ? { overlay, changedFields } : null;
-}
-
-export function getProjectImageEdits(projectId: string): OverlayEdit[] {
+function changedFields(image: MapImage) {
   const store = useOverlayStore();
-  const added: OverlayEdit[] = [];
-  const modified: OverlayEdit[] = [];
+  const fields: OverlayFieldName[] = [];
+  if (image.status !== "pending" && image.status !== "approved") return fields;
+  if (store.caption(image) !== store.originalCaption(image)) fields.push("caption");
+  const history = store.history(image.id);
+  if (history && !sameCorners(history.baseline.corners, history.current.corners))
+    fields.push("corners");
+  return fields;
+}
+
+export function isOverlayUnsaved(image: MapImage) {
+  return image.status === "draft" || changedFields(image).length > 0;
+}
+
+export function getProjectImageEdits(projectId: string) {
+  const store = useOverlayStore();
+  const edits = [];
   for (const id of store.draftIds) {
-    const overlay = store.getOverlayById(id);
+    const overlay = store.getMapImage(id);
     if (overlay?.projectId !== projectId) continue;
-    const edit = readOverlayEdit(overlay);
-    if (!edit) continue;
-    if (overlay.status === null) added.push(edit);
-    else modified.push(edit);
+    const fields = changedFields(overlay);
+    if (overlay.status !== "draft" && fields.length === 0) continue;
+    edits.push({
+      overlay,
+      changedFields: fields,
+      caption: store.caption(overlay),
+      corners: store.draftCorners(overlay),
+      imageUrl: store.imageUrl(overlay),
+    });
   }
-  return [...added, ...modified];
-}
-
-export function isOverlayUnsaved(image: Pick<OverlayObject, "id" | "status">): boolean {
-  if (image.status === null) return true;
-  const overlay = useOverlayStore().getOverlayById(image.id);
-  return overlay !== null && readOverlayEdit(overlay) !== null;
-}
-
-export function isProjectUnsaved(project: Pick<Project, "id">): boolean {
-  return (
-    useSubmissionStore().stagedRenders.has(project.id) ||
-    getProjectImageEdits(project.id).length > 0
+  return edits.toSorted(
+    (a, b) => Number(b.overlay.status === "draft") - Number(a.overlay.status === "draft"),
   );
 }
 
-export function hasUnsavedChanges(): boolean {
-  if (useSubmissionStore().stagedRenders.size > 0) return true;
-  const store = useOverlayStore();
-  return store.draftIds.some((id) => {
-    const overlay = store.getOverlayById(id);
-    return overlay !== null && readOverlayEdit(overlay) !== null;
-  });
+export function isProjectUnsaved(project: Pick<Project, "id">) {
+  return (
+    useOverlayStore().stagedRenders.has(project.id) || getProjectImageEdits(project.id).length > 0
+  );
 }
 
-export function imageStatusKey(
-  image: Pick<OverlayObject, "id" | "status" | "ownProposal">,
-): string {
+export function hasUnsavedChanges() {
+  const store = useOverlayStore();
+  return (
+    store.stagedRenders.size > 0 ||
+    store.draftIds.some((id) => {
+      const image = store.getMapImage(id);
+      return image && isOverlayUnsaved(image);
+    })
+  );
+}
+
+export function imageStatusKey(image: MapImage) {
   if (isOverlayUnsaved(image)) return "approvalStatus.draft";
-  if (image.ownProposal) return "contribute.pendingEdit";
+  if (useContributionStore().getOwnProposal(image.id)) return "contribute.pendingEdit";
   return image.status === "approved" ? "contribute.published" : `approvalStatus.${image.status}`;
 }

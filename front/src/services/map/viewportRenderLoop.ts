@@ -7,7 +7,7 @@ import { useFocusStore } from "@/stores/focusStore";
 import { readMapContextIds } from "@/services/overlay/mapContext";
 import { getMapOrNull } from "@/services/core/map";
 import { isOverlayVisible, matchesMapFilters } from "@/services/overlay/visibility";
-import type { OverlayObject } from "@/types/index";
+import type { MapImage } from "@/types/index";
 import { createOverlayMarker, updateMarkerPosition } from "@/services/overlay/markers";
 import { resolveOverlayCorners } from "@/services/overlay/data";
 import type { Quad } from "@/services/overlay/transform";
@@ -16,7 +16,8 @@ import { cornersIntersectBounds } from "@/utils/cornersBounds";
 import { overlayMinZoom } from "@/constants/mapConstants";
 
 interface OverlayPlacement {
-  overlay: OverlayObject;
+  overlay: MapImage;
+  imageUrl: string;
   corners: Quad;
   checkBounds: boolean;
   showMarker: boolean;
@@ -37,7 +38,7 @@ export function getMapOverlayPlacements(): Map<string, OverlayPlacement> {
 
   const placements = new Map<string, OverlayPlacement>();
   for (const id of ids) {
-    const overlay = overlays.getOverlayById(id);
+    const overlay = overlays.getMapImage(id);
     if (!overlay) continue;
     const corners = resolveOverlayCorners(overlay);
     if (!corners) continue;
@@ -54,6 +55,7 @@ export function getMapOverlayPlacements(): Map<string, OverlayPlacement> {
       continue;
     placements.set(id, {
       overlay,
+      imageUrl: overlays.imageUrl(overlay),
       corners,
       checkBounds: !pinned,
       showMarker: mode !== "view" || open,
@@ -104,7 +106,7 @@ export function createViewportRenderLoop(target: MaplibreMap) {
         const marker = registry.getMarker(id);
         if (showMarker && !marker) createOverlayMarker(overlay);
         else if (!showMarker && marker) registry.removeMarker(id);
-        registry.syncRaster(id, overlay.imageUrl, placementCorners);
+        registry.syncRaster(id, placement.imageUrl, placementCorners);
         if (previous !== placementCorners) updateMarkerPosition(id, placementCorners);
         if (!previous && id === selected) newlyRenderedSelection = id;
       }

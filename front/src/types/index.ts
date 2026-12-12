@@ -1,7 +1,5 @@
 import type { RouterOutput } from "@/client";
-import type { ApprovalStatus } from "@shared/types/project";
-import type { OverlayHistory } from "@/services/overlay/overlayHistory";
-import type { buildOwnOverlayProposal } from "@shared/overlayProposal";
+import type { Quad } from "@shared/overlayValidation";
 
 export type LatLng = { lat: number; lng: number };
 
@@ -23,66 +21,56 @@ export type ProjectWire = Omit<
   Partial<ProjectMetadata>;
 export type Project = Omit<ProjectWire, "tags"> & { tags: string[] };
 
-// Wire format from backend API - derived automatically from tRPC route output
-type ApiOverlayData = Omit<RouterOutput["overlay"]["getOverlay"], "ownRequests" | "projectName">;
+export type ContributionImageEntry =
+  RouterOutput["project"]["getUsersContributions"]["imagesById"][string];
+export type ReviewImage =
+  RouterOutput["moderation"]["getPendingSubmissions"]["overlaysById"][string];
+export type OwnRequest = RouterOutput["overlay"]["getOverlay"]["ownRequests"][number];
 
-// Frontend overlay data type - extends API type with:
-// - null status for local overlays not yet submitted to the backend
-// - optional fields that are absent on locally-constructed overlays
-export type OverlayData = Omit<ApiOverlayData, "status" | "corners" | "kind" | "projectId"> & {
-  status: ApprovalStatus | null;
-  projectId: string | null;
-  // The published or original corners, or null until placement is available.
-  baselineCorners: LatLng[] | null;
-  // The immutable backend/approved caption, copied from the wire `caption` at ingest and never
-  // overwritten by edits (the mirror of baselineCorners). The live edited caption stays on `caption`.
-  baselineCaption: string | null;
-  // The current user's own open proposal, absent when none exists. Missing fields are unchanged;
-  // caption: null clears the caption. Never another requester's proposal, in any mode.
-  ownProposal?: ReturnType<typeof buildOwnOverlayProposal>;
+type ImageRecord = Pick<
+  ContributionImageEntry,
+  "id" | "version" | "filename" | "projectId" | "status"
+> & {
+  authorId?: string | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+  rejectionReason?: string | null;
 };
 
-export type BackendOverlayData = OverlayData & {
-  status: ApprovalStatus;
+export type ServerImage = ImageRecord &
+  (
+    | { kind: "render" }
+    | {
+        kind: "map";
+        caption: string | null;
+        corners: LatLng[] | null;
+        replacesOverlayId?: string | null;
+      }
+  );
+
+export interface MapUpload {
+  kind: "map";
+  status: "draft";
+  id: string;
   projectId: string;
-};
+  file: File;
+  imageUrl: string;
+  corners: Quad;
+  caption: string | null;
+  replacesOverlayId?: string;
+}
 
-type RuntimeOverlayCore = Pick<
-  OverlayData,
-  "id" | "filename" | "caption" | "status" | "projectId" | "baselineCorners" | "baselineCaption"
->;
-
-export type RuntimeOverlayData = RuntimeOverlayCore &
-  Partial<Omit<OverlayData, keyof RuntimeOverlayCore>>;
+export type MapImage = Extract<ServerImage, { kind: "map" }> | MapUpload;
 
 // Property bag of a vector-tile feature. The MVT wire format carries scalars only, so a list value
 // such as `tags` arrives as a JSON string and has to be parsed by the reader.
 export type TileProperties = Record<string, string | number | boolean | null>;
 
-// Public placement shared by vector tiles and Explore. Editing requires the full overlay detail.
-export interface TileOverlayData {
-  id: string;
-  version?: number;
+export type PublicPlacement = Pick<MapImage, "id" | "projectId" | "caption"> & {
   filename: string;
-  caption: string | null;
-  status: "approved";
-  projectId: string | null;
-  baselineCorners: LatLng[];
-  baselineCaption: string | null;
-}
-
-// A render is a project-level image: no map footprint, no change requests, one visible per
-// project. It is deliberately not an Overlay, whose lifecycle is placement and editing.
-export interface ProjectRender {
-  kind: "render";
-  id: string;
-  projectId: string;
-  filename: string;
-  status: ApprovalStatus;
-  version?: number;
-  authorId?: string | null;
-  updatedAt?: Date;
-}
+  version: number;
+  corners: Quad;
+};
 
 // A normalized sub-rectangle of an image, u left->right, v top->bottom, each in [0, 1].
 export interface NormalizedRect {
@@ -104,15 +92,6 @@ export interface OverlayHistoryState {
   cropRect?: NormalizedRect;
 }
 
-export type OverlayObject = RuntimeOverlayData & {
-  imageUrl: string;
-
-  // The first committed move, resize, or crop creates the history.
-  history?: OverlayHistory;
-  // Explicit viewing choice; staged edits are determined by history, not a separate flag.
-  showApprovedPosition: boolean;
-};
-
 export type PanelTab = "explore" | "filter" | "contribute" | "moderation";
 
 // Author identity + spam-detection stats forwarded up the contributor-click chain to UserStatsDialog.
@@ -124,35 +103,3 @@ export interface UserStatsPayload {
   rejectedCount?: number | null;
   reportCount?: number;
 }
-
-// Wire shape of an overlay row as the contribution/moderation endpoints return it.
-export type ContributionImageEntry =
-  RouterOutput["project"]["getUsersContributions"]["imagesById"][string];
-
-type BackendOverlayMetadata = Omit<ContributionImageEntry, "placement" | "requests">;
-
-// List-metadata overlay: the lightweight overlay shape used by My Contributions and Moderation
-// (OverlayObject is the heavier map/editor runtime overlay). Core fields are present in every
-// context; the grouped optionals are hydrated only by specific endpoints.
-export type Overlay = Omit<
-  BackendOverlayMetadata,
-  "status" | "authorUsername" | "authorApprovedCount" | "authorRejectedCount"
-> & {
-  // null for local overlays not yet submitted to the backend
-  status: ApprovalStatus | null;
-  // data URL or server URL used to render the thumbnail; absent until the image is uploaded
-  imageUrl?: string;
-
-  // Author display + spam-detection stats, populated by moderation/contribution endpoints.
-  authorUsername?: string | null;
-  authorApprovedCount?: number | null;
-  authorRejectedCount?: number | null;
-  // Number of reports for this overlay's author, populated only by moderation getPendingSubmissions.
-  authorReportCount?: number;
-};
-
-export type ProjectPanelOverlay = Pick<
-  Overlay,
-  "id" | "caption" | "filename" | "status" | "projectId" | "imageUrl"
-> &
-  Partial<Overlay>;

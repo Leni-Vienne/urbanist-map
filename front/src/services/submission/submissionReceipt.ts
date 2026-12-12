@@ -1,4 +1,3 @@
-import { useSubmissionStore } from "@/stores/submissionStore";
 import type { RouterOutput } from "@/client";
 import { useProjectStore } from "@/stores/projectStore";
 import { useOverlayStore } from "@/stores/overlayStore";
@@ -17,7 +16,7 @@ export function acknowledgeSubmission(result: SubmissionResult, batch: Submissio
   const imageIds = batch.overlays.map((image) => image.id);
   for (const id of imageIds) overlays.discardDraft(id);
   contributionStore.applyImageUpdates(receipt.imageUpdates);
-  if (batch.render) useSubmissionStore().acknowledgeStagedRender(batch.projectId);
+  if (batch.render) overlays.acknowledgeStagedRender(batch.projectId);
 
   // Supersede any detail read started before the commit.
   const detail = projectStore.details.get(batch.projectId);

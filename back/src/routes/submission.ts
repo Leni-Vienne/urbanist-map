@@ -130,7 +130,12 @@ type SubmittedImage =
   | (NonNullable<SubmissionBatchInput["render"]> & { kind: "render" });
 
 // Map geometry and render placement are the only kind-specific part of image persistence.
-async function imagePlacement(tx: Transaction, image: SubmittedImage, projectId: string) {
+async function imagePlacement(
+  tx: Transaction,
+  image: SubmittedImage,
+  projectId: string,
+  pending: boolean,
+) {
   if (image.kind === "render") {
     const [project] = await tx
       .select(PROJECT_COORDINATES)
@@ -139,6 +144,14 @@ async function imagePlacement(tx: Transaction, image: SubmittedImage, projectId:
       .limit(1);
     if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
     return { position: { caption: null }, location: project };
+  }
+  if (pending) {
+    // Don't overwrite another tab's changes when only one field was edited.
+    const position = {
+      ...(image.changedFields.includes("caption") && { caption: image.caption ?? null }),
+      ...(image.changedFields.includes("corners") && overlayGeometryValues(image.corners)),
+    };
+    return { position, location: null };
   }
   if (image.replacesOverlayId) {
     const [target] = await tx
@@ -198,18 +211,17 @@ async function writeImage(
   if (existing && existing.projectId !== projectId) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Image belongs to another project" });
   }
-  const { position, location } = await imagePlacement(tx, image, projectId);
-  const values = {
+  const { position, location } = await imagePlacement(
+    tx,
+    image,
     projectId,
-    authorId: user.id,
-    kind: image.kind,
-    ...position,
-  };
+    existing?.status === "pending",
+  );
   if (existing) {
     const [updated] = await tx
       .update(overlays)
       .set({
-        ...values,
+        ...position,
         status: "pending",
         rejectionReason: null,
         version: sql`${overlays.version} + 1`,
@@ -231,6 +243,7 @@ async function writeImage(
     }
   } else {
     const { filename } = image;
+    const values = { projectId, authorId: user.id, kind: image.kind, ...position };
     // Cleanup takes the same lock before removing unclaimed uploads.
     const [upload] = await tx
       .select({ uploaderId: uploadedFiles.uploaderId })
@@ -258,15 +271,16 @@ async function writeImage(
       throw new TRPCError({ code: "BAD_REQUEST", message: "validation.filenameInvalid" });
     }
     await tx.insert(overlays).values({ id: image.id, filename, ...values });
-    notifications.push({
-      kind: "overlay",
-      author: { email: user.email, username: user.username },
-      overlayId: image.id,
-      caption: values.caption ?? null,
-      projectId,
-      lat: location.lat,
-      lng: location.lng,
-    });
+    if (location)
+      notifications.push({
+        kind: "overlay",
+        author: { email: user.email, username: user.username },
+        overlayId: image.id,
+        caption: values.caption ?? null,
+        projectId,
+        lat: location.lat,
+        lng: location.lng,
+      });
   }
 }
 

@@ -1,13 +1,14 @@
 import { defineStore } from "pinia";
-import { computed, reactive, readonly, ref } from "vue";
+import { useAuthStore } from "./authStore";
+import { computed, ref, watch } from "vue";
 
-// User-scoped drafts and confirmation state survive component and map remounts.
 export const useSubmissionStore = defineStore("submission", () => {
   interface PendingSubmission {
     projectId: string;
     entityName: string | null;
   }
 
+  const auth = useAuthStore();
   const pendingSubmission = ref<PendingSubmission | null>(null);
   const showSubmissionDialog = computed(() => pendingSubmission.value !== null);
   // Execution and the review target are independent: sign-out can close review while a request
@@ -31,34 +32,7 @@ export const useSubmissionStore = defineStore("submission", () => {
     pendingSubmission.value = null;
   }
 
-  interface StagedRender {
-    id: string;
-    file: File;
-    previewUrl: string;
-  }
-
-  const stagedRenders = reactive(new Map<string, StagedRender>());
-
-  function setStagedRender(projectId: string, render: Omit<StagedRender, "id">): void {
-    if (isSubmitting.value) return;
-    stagedRenders.set(projectId, { ...render, id: crypto.randomUUID() });
-  }
-
-  function clearStagedRender(projectId: string): void {
-    if (isSubmitting.value) return;
-    stagedRenders.delete(projectId);
-  }
-
-  // Receipt cleanup runs while editing is still locked.
-  function acknowledgeStagedRender(projectId: string): void {
-    stagedRenders.delete(projectId);
-  }
-
-  function clearAllState(): void {
-    clearPendingSubmission();
-    stagedRenders.clear();
-    // The request that acquired the edit lock releases it in finally, even after sign-out.
-  }
+  watch(() => auth.user?.id, clearPendingSubmission, { flush: "sync" });
 
   return {
     pendingSubmission,
@@ -66,10 +40,6 @@ export const useSubmissionStore = defineStore("submission", () => {
     isSubmitting,
     beginSubmission,
     clearPendingSubmission,
-    setStagedRender,
-    stagedRenders: readonly(stagedRenders),
-    clearStagedRender,
-    acknowledgeStagedRender,
-    clearAllState,
+    clearAllState: clearPendingSubmission,
   };
 });

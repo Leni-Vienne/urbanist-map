@@ -54,7 +54,7 @@ test("pending footprints follow contribution placements and project metadata", a
   }
   expect(latestFootprints()).toEqual([]);
 
-  const corners = [
+  const corners: import("@shared/overlayValidation").Quad = [
     { lat: 48, lng: 2 },
     { lat: 48, lng: 2.001 },
     { lat: 47.999, lng: 2.001 },
@@ -63,12 +63,12 @@ test("pending footprints follow contribution placements and project metadata", a
   useOverlayStore().addLocalOverlay({
     id: "image",
     projectId: project.id,
-    status: null,
-    filename: "data:image/png;base64,aW1hZ2U=",
+    kind: "map",
+    status: "draft",
+    file: new File(["map"], "image.webp"),
     imageUrl: "data:image/png;base64,aW1hZ2U=",
-    baselineCorners: corners,
+    corners,
     caption: null,
-    baselineCaption: null,
   });
   await nextTick();
   expect(latestFootprints()?.[0]?.properties).toMatchObject({
@@ -87,15 +87,12 @@ test("pending footprints follow contribution placements and project metadata", a
     caption: "Submitted caption",
     version: 1,
     authorId: "user",
-    authorUsername: "User",
-    authorApprovedCount: 0,
-    authorRejectedCount: 0,
     replacesOverlayId: null,
-    replacedByOverlayId: null,
     rejectionReason: null,
     updatedAt: new Date(0),
     requests: [],
-    placement: { corners, createdAt: new Date(0), centroid: { lat: 48, lng: 2 }, ownPending: true },
+    corners,
+    createdAt: new Date(0),
   };
   const contributions = useContributionStore();
   useOverlayStore().discardDraft(image.id);
@@ -140,7 +137,6 @@ test("pending footprints follow contribution placements and project metadata", a
       ...image,
       version: image.version + 1,
       status: "approved",
-      placement: { ...image.placement, ownPending: false },
     },
   });
   await nextTick();

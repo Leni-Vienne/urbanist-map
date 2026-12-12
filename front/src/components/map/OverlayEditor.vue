@@ -33,21 +33,21 @@
         :id="inline ? `overlay-caption-${mapImage.id}` : undefined"
         :size="inline ? 'small' : undefined"
         class="w-full"
-        :model-value="mapImage.caption ?? ''"
+        :model-value="overlays.caption(mapImage) ?? ''"
         maxlength="500"
         :disabled="busy"
         @update:model-value="overlays.setCaption(mapImage.id, $event || null)"
       />
     </label>
     <p
-      v-if="mapImage?.ownProposal?.caption !== undefined"
+      v-if="mapImage && proposal?.caption !== undefined"
       class="mt-1 wrap-anywhere text-xs text-muted-color"
     >
       {{ $t("contribute.publishedCaption") }} ·
-      {{ mapImage.baselineCaption || $t("admin.userContributions.noCaption") }}
+      {{ mapImage.caption || $t("admin.userContributions.noCaption") }}
     </p>
     <div
-      v-if="mapImage?.ownProposal?.corners && !mapImage.history"
+      v-if="mapImage && proposal?.corners && !overlays.history(overlayId)"
       class="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
     >
       <span class="text-sm font-medium">{{ $t("submission.overlayPosition") }}</span>
@@ -61,7 +61,7 @@
           :key="side"
           type="button"
           class="cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-color hover:text-color aria-pressed:bg-content-background aria-pressed:text-color aria-pressed:shadow-sm disabled:cursor-default disabled:opacity-50"
-          :aria-pressed="mapImage.showApprovedPosition === (side === 'published')"
+          :aria-pressed="overlays.showsApproved(overlayId) === (side === 'published')"
           :disabled="busy"
           @click="comparePosition(mapImage.id, side === 'published')"
         >
@@ -75,10 +75,10 @@
         icon="pi pi-send"
         :label="$t('project.submitChangeRequest') + '...'"
         :disabled="busy || !hasDraft"
-        @click="prepareSubmission(project, mapImage ?? undefined)"
+        @click="prepareSubmission(project, mapImage && overlays.caption(mapImage))"
       />
       <Button
-        v-if="mapImage?.status === null || mapImage?.status === 'pending'"
+        v-if="mapImage?.status === 'draft' || mapImage?.status === 'pending'"
         size="small"
         text
         severity="secondary"
@@ -98,6 +98,7 @@ import { useSubmissionStore } from "@/stores/submissionStore";
 import { isProjectUnsaved, imageStatusKey } from "@/services/overlay/unsavedState";
 import { closeImageEditor } from "@/services/overlay/navigation";
 import { openOverlayDetail } from "@/services/overlay/selection";
+import { useContributionStore } from "@/stores/contributionStore";
 import { prepareSubmission } from "@/services/submission/submissionWorkflow";
 import { confirmAndDeleteOverlay } from "@/services/entity/entityRemoval";
 import { imageRequiresCredentials } from "@/utils/imageUrl";
@@ -112,9 +113,11 @@ const { overlayId, inline } = defineProps<{
   overlayId: string;
   inline?: boolean;
 }>();
-const mapImage = computed(() => overlays.getOverlayById(overlayId));
+const mapImage = computed(() => overlays.getMapImage(overlayId));
 const project = computed(() => projects.getProjectById(mapImage.value?.projectId ?? ""));
-const preview = computed(() => mapImage.value?.imageUrl);
+const proposals = useContributionStore();
+const proposal = computed(() => proposals.getOwnProposal(overlayId));
+const preview = computed(() => mapImage.value && overlays.imageUrl(mapImage.value));
 const busy = computed(() => submission.isSubmitting || submission.showSubmissionDialog);
 const hasDraft = computed(() => Boolean(project.value && isProjectUnsaved(project.value)));
 
@@ -132,7 +135,7 @@ function comparePosition(id: string, published: boolean): void {
 
 async function remove(): Promise<void> {
   const current = overlayId;
-  if (mapImage.value && (await confirmAndDeleteOverlay(current, mapImage.value.caption)))
+  if (mapImage.value && (await confirmAndDeleteOverlay(current, overlays.caption(mapImage.value))))
     closeImageEditor(current);
 }
 </script>

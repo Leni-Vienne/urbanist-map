@@ -545,7 +545,7 @@ watch(
   [
     () => displayedProject.value?.id,
     () => (canContribute.value ? null : focusStore.selectedOverlayId),
-    () => (projectRender.value?.status === null ? projectRender.value.id : undefined),
+    () => (projectRender.value?.status === "draft" ? projectRender.value.id : undefined),
     showSelectedRender,
     canContribute,
   ],

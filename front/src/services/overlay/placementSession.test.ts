@@ -32,12 +32,12 @@ function openPlacement() {
   store.addLocalOverlay({
     id,
     projectId,
-    status: null,
-    filename: "image.webp",
+    kind: "map",
+    status: "draft",
+    file: new File(["map"], "image.webp"),
     imageUrl: "original.webp",
-    baselineCorners: corners,
+    corners,
     caption: null,
-    baselineCaption: null,
   });
   useFocusStore().setSelectionTarget({ kind: "overlay", overlayId: id, projectId });
   expect(useUiStore().openOverlayEditor(id)).toBeTrue();
@@ -56,13 +56,13 @@ test.each(["surface", 0] as const)(
     expect(session.begin(handle, pointer)).toBeTrue();
     session.move(1, { x: 40, y: 50 });
     session.move(1, { x: 60, y: 70 });
-    expect(store.getOverlayById(id)?.history).toBeUndefined();
+    expect(store.history(id)).toBeUndefined();
     const final = session.footprint.value;
     expect(final).not.toEqual(corners);
     expect(session.finishPointer(2, true)).toBeFalse();
     expect(session.finishPointer(1, true)).toBeTrue();
     expect(session.finishPointer(1, false)).toBeFalse();
-    expect(store.getOverlayById(id)?.history?.size).toBe(2);
+    expect(store.history(id)?.size).toBe(2);
     expect(session.footprint.value).toEqual(final);
     store.stepHistory(id, "undo");
     expect(session.footprint.value).toEqual(corners);
@@ -77,7 +77,7 @@ test("losing capture discards the drag, and a late pointerup cannot commit it", 
   expect(session.finishPointer(1, false)).toBeTrue();
   expect(session.finishPointer(1, true)).toBeFalse();
   expect(session.footprint.value).toEqual(corners);
-  expect(useOverlayStore().getOverlayById(id)?.history).toBeUndefined();
+  expect(useOverlayStore().history(id)).toBeUndefined();
 });
 
 test("cancelling an edge drag restores the crop window and confirming a full window does nothing", async () => {
@@ -89,7 +89,7 @@ test("cancelling an edge drag restores the crop window and confirming a full win
   await session.applyCrop();
   expect(session.state.value.kind).toBe("idle");
   expect(layers.preview.value).toBeNull();
-  expect(useOverlayStore().getOverlayById(id)?.history).toBeUndefined();
+  expect(useOverlayStore().history(id)).toBeUndefined();
 });
 
 test.each(["confirm", "cancel", "switch editor"] as const)(
@@ -116,7 +116,7 @@ test.each(["confirm", "cancel", "switch editor"] as const)(
       if (action === "switch editor") useUiStore().closeOverlayEditor(id);
       bytes.resolve("cropped.webp");
       await pending;
-      const history = useOverlayStore().getOverlayById(id)?.history;
+      const history = useOverlayStore().history(id);
       if (action === "confirm") {
         expect(history?.size).toBe(2);
         expect(history?.current.imageUrl).toBe("cropped.webp");
@@ -124,7 +124,9 @@ test.each(["confirm", "cancel", "switch editor"] as const)(
         expect(session.state.value.kind).toBe("idle");
       } else {
         expect(history).toBeUndefined();
-        expect(useOverlayStore().getOverlayById(id)?.imageUrl).toBe("original.webp");
+        expect(useOverlayStore().imageUrl(useOverlayStore().getMapImage(id)!)).toBe(
+          "original.webp",
+        );
         expect(session.state.value.kind).toBe("crop");
       }
     } finally {

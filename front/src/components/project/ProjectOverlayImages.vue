@@ -75,7 +75,7 @@ const busy = computed(
 );
 const originalImageId = computed(() => {
   const id = focus.selectedOverlayId;
-  const image = id && overlays.getOverlayById(id);
+  const image = id && overlays.getMapImage(id);
   return image && image.status === "pending" ? image.replacesOverlayId : null;
 });
 
@@ -105,7 +105,7 @@ async function closeEditor(id: string): Promise<void> {
 }
 
 function openImage(image: ProjectImage): void {
-  if (image.kind === "map" && image.status !== null) {
+  if (image.kind === "map" && image.status !== "draft") {
     void showOverlayOnMap(image.id);
     return;
   }
@@ -118,9 +118,9 @@ function replaceRender(): void {
 
 async function removeImage(image: ProjectImage): Promise<void> {
   if (busy.value) return;
-  if (image.kind === "render" && image.status === null) {
+  if (image.kind === "render" && image.status === "draft") {
     if (confirm(t("common.confirmDelete", { name: image.header }))) {
-      submission.clearStagedRender(props.project.id);
+      overlays.clearStagedRender(props.project.id);
     }
   } else if (
     (image.kind === "render" && image.status === "pending") ||

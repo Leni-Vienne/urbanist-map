@@ -86,7 +86,7 @@
                 :date="image.updatedAt"
                 :contributor-id="image.authorId"
                 :contributor-username="image.authorUsername"
-                :report-count="image.authorReportCount ?? 0"
+                :report-count="image.authorReportCount"
                 :clickable="Boolean(image.authorId)"
                 @click-contributor="
                   userStats = {
@@ -226,7 +226,7 @@ import { useModeration, type ApprovalResult } from "@/composables/moderation/use
 import { rejectChangeRequests } from "@/services/changes/changeRequests";
 import { useModerationStore } from "@/stores/moderationStore";
 import { useAuthStore } from "@/stores/authStore";
-import type { Overlay, ProjectPanelOverlay, UserStatsPayload } from "@/types/index";
+import type { ReviewImage, UserStatsPayload } from "@/types/index";
 import { trpc } from "@/client";
 import { handleOverlayClickNavigation } from "@/services/overlay/clickHandler";
 import { useFocusStore } from "@/stores/focusStore";
@@ -266,16 +266,16 @@ const positionSides = [
 const viewedOverlayVersions = reactive(new Map<string, number>());
 const viewedChangeRequestIds = reactive(new Set<string>());
 
-function projectLabel(image: ProjectPanelOverlay): string {
+function projectLabel(image: ReviewImage): string {
   const project = image.projectId ? projects.getProjectById(image.projectId) : null;
   return getProjectDisplayName(project, i18n);
 }
 
-function thumbnailUrl(image: ProjectPanelOverlay): string {
+function thumbnailUrl(image: ReviewImage): string {
   return buildThumbnailUrl(image.filename, image.status === "pending");
 }
 
-function openImage(image: ProjectPanelOverlay) {
+function openImage(image: ReviewImage) {
   const url = buildImageUrl(image.filename, image.status === "pending");
   lightbox.value?.open({
     url,
@@ -325,7 +325,7 @@ watch(
     }
   },
 );
-async function handleViewOverlayPosition(image: Overlay) {
+async function handleViewOverlayPosition(image: ReviewImage) {
   if (await handleOverlayClickNavigation(image)) viewedOverlayVersions.set(image.id, image.version);
 }
 

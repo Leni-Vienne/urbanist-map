@@ -1,6 +1,5 @@
 import { useContributionStore } from "@/stores/contributionStore";
 import { trpc } from "@/client";
-import { useImageStore } from "@/stores/imageStore";
 import { useAuthStore } from "@/stores/authStore";
 
 export async function rejectChangeRequests(changeRequestIds: string[]): Promise<boolean> {
@@ -9,14 +8,13 @@ export async function rejectChangeRequests(changeRequestIds: string[]): Promise<
     await trpc.changes.rejectChangeRequests.mutate({ changeRequestIds });
 
     if (session.isCurrent()) {
-      const images = useImageStore();
       const contributions = useContributionStore();
       const hasAffectedContribution = contributions.entries.some((image) =>
-        images
+        contributions
           .getOwnRequestsForImage(image.id)
           ?.some((request) => changeRequestIds.includes(request.id)),
       );
-      images.removeOwnRequests(changeRequestIds);
+      contributions.removeOwnRequests(changeRequestIds);
       if (hasAffectedContribution) await contributions.refresh();
     }
 
@@ -28,7 +26,7 @@ export async function rejectChangeRequests(changeRequestIds: string[]): Promise<
 }
 
 export async function deleteChangeRequest(changeRequestId: string): Promise<boolean> {
-  const store = useImageStore();
+  const store = useContributionStore();
   const session = useAuthStore().currentSession();
 
   try {
@@ -37,7 +35,7 @@ export async function deleteChangeRequest(changeRequestId: string): Promise<bool
 
     store.removeOwnRequests([changeRequestId]);
 
-    await useContributionStore().refresh();
+    await store.refresh();
 
     return true;
   } catch (error) {

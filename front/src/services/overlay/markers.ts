@@ -6,7 +6,7 @@ import { createOverlayMarkerElement, updateOverlayMarkerColor } from "@/services
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useUiStore } from "@/stores/uiStore";
-import type { OverlayObject, MarkerColor } from "@/types/index";
+import type { MapImage, MarkerColor } from "@/types/index";
 import { t } from "@/locales";
 import * as registry from "@/services/overlay/mapLayers";
 import { openOverlayDetail } from "@/services/overlay/selection";
@@ -21,7 +21,7 @@ import { hasOpenChangeRequest, showsSuggestedState } from "@/services/overlay/po
 import { isOverlayUnsaved } from "@/services/overlay/unsavedState";
 import { buildLngLatBounds } from "@/utils/cornersBounds";
 
-export function createOverlayMarker(overlay: OverlayObject): void {
+export function createOverlayMarker(overlay: MapImage): void {
   const mlMap = getMap();
   // The replacement sits at the same spot, so a marker for the replaced one would confuse.
   if (overlay.status === "replaced") return;
@@ -43,20 +43,17 @@ export function createOverlayMarker(overlay: OverlayObject): void {
     onMarkerClick(overlay.id);
   });
 
-  const projectId = overlay.projectId;
-  if (projectId) {
-    const focus = useFocusStore();
-    element.addEventListener("mouseenter", () =>
-      focus.setHoverTarget({ kind: "project", projectId }),
-    );
-    element.addEventListener("mouseleave", () => focus.setHoverTarget(null));
-  }
+  const focus = useFocusStore();
+  element.addEventListener("mouseenter", () =>
+    focus.setHoverTarget({ kind: "project", projectId: overlay.projectId }),
+  );
+  element.addEventListener("mouseleave", () => focus.setHoverTarget(null));
 
   const overlays = useOverlayStore();
   const ui = useUiStore();
   const id = overlay.id;
   const stop = watchEffect(() => {
-    const current = overlays.getOverlayById(id);
+    const current = overlays.getMapImage(id);
     if (!current) return;
     const { color, title } = markerAppearance(current, ui.mapMode === "moderation");
     updateOverlayMarkerColor(marker, color);
@@ -71,7 +68,7 @@ export function createOverlayMarker(overlay: OverlayObject): void {
 function onMarkerClick(overlayId: string): void {
   if (useUiStore().osmEditorOpen) return;
   const overlayStore = useOverlayStore();
-  const overlayObject = overlayStore.getOverlayById(overlayId);
+  const overlayObject = overlayStore.getMapImage(overlayId);
   if (!overlayObject) return;
 
   // Second click on the selected marker deselects.
@@ -90,7 +87,7 @@ function onMarkerClick(overlayId: string): void {
  * Bounds for an overlay, for camera navigation. Returns null when the overlay has no valid
  * geometry so callers skip navigation instead of feeding NaN bounds to the camera.
  */
-export function getOverlayBounds(overlay: OverlayObject): LngLatBounds | null {
+export function getOverlayBounds(overlay: MapImage): LngLatBounds | null {
   const corners = resolveOverlayCorners(overlay);
   return corners ? buildLngLatBounds(corners) : null;
 }
@@ -98,11 +95,11 @@ export function getOverlayBounds(overlay: OverlayObject): LngLatBounds | null {
 const statusColors = { approved: "green", pending: "yellow", rejected: "red" } as const;
 
 function markerAppearance(
-  image: OverlayObject,
+  image: MapImage,
   moderating: boolean,
 ): { color: MarkerColor; title: string } {
   const { status } = image;
-  const modified = isOverlayUnsaved(image);
+  const modified = !moderating && isOverlayUnsaved(image);
   const replacement = Boolean(image.replacesOverlayId);
   const request = hasOpenChangeRequest(image);
   const suggested = request && showsSuggestedState(image);
@@ -110,17 +107,17 @@ function markerAppearance(
 
   let color: MarkerColor;
   if (corners && !fitsOverlaySizeLimit(corners)) color = "red";
-  else if (replacement && modified && (moderating || status !== "approved")) color = "purple";
+  else if (replacement && modified && status !== "approved") color = "purple";
   else if (suggested && !modified) color = "yellow";
   else if (!moderating && modified) color = "orange";
-  else if (status && status !== "replaced") color = statusColors[status];
+  else if (status !== "draft" && status !== "replaced") color = statusColors[status];
   else color = moderating ? "grey" : "orange";
 
   return { color, title: markerTitle(image, modified, request, suggested) };
 }
 
 function markerTitle(
-  { status, replacesOverlayId }: OverlayObject,
+  { status, replacesOverlayId }: MapImage,
   modified: boolean,
   request: boolean,
   suggested: boolean,

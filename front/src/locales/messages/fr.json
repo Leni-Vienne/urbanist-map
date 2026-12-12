@@ -174,7 +174,6 @@
     "navigationFailed": "Impossible d’afficher l’image sur la carte",
     "viewCurrentPosition": "Actuelle",
     "viewSuggestedPosition": "Proposée",
-    "publishErrorNoFilename": "Impossible de déterminer le nom du fichier de l'image",
     "publishErrorNoProject": "Cette image doit être associée à un projet avant la publication",
     "previewFailed": "Impossible d’afficher l’aperçu de la position de l’image",
     "replaceImage": "Remplacer l’image",

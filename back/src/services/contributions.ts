@@ -1,28 +1,22 @@
 import { and, eq, exists, inArray, or } from "drizzle-orm";
 import type { DatabaseExecutor } from "../database";
 import { getMyChangeRequests, supportedOverlayChange } from "../db/changeRequests";
-import {
-  OVERLAY_COLUMNS,
-  OVERLAY_MODERATION_COLUMNS,
-  type buildOverlayModerationQuery,
-  type fetchMapOverlaysById,
-} from "../db/helpers";
-import { changeRequests, overlays, users } from "../db/schema";
+import { OVERLAY_COLUMNS, type buildOverlayQuery } from "../db/helpers";
+import { changeRequests, overlays } from "../db/schema";
 
-type Image = Awaited<ReturnType<typeof buildOverlayModerationQuery>>[number];
+type Image = Awaited<ReturnType<typeof buildOverlayQuery>>[number];
 type Request = Awaited<ReturnType<typeof getMyChangeRequests>>[number];
-type Placement = Pick<
-  Awaited<ReturnType<typeof fetchMapOverlaysById>>[number],
-  "corners" | "centroid" | "createdAt"
->;
-type ContributionImage = Omit<Image, "kind"> & {
+type ContributionImage = Omit<Image, "kind" | "corners" | "caption" | "replacesOverlayId"> & {
   lastReview?: "approved" | "rejected";
+  rejectionReason: string | null;
 } & (
     | { kind: "render" }
     | {
         kind: "map";
+        caption: string | null;
+        replacesOverlayId: string | null;
         requests: Request[];
-        placement: (Placement & { ownPending: boolean }) | null;
+        corners: Image["corners"] | null;
       }
   );
 
@@ -45,14 +39,8 @@ export async function getContributionImages(
     );
   const [images, requests] = await Promise.all([
     database
-      .select({
-        ...OVERLAY_MODERATION_COLUMNS,
-        corners: OVERLAY_COLUMNS.corners,
-        centroid: OVERLAY_COLUMNS.centroid,
-        createdAt: overlays.createdAt,
-      })
+      .select({ ...OVERLAY_COLUMNS, rejectionReason: overlays.rejectionReason })
       .from(overlays)
-      .leftJoin(users, eq(overlays.authorId, users.id))
       .where(
         and(
           or(eq(overlays.authorId, userId), exists(personalRequests)),
@@ -75,7 +63,7 @@ export async function getContributionImages(
   }
 
   const imagesById: Record<string, ContributionImage> = {};
-  for (const { kind, corners, centroid, createdAt, ...image } of images) {
+  for (const { kind, corners, caption, replacesOverlayId, ...image } of images) {
     const row = { ...image, lastReview: reviewed.get(image.id) };
     if (kind === "render") {
       imagesById[image.id] = { ...row, kind };
@@ -85,11 +73,10 @@ export async function getContributionImages(
     imagesById[image.id] = {
       ...row,
       kind,
+      caption,
+      replacesOverlayId,
       requests: openByImage.get(image.id) ?? [],
-      placement:
-        image.status === "approved" || ownPending
-          ? { corners, centroid, createdAt, ownPending }
-          : null,
+      corners: image.status === "approved" || ownPending ? corners : null,
     };
   }
   return imagesById;

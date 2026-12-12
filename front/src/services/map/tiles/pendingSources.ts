@@ -1,7 +1,7 @@
 import { watchEffect } from "vue";
 import { getMapOrNull } from "@/services/core/map";
 import type { GeoJSONSource } from "maplibre-gl";
-import type { Project, OverlayObject } from "@/types/index";
+import type { Project, MapImage } from "@/types/index";
 import { resolveOverlayCorners } from "@/services/overlay/data";
 import { useProjectStore } from "@/stores/projectStore";
 import { useOverlayStore } from "@/stores/overlayStore";
@@ -10,7 +10,7 @@ import { matchesMapFilters } from "@/services/overlay/visibility";
 import { readMapContextIds, usesDraftFootprint } from "@/services/overlay/mapContext";
 import { polygonFromCorners } from "@shared/geometry";
 
-function createOverlayFootprint(project: Project, overlay: OverlayObject): GeoJSON.Feature | null {
+function createOverlayFootprint(project: Project, overlay: MapImage): GeoJSON.Feature | null {
   const corners = resolveOverlayCorners(overlay);
   if (!corners) return null;
   const construction = project.externalProperties?.construction;
@@ -34,8 +34,8 @@ function createOverlayFootprint(project: Project, overlay: OverlayObject): GeoJS
 function addDraftFootprintIds(ids: Set<string>) {
   const store = useOverlayStore();
   for (const id of store.draftIds) {
-    const image = store.getOverlayById(id);
-    if (image && (image.status === null || usesDraftFootprint(image))) ids.add(id);
+    const image = store.getMapImage(id);
+    if (image && (image.status === "draft" || usesDraftFootprint(image))) ids.add(id);
   }
 }
 
@@ -50,8 +50,8 @@ function collectPendingFootprints(): GeoJSON.Feature[] {
   if (mapMode === "contributions") addDraftFootprintIds(ids);
   if (!ui.osmEditorOpen) for (const id of editors) ids.add(id);
   for (const id of ids) {
-    const overlay = overlayStore.getOverlayById(id);
-    if (!overlay?.projectId || (editingOverlayId === id && !overlay.showApprovedPosition)) continue;
+    const overlay = overlayStore.getMapImage(id);
+    if (!overlay || (editingOverlayId === id && !overlayStore.showsApproved(id))) continue;
     const project = projectStore.getProjectById(overlay.projectId);
     if (!project || (!ui.hasOpenOverlayEditor(id) && !matchesMapFilters(overlay))) continue;
     if (overlay.status === "approved" && !usesDraftFootprint(overlay)) continue;

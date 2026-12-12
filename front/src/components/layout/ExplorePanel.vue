@@ -230,7 +230,6 @@ import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import type { LatestContribution } from "@/types/index";
 import { selectAndCenterOverlay } from "@/services/overlay/navigation";
 import { isValidQuad } from "@shared/overlayValidation";
-import { overlayWireToData } from "@/utils/typeFactories";
 import { getMapOrNull } from "@/services/core/map";
 
 import { LngLatBounds, Marker } from "maplibre-gl";
@@ -361,17 +360,7 @@ function handleContributionClick(contribution: LatestContribution) {
     isValidQuad(contribution.corners)
   ) {
     const { id, filename, projectId, caption, corners, version } = contribution;
-    selectAndCenterOverlay(
-      overlayWireToData({
-        id,
-        filename,
-        projectId,
-        caption,
-        corners,
-        version,
-        status: "approved" as const,
-      }),
-    );
+    selectAndCenterOverlay({ id, filename, projectId, caption, corners, version });
     return;
   }
   const media =

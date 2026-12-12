@@ -191,6 +191,7 @@
 </template>
 
 <script setup lang="ts">
+import { useOverlayStore } from "@/stores/overlayStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { toastError, toastSuccess } from "@/services/core/toast";
 
@@ -215,6 +216,7 @@ const { t } = useI18n();
 const focus = useFocusStore();
 const uiStore = useUiStore();
 const submissionStore = useSubmissionStore();
+const drafts = useOverlayStore();
 const projectStore = useProjectStore();
 const { target: dialogTarget } = defineProps<{
   target: ImageUploadTarget;
@@ -242,7 +244,7 @@ const hasExistingRender = computed(() => {
 });
 const pendingRender = computed(() => contributions.getPendingRender(projectId));
 const replacingRender = computed(
-  () => hasExistingRender.value || submissionStore.stagedRenders.has(projectId),
+  () => hasExistingRender.value || drafts.stagedRenders.has(projectId),
 );
 const renderAction = computed(() =>
   t(replacingRender.value ? "imageUpload.replaceRenderTitle" : "imageUpload.renderOption.title"),
@@ -350,7 +352,7 @@ function handleConfirm() {
 
   if (step.value === "render") {
     if (pendingRender.value) return;
-    submissionStore.setStagedRender(projectId, {
+    drafts.setStagedRender(projectId, {
       file: selection.value.file,
       previewUrl: selection.value.previewUrl,
     });
@@ -366,12 +368,12 @@ function handleConfirm() {
 }
 
 async function confirmOverlay(targetProjectId: string) {
-  const imageUrl = imagePreviewUrl.value;
-  const filename = selection.value.type === "ready" ? selection.value.file.name : undefined;
+  if (selection.value.type !== "ready") return;
+  const { file, previewUrl } = selection.value;
   handleClose();
 
   try {
-    await createLocalOverlay(imageUrl, targetProjectId, replacementId, filename);
+    await createLocalOverlay(previewUrl, file, targetProjectId, replacementId);
   } catch (error) {
     console.error("Error creating overlay:", error);
     toastError(t("imageUpload.placementFailed"));

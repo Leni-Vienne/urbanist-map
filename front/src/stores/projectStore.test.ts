@@ -185,10 +185,13 @@ describe("project detail loading", () => {
         filename,
         projectId: id,
         version: 2,
-        status: "approved",
         caption: "New image",
-        baselineCaption: "New image",
-        baselineCorners: [],
+        corners: [
+          { lat: 0, lng: 0 },
+          { lat: 0, lng: 1 },
+          { lat: 1, lng: 1 },
+          { lat: 1, lng: 0 },
+        ],
       });
       pending.resolve(response({ ...original, mapOverlays, updatedAt: new Date(2) }));
       await loading;

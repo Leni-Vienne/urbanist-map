@@ -17,43 +17,42 @@ import { useContributionStore } from "./contributionStore";
 import { useAuthStore } from "./authStore";
 import { useUiStore } from "./uiStore";
 import { useUserContributions } from "@/composables/project/useUserContributions";
+import { useModeration } from "@/composables/moderation/useModeration";
 import { restoreOsmEditor } from "@/services/core/osmEditorNavigation";
 import { projectFixture } from "@/testUtils/projectFixture";
-import { overlayWireToData } from "@/utils/typeFactories";
 import { getProjectImageEdits, isOverlayUnsaved } from "@/services/overlay/unsavedState";
-import { getDraftRestingCorners } from "@/services/overlay/defaultState";
 import { deleteOverlayDirect } from "@/services/entity/entityRemoval";
 import { deleteChangeRequest } from "@/services/changes/changeRequests";
 import { hasOpenChangeRequest } from "@/services/overlay/positionState";
-import { resolveOverlayCorners } from "@/services/overlay/data";
+import { displayedCaption, resolveOverlayCorners } from "@/services/overlay/data";
 import type {
-  BackendOverlayData,
+  ServerImage,
   ContributionImageEntry,
-  OverlayObject,
+  MapUpload,
   PendingChangeRequest,
   Project,
-  TileOverlayData,
+  PublicPlacement,
 } from "@/types/index";
 
 function makePersistedProject(name: string, description: string): Project {
   return projectFixture({ id: "project-1", name, externalProperties: { description } });
 }
 
-function makeBackendOverlay(caption: string): BackendOverlayData & { baselineCorners: Quad } {
+function makeBackendOverlay(
+  caption: string,
+): Extract<ServerImage, { kind: "map" }> & { corners: Quad } {
   return {
     id: "overlay-1",
+    kind: "map",
     version: 1,
     filename: "overlay.webp",
     caption,
     authorId: "user-1",
     projectId: "project-1",
     replacesOverlayId: null,
-    replacedByOverlayId: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
-    centroid: { lat: 0.5, lng: 0.5 },
-    baselineCaption: caption,
-    baselineCorners: [
+    corners: [
       { lat: 0, lng: 0 },
       { lat: 0, lng: 1 },
       { lat: 1, lng: 1 },
@@ -63,23 +62,19 @@ function makeBackendOverlay(caption: string): BackendOverlayData & { baselineCor
   };
 }
 
-function makeTileOverlay(
-  id: string,
-  projectId = "project-1",
-): TileOverlayData & { baselineCorners: Quad } {
+function makeTileOverlay(id: string, projectId = "project-1"): PublicPlacement & { corners: Quad } {
   return {
     id,
     filename: `${id}.webp`,
     caption: id,
-    status: "approved",
+    version: 0,
     projectId,
-    baselineCorners: [
+    corners: [
       { lat: 0, lng: 0 },
       { lat: 0, lng: 1 },
       { lat: 1, lng: 1 },
       { lat: 1, lng: 0 },
     ],
-    baselineCaption: id,
   };
 }
 
@@ -92,7 +87,7 @@ function ownRequest(
     entityId,
     entityType: "overlay",
     ...(fieldName === "corners"
-      ? { fieldName, oldValue: makeTileOverlay(entityId).baselineCorners, newValue }
+      ? { fieldName, oldValue: makeTileOverlay(entityId).corners, newValue }
       : { fieldName, oldValue: null, newValue }),
     changeReason: null,
     status: "pending",
@@ -105,18 +100,13 @@ function ownRequest(
 }
 
 function overlayResponse(caption: string, ownRequests: PendingChangeRequest[] = []): Response {
-  const {
-    baselineCorners,
-    baselineCaption: _baselineCaption,
-    ...data
-  } = makeBackendOverlay(caption);
+  const data = makeBackendOverlay(caption);
   return Response.json([
     {
       result: {
         data: superjson.serialize({
           ...data,
           id: ownRequests[0]?.entityId ?? data.id,
-          corners: baselineCorners,
           ownRequests,
         }),
       },
@@ -142,7 +132,7 @@ test("overlay hydration shares a request and preserves a newer backend snapshot"
     const first = store.loadOverlay("overlay-1");
     const second = store.loadOverlay("overlay-1");
     await started.promise;
-    store.ingestBackendOverlay(makeBackendOverlay("New receipt"));
+    useImageStore().ingest(makeBackendOverlay("New receipt"));
     pending.resolve(overlayResponse("Old response"));
     expect((await first)?.caption).toBe("New receipt");
     expect((await second)?.caption).toBe("New receipt");
@@ -152,15 +142,41 @@ test("overlay hydration shares a request and preserves a newer backend snapshot"
   }
 });
 
+test.each(["restore", "switch"] as const)(
+  "overlay detail while accounts change (%s)",
+  async (action) => {
+    const auth = useAuthStore();
+    if (action === "switch") authenticateTestUser();
+    const request = spyOn(globalThis, "fetch").mockImplementationOnce(
+      Object.assign(
+        async () => {
+          if (action === "restore") authenticateTestUser();
+          else auth.user = { ...auth.user!, id: "user-2" };
+          return overlayResponse("Published");
+        },
+        { preconnect: globalThis.fetch.preconnect },
+      ),
+    );
+    try {
+      const result = await useOverlayStore().loadOverlay("overlay-1");
+      expect(request).toHaveBeenCalledTimes(1);
+      if (action === "restore") expect(result?.caption).toBe("Published");
+      else expect(result).toBeNull();
+      expect(useContributionStore().hasDetail("overlay-1", 1)).toBe(action === "restore");
+    } finally {
+      request.mockRestore();
+    }
+  },
+);
+
 test("a newer tile replaces an older detail without keeping detail fields from the old version", async () => {
   const store = useOverlayStore();
   const baseline = makeBackendOverlay("Old publication");
-  store.ingestBackendOverlay(baseline);
+  useImageStore().ingest(baseline);
   const placement = {
     ...makeTileOverlay(baseline.id),
     version: 2,
     caption: "New publication",
-    baselineCaption: "New publication",
   };
   store.replaceTileOverlays(new Map([[placement.id, placement]]));
   const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValueOnce(
@@ -170,8 +186,8 @@ test("a newer tile replaces an older detail without keeping detail fields from t
     const overlay = await store.loadOverlay(baseline.id);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(overlay).toMatchObject({ version: 2, caption: "New publication" });
-    expect(overlay?.centroid).toBeUndefined();
-    expect(overlay?.authorId).toBe(baseline.authorId);
+    expect(overlay).not.toHaveProperty("replacesOverlayId");
+    expect(overlay).toMatchObject({ authorId: baseline.authorId });
   } finally {
     fetchSpy.mockRestore();
   }
@@ -180,8 +196,7 @@ test("a newer tile replaces an older detail without keeping detail fields from t
 test("an equal-version tile does not discard a detail refresh", async () => {
   const store = useOverlayStore();
   const baseline = { ...makeBackendOverlay("Published"), replacesOverlayId: "stale-link" };
-  store.ingestBackendOverlay(baseline);
-  // Equal version, less complete: keeps the detail flag but replaces the cached object.
+  useImageStore().ingest(baseline);
   store.ingestPlacement({ ...makeTileOverlay(baseline.id), version: baseline.version });
   const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValueOnce(overlayResponse("Published"));
   try {
@@ -218,12 +233,12 @@ test("an overlay detail refresh in Explore updates only that image's own request
     .mockResolvedValueOnce(overlayResponse("Published"));
   try {
     await store.loadOverlay(other.entityId);
-    expect((await store.loadOverlay(request.entityId))?.caption).toBe("Proposed");
-    expect(useImageStore().getOwnRequestsForImage(request.entityId)).toEqual([request]);
+    expect(store.caption((await store.loadOverlay(request.entityId))!)).toBe("Proposed");
+    expect(useContributionStore().getOwnRequestsForImage(request.entityId)).toEqual([request]);
     expect((await store.loadOverlay(request.entityId, true))?.caption).toBe("Published");
-    expect(useImageStore().getOwnRequestsForImage(request.entityId)).toEqual([]);
-    expect(useImageStore().getOwnRequestsForImage(other.entityId)).toEqual([other]);
-    expect(useModerationStore().mapSession).toBeNull();
+    expect(useContributionStore().getOwnRequestsForImage(request.entityId)).toEqual([]);
+    expect(useContributionStore().getOwnRequestsForImage(other.entityId)).toEqual([other]);
+    expect(useModerationStore().mapOverlayIds).toEqual([]);
   } finally {
     fetchSpy.mockRestore();
   }
@@ -234,8 +249,8 @@ test("withdrawing a caption suggestion leaves the published overlay in place", a
   const overlays = useOverlayStore();
   const image = makeBackendOverlay("Published");
   const proposal = ownRequest(image.id, "caption", "Suggested caption");
-  overlays.ingestBackendOverlay(image);
-  useImageStore().applyOwnRequests(image.id, [proposal]);
+  useImageStore().ingest(image);
+  useContributionStore().applyOwnRequests(image.id, [proposal]);
   overlays.setCaption(image.id, "Draft caption");
   useUiStore().selectTab("contribute");
   const staleDetail = Promise.withResolvers<Response>();
@@ -274,15 +289,15 @@ test("withdrawing a caption suggestion leaves the published overlay in place", a
     expect(fetchRequest.mock.calls).toHaveLength(3);
     expect(String(fetchRequest.mock.calls[1]?.[0])).toContain("changes.deleteChangeRequest");
     expect(String(fetchRequest.mock.calls[2]?.[0])).toContain("project.getUsersContributions");
-    expect(overlays.getOverlayById(image.id)).toMatchObject({
+    expect(overlays.getMapImage(image.id)).toMatchObject({
       status: "approved",
-      caption: "Draft caption",
-      baselineCaption: "Published",
+      caption: "Published",
       filename: image.filename,
     });
-    expect(overlays.getOverlayById(image.id)?.ownProposal).toBeUndefined();
+    expect(overlays.caption(image)).toBe("Draft caption");
+    expect(useContributionStore().getOwnProposal(image.id)).toBeUndefined();
     overlays.discardDraft(image.id);
-    expect(overlays.getOverlayById(image.id)?.caption).toBe("Published");
+    expect(overlays.getMapImage(image.id)?.caption).toBe("Published");
   } finally {
     fetchRequest.mockRestore();
   }
@@ -308,7 +323,7 @@ test("an overlay request cannot resurrect an overlay removed while it was loadin
     store.removeOverlay("overlay-1");
     pending.resolve(overlayResponse("Old response"));
     expect(await request).toBeNull();
-    expect(store.getOverlayById("overlay-1")).toBeNull();
+    expect(store.getMapImage("overlay-1")).toBeNull();
   } finally {
     fetchSpy.mockRestore();
   }
@@ -366,15 +381,12 @@ function makePanelOverlay(
     version: 1,
     projectId,
     authorId: "user-1",
-    authorUsername: "user",
-    authorApprovedCount: 0,
-    authorRejectedCount: 0,
+    createdAt: new Date(0),
     replacesOverlayId: null,
-    replacedByOverlayId: null,
     rejectionReason: null,
     updatedAt: new Date(0),
     requests: [],
-    placement: null,
+    corners: makeTileOverlay(id).corners,
   };
 }
 
@@ -384,7 +396,7 @@ test("deleting a pending upload removes its row even if the contribution list do
   const contributions = useContributionStore();
   contributions.applyImageUpdates({ [image.id]: image });
   const overlays = useOverlayStore();
-  overlays.ingestBackendOverlay({ ...makeBackendOverlay("Pending"), status: "pending" });
+  useImageStore().ingest({ ...makeBackendOverlay("Pending"), status: "pending" });
   const focus = useFocusStore();
   focus.setSelectionTarget({ kind: "overlay", overlayId: image.id, projectId: image.projectId });
   const logError = spyOn(console, "error").mockImplementation(() => undefined);
@@ -398,7 +410,7 @@ test("deleting a pending upload removes its row even if the contribution list do
     overlays.replaceTileOverlays(
       new Map([[image.id, { ...makeTileOverlay(image.id), version: 1 }]]),
     );
-    expect(overlays.getOverlayById(image.id)).toBeNull();
+    expect(overlays.getMapImage(image.id)).toBeNull();
     expect(focus.selection).toEqual({ kind: "project", projectId: image.projectId });
   } finally {
     fetchRequest.mockRestore();
@@ -416,21 +428,16 @@ function authenticateTestUser(role: "admin" | null = null): void {
   };
 }
 
-function makeLocalOverlay(
-  id: string,
-  projectId: string,
-): OverlayObject & { status: null; baselineCorners: Quad } {
-  const baseline = makeBackendOverlay(id);
-  const imageUrl = `data:image/webp;base64,${id}`;
+function makeLocalOverlay(id: string, projectId: string): MapUpload {
   return {
-    ...baseline,
     id,
-    filename: `${id}.webp`,
-    caption: id,
-    status: null,
     projectId,
-    imageUrl,
-    showApprovedPosition: false,
+    caption: id,
+    status: "draft",
+    kind: "map",
+    file: new File([id], id + ".webp"),
+    corners: makeTileOverlay(id).corners,
+    imageUrl: "data:image/webp;base64," + id,
   };
 }
 
@@ -438,18 +445,36 @@ function activateFreshPinia() {
   setActivePinia(createPinia());
 }
 
+test("reverting a caption releases the edit without losing redo", () => {
+  const store = useOverlayStore();
+  const image = makeBackendOverlay("Published");
+  useImageStore().ingest(image);
+  store.setCaption(image.id, "Edited");
+  store.setCaption(image.id, image.caption);
+  expect(store.draftIds).toEqual([]);
+  store.commitOverlayEdit(
+    image.id,
+    mapQuad(image.corners, (c) => ({ ...c, lng: c.lng + 1 })),
+  );
+  store.stepHistory(image.id, "undo");
+  store.setCaption(image.id, "Edited");
+  store.setCaption(image.id, image.caption);
+  expect(store.history(image.id)?.canRedo).toBeTrue();
+  expect(isOverlayUnsaved(image)).toBeFalse();
+});
+
 test("editing a caption keeps other overlays and their history snapshots stable", () => {
   const store = useOverlayStore();
   const first = makeLocalOverlay("first", "project-1");
   const second = makeLocalOverlay("second", "project-1");
   store.addLocalOverlay(first);
   store.addLocalOverlay(second);
-  const untouched = store.getOverlayById(second.id);
+  const untouched = store.getMapImage(second.id);
   store.setCaption(first.id, "Edited");
-  const after = store.getOverlayById(second.id);
+  const after = store.getMapImage(second.id);
   expect(after?.caption).toBe(untouched?.caption);
-  expect(after?.history).toBe(untouched?.history);
-  expect(store.getOverlayById(first.id)?.caption).toBe("Edited");
+  expect(after).toBe(untouched);
+  expect(store.caption(first)).toBe("Edited");
 });
 
 test("Explore can select an offscreen image from its feed row before its tile arrives", () => {
@@ -461,9 +486,7 @@ test("Explore can select an offscreen image from its feed row before its tile ar
     projectId: image.projectId,
   });
   expect(useFocusStore().selectedOverlayId).toBe(image.id);
-  expect(useOverlayStore().getOverlayById(image.id)?.baselineCorners).toEqual(
-    image.baselineCorners,
-  );
+  expect(useOverlayStore().getMapImage(image.id)?.corners).toEqual(image.corners);
   expect(useOverlayStore().tileOverlayIds.has(image.id)).toBeFalse();
   useFocusStore().setSelectionTarget(null);
   expect(useOverlayStore().tileOverlayIds.has(image.id)).toBeFalse();
@@ -476,49 +499,48 @@ function tileTest() {
   const focus = useFocusStore();
   store.replaceTileOverlays(new Map([[first.id, first]]));
   focus.setSelectionTarget({ kind: "overlay", overlayId: first.id, projectId: first.projectId });
-  const tileOverlay = store.getOverlayById("tile-1");
+  const tileOverlay = store.getMapImage("tile-1");
   expect(tileOverlay?.caption).toBe("tile-1");
   expect("updatedAt" in (tileOverlay ?? {})).toBe(false);
   expect("authorId" in (tileOverlay ?? {})).toBe(false);
-  expect("version" in (tileOverlay ?? {})).toBe(false);
+  expect(tileOverlay).toMatchObject({ version: 0 });
   expect("replacesOverlayId" in (tileOverlay ?? {})).toBe(false);
   const updated = {
     ...first,
     version: 2,
     caption: "Updated caption",
-    baselineCaption: "Updated caption",
-    baselineCorners: first.baselineCorners.map((corner) => ({ ...corner, lng: corner.lng + 2 })),
+    corners: mapQuad(first.corners, (corner) => ({ ...corner, lng: corner.lng + 2 })),
   };
   store.replaceTileOverlays(new Map([[first.id, updated]]));
   store.replaceTileOverlays(new Map([[first.id, { ...first, version: 1 }]]));
 
   store.replaceTileOverlays(new Map([["tile-2", makeTileOverlay("tile-2")]]));
   expect(store.tileOverlayIds.has(first.id)).toBeFalse();
-  expect(store.getOverlayById(first.id)).toMatchObject({
+  expect(store.getMapImage(first.id)).toMatchObject({
     caption: updated.caption,
-    baselineCorners: updated.baselineCorners,
+    corners: updated.corners,
     version: 2,
   });
-  expect(store.getOverlayById("tile-2")).not.toBeNull();
+  expect(store.getMapImage("tile-2")).not.toBeNull();
 
   focus.setSelectionTarget(null);
   store.replaceTileOverlays(new Map([[first.id, { ...first, version: 1 }]]));
-  expect(store.getOverlayById(first.id)?.caption).toBe(updated.caption);
+  expect(store.getMapImage(first.id)?.caption).toBe(updated.caption);
 }
 
 function overlayDraftTest() {
   const store = useOverlayStore();
-  store.ingestBackendOverlay(makeBackendOverlay("Server caption"));
+  useImageStore().ingest(makeBackendOverlay("Server caption"));
   store.setCaption("overlay-1", "Draft caption");
-  store.ingestBackendOverlay({ ...makeBackendOverlay("Fresh server caption"), version: 2 });
+  useImageStore().ingest({ ...makeBackendOverlay("Fresh server caption"), version: 2 });
 
   expect(useImageStore().getServerOverlay("overlay-1")?.caption).toBe("Fresh server caption");
-  expect(store.getOverlayById("overlay-1")?.caption).toBe("Draft caption");
+  expect(store.caption(store.getMapImage("overlay-1")!)).toBe("Draft caption");
 
   store.discardDraft("overlay-1");
-  store.ingestBackendOverlay({ ...makeBackendOverlay("Submitted caption"), version: 3 });
+  useImageStore().ingest({ ...makeBackendOverlay("Submitted caption"), version: 3 });
   expect(store.draftIds).not.toContain("overlay-1");
-  expect(store.getOverlayById("overlay-1")?.caption).toBe("Submitted caption");
+  expect(store.getMapImage("overlay-1")?.caption).toBe("Submitted caption");
 }
 
 function projectStateOwnership() {
@@ -561,37 +583,33 @@ function overlayStateOwnership() {
   test("keeps a submitted caption removal through wire decoding and backend refresh", () => {
     const store = useOverlayStore();
     const baseline = makeBackendOverlay("Server caption");
-    store.ingestBackendOverlay(baseline);
+    useImageStore().ingest(baseline);
     store.setCaption(baseline.id, null);
     expect(isOverlayUnsaved(baseline)).toBe(true);
 
-    const { baselineCorners, baselineCaption: _baselineCaption, ...wire } = baseline;
     store.discardDraft(baseline.id);
-    store.ingestBackendOverlay(
-      overlayWireToData({
-        ...wire,
-        corners: baselineCorners ?? [],
-      }),
-    );
-    useImageStore().applyOwnRequests(baseline.id, [ownRequest(baseline.id, "caption", null)]);
-    const submitted = store.getOverlayById(baseline.id)!;
-    expect(store.getOverlayById(baseline.id)?.caption).toBeNull();
-    expect(store.getOverlayById(baseline.id)?.showApprovedPosition).toBe(false);
+    useImageStore().ingest(baseline);
+    useContributionStore().applyOwnRequests(baseline.id, [
+      ownRequest(baseline.id, "caption", null),
+    ]);
+    const submitted = store.getMapImage(baseline.id)!;
+    expect(store.caption(baseline)).toBeNull();
+    expect(store.showsApproved(baseline.id)).toBe(false);
     expect(hasOpenChangeRequest(submitted)).toBe(true);
     expect(isOverlayUnsaved(baseline)).toBe(false);
     expect(getProjectImageEdits("project-1")).toEqual([]);
 
-    store.ingestBackendOverlay(baseline);
-    expect(store.getOverlayById(baseline.id)?.caption).toBeNull();
+    useImageStore().ingest(baseline);
+    expect(store.caption(baseline)).toBeNull();
   });
   test("a corners-only proposal leaves the caption at its baseline", () => {
     const store = useOverlayStore();
     const baseline = makeBackendOverlay("Server caption");
-    store.ingestBackendOverlay(baseline);
-    useImageStore().applyOwnRequests(baseline.id, [
-      ownRequest(baseline.id, "corners", baseline.baselineCorners),
+    useImageStore().ingest(baseline);
+    useContributionStore().applyOwnRequests(baseline.id, [
+      ownRequest(baseline.id, "corners", baseline.corners),
     ]);
-    expect(store.getOverlayById(baseline.id)?.caption).toBe("Server caption");
+    expect(store.caption(baseline)).toBe("Server caption");
     expect(isOverlayUnsaved(baseline)).toBe(false);
   });
   test.each([false, true])(
@@ -601,10 +619,10 @@ function overlayStateOwnership() {
       useUiStore().selectTab("contribute");
       const store = useOverlayStore();
       const baseline = makeBackendOverlay("Server caption");
-      const approved = baseline.baselineCorners;
+      const approved = baseline.corners;
       const suggested = mapQuad(approved, (c) => ({ ...c, lat: c.lat + 1 }));
-      store.ingestBackendOverlay(baseline);
-      useImageStore().applyOwnRequests(baseline.id, [
+      useImageStore().ingest(baseline);
+      useContributionStore().applyOwnRequests(baseline.id, [
         ownRequest(baseline.id, "corners", suggested),
       ]);
       store.comparePosition(baseline.id, showApprovedPosition);
@@ -612,14 +630,14 @@ function overlayStateOwnership() {
       const moved = mapQuad(resting, (c) => ({ ...c, lng: c.lng + 1 }));
 
       store.commitOverlayEdit(baseline.id, moved);
-      expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(moved);
+      expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(moved);
       expect(isOverlayUnsaved(baseline)).toBe(true);
       store.stepHistory(baseline.id, "undo");
-      expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(resting);
-      expect(store.getOverlayById(baseline.id)?.showApprovedPosition).toBe(showApprovedPosition);
+      expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(resting);
+      expect(store.showsApproved(baseline.id)).toBe(showApprovedPosition);
       expect(isOverlayUnsaved(baseline)).toBe(false);
       store.stepHistory(baseline.id, "redo");
-      expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(moved);
+      expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(moved);
 
       // Returning to the seed keeps undo useful without making the submission dirty.
       store.commitOverlayEdit(baseline.id, resting);
@@ -632,54 +650,54 @@ function overlayStateOwnership() {
     const store = useOverlayStore();
     const local = makeLocalOverlay("local-overlay", "project-1");
     store.addLocalOverlay(local);
-    const cropped = mapQuad(local.baselineCorners, (c) => ({ ...c, lat: c.lat + 0.1 }));
+    const cropped = mapQuad(local.corners, (c) => ({ ...c, lat: c.lat + 0.1 }));
     const image = {
       imageUrl: "data:image/webp;base64,cropped",
       cropRect: { u0: 0, u1: 1, v0: 0.1, v1: 1 },
     };
     store.commitOverlayEdit(local.id, cropped, image);
     store.commitOverlayEdit(local.id, cropped, { ...image, cropRect: { ...image.cropRect } });
-    expect(store.getOverlayById(local.id)?.history?.size).toBe(2);
-    expect(store.getOverlayById(local.id)?.imageUrl).toBe(image.imageUrl);
-    expect(resolveOverlayCorners(store.getOverlayById(local.id)!)).toEqual(cropped);
+    expect(store.history(local.id)?.size).toBe(2);
+    expect(store.imageUrl(local)).toBe(image.imageUrl);
+    expect(resolveOverlayCorners(store.getMapImage(local.id)!)).toEqual(cropped);
     store.stepHistory(local.id, "undo");
-    expect(store.getOverlayById(local.id)?.imageUrl).toBe(local.imageUrl);
-    expect(resolveOverlayCorners(store.getOverlayById(local.id)!)).toEqual(local.baselineCorners);
+    expect(store.imageUrl(local)).toBe(local.imageUrl);
+    expect(resolveOverlayCorners(store.getMapImage(local.id)!)).toEqual(local.corners);
     store.stepHistory(local.id, "redo");
-    expect(store.getOverlayById(local.id)?.imageUrl).toBe(image.imageUrl);
+    expect(store.imageUrl(local)).toBe(image.imageUrl);
 
     const replacement = "data:image/webp;base64,replacement";
     store.commitOverlayEdit(local.id, cropped, { imageUrl: replacement });
-    const replaced = store.getOverlayById(local.id);
-    expect(replaced?.history?.current).toEqual({ corners: cropped, imageUrl: replacement });
+    expect(store.history(local.id)?.current).toEqual({ corners: cropped, imageUrl: replacement });
     store.stepHistory(local.id, "undo");
-    expect(store.getOverlayById(local.id)?.history?.current.cropRect).toEqual(image.cropRect);
+    expect(store.history(local.id)?.current.cropRect).toEqual(image.cropRect);
 
     store.stepHistory(local.id, "undo");
     store.commitOverlayEdit(local.id, cropped);
-    expect(store.getOverlayById(local.id)?.imageUrl).toBe(local.imageUrl);
-    expect(store.getOverlayById(local.id)?.history?.canRedo).toBeFalse();
-    expect(store.getOverlayById(local.id)?.history?.current.cropRect).toBeUndefined();
+    expect(store.imageUrl(local)).toBe(local.imageUrl);
+    expect(store.history(local.id)?.canRedo).toBeFalse();
+    expect(store.history(local.id)?.current.cropRect).toBeUndefined();
     store.commitOverlayEdit(local.id, cropped, image);
     store.resetHistoryBaseline(local.id);
-    expect(store.getOverlayById(local.id)?.imageUrl).toBe(local.imageUrl);
-    expect(resolveOverlayCorners(store.getOverlayById(local.id)!)).toEqual(local.baselineCorners);
+    expect(store.imageUrl(local)).toBe(local.imageUrl);
+    expect(resolveOverlayCorners(store.getMapImage(local.id)!)).toEqual(local.corners);
   });
   test.each([undefined, "Local caption"])(
     "clears a caption removal proposal while preserving a subsequent edit: %s",
     (localCaption) => {
       const store = useOverlayStore();
       const baseline = makeBackendOverlay("Server caption");
-      store.ingestBackendOverlay(baseline);
-      useImageStore().applyOwnRequests(baseline.id, [ownRequest(baseline.id, "caption", null)]);
+      useImageStore().ingest(baseline);
+      useContributionStore().applyOwnRequests(baseline.id, [
+        ownRequest(baseline.id, "caption", null),
+      ]);
       if (localCaption !== undefined) {
         store.setCaption(baseline.id, localCaption);
       }
-      useImageStore().removeOwnRequests([ownRequest(baseline.id, "caption", null).id]);
-      const overlay = store.getOverlayById(baseline.id);
-      expect(overlay?.ownProposal).toBeUndefined();
-      expect(overlay?.caption).toBe(localCaption ?? baseline.caption);
-      expect(overlay?.showApprovedPosition).toBe(false);
+      useContributionStore().removeOwnRequests([ownRequest(baseline.id, "caption", null).id]);
+      expect(useContributionStore().getOwnProposal(baseline.id)).toBeUndefined();
+      expect(store.caption(baseline)).toBe(localCaption ?? baseline.caption);
+      expect(store.showsApproved(baseline.id)).toBe(false);
       expect(isOverlayUnsaved(baseline)).toBe(localCaption !== undefined);
     },
   );
@@ -688,23 +706,24 @@ function overlayStateOwnership() {
     const store = useOverlayStore();
     const ui = useUiStore();
     const baseline = makeBackendOverlay("Server caption");
-    const ownCorners = mapQuad(makeTileOverlay("own").baselineCorners, (c) => ({
+    const ownCorners = mapQuad(makeTileOverlay("own").corners, (c) => ({
       lat: c.lat + 1,
       lng: c.lng,
     }));
     const foreignCorners = mapQuad(ownCorners, (c) => ({ lat: c.lat + 1, lng: c.lng }));
-    store.ingestBackendOverlay(baseline);
-    useImageStore().applyOwnRequests(baseline.id, [
+    useImageStore().ingest(baseline);
+    useContributionStore().applyOwnRequests(baseline.id, [
       ownRequest(baseline.id, "corners", ownCorners),
       ownRequest(baseline.id, "caption", null),
     ]);
-    const overlay = store.getOverlayById(baseline.id)!;
+    const overlay = store.getMapImage(baseline.id)!;
     ui.selectTab("contribute");
     expect(resolveOverlayCorners(overlay)).toEqual(ownCorners);
-    expect(getDraftRestingCorners(overlay)).toEqual(ownCorners);
-    expect(getDraftRestingCorners({ ...overlay, showApprovedPosition: true })).toEqual(
-      baseline.baselineCorners,
-    );
+    expect(store.draftCorners(overlay)).toEqual(ownCorners);
+    store.comparePosition(overlay.id, true);
+    expect(store.draftCorners(overlay)).toEqual(baseline.corners);
+    store.comparePosition(overlay.id, false);
+    store.setCaption(overlay.id, "Private draft");
 
     useModerationStore().setModerationData({
       overlaysById: {},
@@ -714,7 +733,7 @@ function overlayStateOwnership() {
           entityType: "overlay",
           entityId: baseline.id,
           fieldName: "corners",
-          oldValue: baseline.baselineCorners,
+          oldValue: baseline.corners,
           newValue: foreignCorners,
           changeReason: null,
           status: "pending",
@@ -734,11 +753,12 @@ function overlayStateOwnership() {
     useModerationStore().previewIntent = { changeId: "foreign-change", side: "suggested" };
     ui.selectTab("moderation");
     expect(resolveOverlayCorners(overlay)).toEqual(foreignCorners);
+    expect(displayedCaption(overlay)).toBe("Server caption");
     ui.selectTab("explore");
-    expect(resolveOverlayCorners(overlay)).toEqual(baseline.baselineCorners);
+    expect(resolveOverlayCorners(overlay)).toEqual(baseline.corners);
     ui.selectTab("contribute");
     expect(resolveOverlayCorners(overlay)).toEqual(ownCorners);
-    expect(store.getOverlayById(baseline.id)?.ownProposal).toEqual({
+    expect(useContributionStore().getOwnProposal(baseline.id)).toEqual({
       corners: ownCorners,
       caption: null,
     });
@@ -750,11 +770,7 @@ function overlayStateOwnership() {
     const contributionStore = useContributionStore();
     projectStore.upsertProjectSummary(makePersistedProject("Project", "Description"));
 
-    const pending = {
-      ...makePanelOverlay("overlay-1", "project-1"),
-      authorApprovedCount: 7,
-      authorRejectedCount: 2,
-    };
+    const pending = makePanelOverlay("overlay-1", "project-1");
     const render = {
       ...makePanelOverlay("render-1", "project-1"),
       kind: "render" as const,
@@ -763,7 +779,7 @@ function overlayStateOwnership() {
     const rejected = {
       ...makePanelOverlay("rejected-1", "project-1"),
       status: "rejected" as const,
-      replacedByOverlayId: "replacement-1",
+      rejectionReason: "low_quality",
     };
     contributionStore.applyImageUpdates({
       "overlay-1": pending,
@@ -771,14 +787,12 @@ function overlayStateOwnership() {
       "rejected-1": rejected,
     });
 
-    overlayStore.ingestBackendOverlay({
+    useImageStore().ingest({
       ...makeBackendOverlay("Server caption"),
       status: "pending",
     });
     overlayStore.setCaption("overlay-1", "Local caption");
-    overlayStore.commitOverlayEdit("overlay-1", makeTileOverlay("preview").baselineCorners, {
-      imageUrl: "data:image/webp;base64,local-preview",
-    });
+
     overlayStore.addLocalOverlay(makeLocalOverlay("local-overlay", "project-1"));
 
     const contributions = useUserContributions();
@@ -787,7 +801,7 @@ function overlayStateOwnership() {
         expect.objectContaining({
           id: "overlay-1",
           label: "Local caption",
-          thumbnail: "data:image/webp;base64,local-preview",
+          statusKey: "approvalStatus.pending",
         }),
         expect.objectContaining({ id: "local-overlay" }),
       ]),
@@ -823,6 +837,20 @@ function overlayStateOwnership() {
     expect(contributions.value).toEqual({ drafts: [], pending: [], history: [] });
   });
 
+  test("keeps the rejection reason for a reviewed render", () => {
+    authenticateTestUser();
+    const render = {
+      ...makePanelOverlay("r", "project-1"),
+      kind: "render" as const,
+      status: "rejected" as const,
+      rejectionReason: "low_quality",
+    };
+    useContributionStore().applyImageUpdates({ r: render });
+    expect(useUserContributions().value.history).toMatchObject([
+      { id: "r", rejectionReason: "low_quality" },
+    ]);
+  });
+
   test("lists a staged render after its project is deselected", function stagedRenderContribution() {
     authenticateTestUser();
     const project = makePersistedProject("Project with a local render", "Description");
@@ -830,21 +858,106 @@ function overlayStateOwnership() {
     const contributions = useUserContributions();
     expect(contributions.value.drafts).toEqual([]);
 
-    const submission = useSubmissionStore();
+    const drafts = useOverlayStore();
     const previewUrl = "data:image/webp;base64,preview";
-    submission.setStagedRender(project.id, { file: new File([], "render.webp"), previewUrl });
-    expect(contributions.value.drafts.map((entry) => entry.id)).toEqual([project.id]);
+    drafts.setStagedRender(project.id, { file: new File([], "render.webp"), previewUrl });
+    expect(contributions.value.drafts.map((entry) => entry.id)).toEqual([
+      drafts.stagedRenders.get(project.id)!.id,
+    ]);
     expect(contributions.value.drafts[0]?.thumbnail).toBe(previewUrl);
-    submission.clearStagedRender(project.id);
+    drafts.clearStagedRender(project.id);
     expect(contributions.value.drafts).toEqual([]);
   });
 }
 
 function moderationStateOwnership() {
+  test.each(["map", "render"] as const)(
+    "approving a %s retires only the replaced images",
+    async (kind) => {
+      authenticateTestUser("admin");
+      const overlays = useOverlayStore();
+      const images = useImageStore();
+      const { corners: _corners, ...original } = makeBackendOverlay("Original");
+      const { id, projectId } = original;
+      const upload = {
+        ...makePanelOverlay("upload", projectId),
+        kind,
+        corners: makeTileOverlay("upload").corners,
+        replacesOverlayId: kind === "map" ? id : null,
+        authorUsername: "user",
+        authorApprovedCount: 0,
+        authorRejectedCount: 0,
+        authorReportCount: 0,
+      };
+      const competitor = { ...upload, id: "competitor" };
+      const other = { ...upload, id: "other", replacesOverlayId: "other-original" };
+      useModerationStore().setModerationData({
+        overlaysById: kind === "map" ? { upload, competitor, other } : { upload },
+        changeRequests: [],
+      });
+      const tile = { ...makeTileOverlay(id), version: 1 };
+      if (kind === "map") {
+        overlays.replaceTileOverlays(new Map([[id, tile]]));
+        overlays.setCaption(id, "Local draft");
+        images.ingest({ ...competitor, kind });
+        images.ingest({ ...other, kind });
+      } else {
+        images.ingest({ ...original, kind });
+      }
+
+      const replaced = [{ ...original, kind, status: "replaced", version: 2 }];
+      const approved = {
+        ...upload,
+        status: "approved",
+        version: 2,
+        ownRequests: [],
+        replacesOverlayId: null,
+      };
+      const batch = (...rows: unknown[]) =>
+        Response.json(rows.map((row) => ({ result: { data: superjson.serialize(row) } })));
+      const request = spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(batch({ success: true, replaced }))
+        .mockResolvedValueOnce(kind === "map" ? batch(null, approved) : batch(null));
+      try {
+        expect(await useModeration().setOverlayStatus(upload.id, "approved")).toEqual({
+          success: true,
+        });
+        expect(String(request.mock.calls[1]?.[0])).toContain("project.getById");
+        if (kind === "map") {
+          expect(images.getImage(upload.id)?.status).toBe("approved");
+          expect(overlays.tileOverlayIds.has(id)).toBeFalse();
+          expect(overlays.draftIds).not.toContain(id);
+          expect(images.getImage(competitor.id)).toBeUndefined();
+          expect(images.getImage(other.id)?.status).toBe("pending");
+          overlays.replaceTileOverlays(new Map([[id, tile]]));
+          expect(overlays.tileOverlayIds.has(id)).toBeTrue();
+          expect(overlays.getMapImage(id)?.corners).toBeNull();
+        } else {
+          expect(String(request.mock.calls[1]?.[0])).not.toContain("overlay.getOverlay");
+          images.ingest({ ...original, kind });
+          expect(images.getRender(id)).not.toHaveProperty("corners");
+        }
+        expect(images.getImage(id)).toMatchObject({ kind, status: "replaced", version: 2 });
+      } finally {
+        request.mockRestore();
+      }
+    },
+  );
+
   test("shows only pending images and images with pending edits", () => {
     const store = useModerationStore();
-    const upload = makePanelOverlay("upload", "project-1");
-    const edit = { ...makePanelOverlay("edit", "project-1"), status: "approved" as const };
+    const metadata = {
+      authorUsername: "user",
+      authorApprovedCount: 0,
+      authorRejectedCount: 0,
+      authorReportCount: 0,
+    };
+    const upload = {
+      ...makePanelOverlay("upload", "project-1"),
+      ...metadata,
+      corners: makeTileOverlay("upload").corners,
+    };
+    const edit = { ...upload, id: "edit", status: "approved" as const };
     const sibling = { ...edit, id: "sibling" };
     const change = {
       id: "caption-change",
@@ -938,8 +1051,8 @@ test.each(["explore", "contribute"] as const)(
     expect(ui.overlayEditors.size).toBe(0);
     expect(ui.editingOverlayId).toBeNull();
     expect(ui.mapMode).toBe(tab === "explore" ? "view" : "contributions");
-    expect(overlays.getOverlayById(first.id)?.caption).toBe(first.id);
-    expect(overlays.getOverlayById(second.id)?.caption).toBe(second.id);
+    expect(overlays.getMapImage(first.id)?.caption).toBe(first.id);
+    expect(overlays.getMapImage(second.id)?.caption).toBe(second.id);
   },
 );
 
@@ -962,7 +1075,7 @@ test("changing projects closes the previous image editors and keeps a newly open
   focus.setSelectionTarget({ kind: "project", projectId: "project-2" });
   expect(ui.overlayEditors.size).toBe(0);
   expect(ui.mapMode).toBe("view");
-  expect(overlays.getOverlayById(first.id)?.history).toBeUndefined();
+  expect(overlays.history(first.id)).toBeUndefined();
 
   focus.setSelectionTarget(firstSelection);
   ui.openOverlayEditor(first.id);
@@ -977,41 +1090,45 @@ test("Explore shows proposed positions only for open images and preserves edits 
   const store = useOverlayStore();
   const ui = useUiStore();
   const baseline = makeBackendOverlay("Published");
-  const published = baseline.baselineCorners;
+  const published = baseline.corners;
   const proposed = mapQuad(published, (corner) => ({ ...corner, lng: corner.lng + 3 }));
   const edited = mapQuad(published, (corner) => ({ ...corner, lng: corner.lng + 2 }));
-  store.ingestBackendOverlay({
+  useImageStore().ingest({
     ...baseline,
     id: "unrelated",
     projectId: "project-2",
   });
-  useImageStore().applyOwnRequests("unrelated", [ownRequest("unrelated", "corners", proposed)]);
-  const unrelated = store.getOverlayById("unrelated")!;
-  store.ingestBackendOverlay(baseline);
-  useImageStore().applyOwnRequests(baseline.id, [ownRequest(baseline.id, "corners", proposed)]);
+  useContributionStore().applyOwnRequests("unrelated", [
+    ownRequest("unrelated", "corners", proposed),
+  ]);
+  const unrelated = store.getMapImage("unrelated")!;
+  useImageStore().ingest(baseline);
+  useContributionStore().applyOwnRequests(baseline.id, [
+    ownRequest(baseline.id, "corners", proposed),
+  ]);
   ui.openOverlayEditor(baseline.id);
   expect(ui.mapMode).toBe("view");
   expect(resolveOverlayCorners(unrelated)).toEqual(published);
-  expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(proposed);
+  expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(proposed);
 
   store.comparePosition(baseline.id, true);
   ui.closeOverlayEditor(baseline.id);
   ui.openOverlayEditor(baseline.id);
-  expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(proposed);
+  expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(proposed);
 
   store.comparePosition(baseline.id, true);
   store.commitOverlayEdit(baseline.id, edited);
   ui.closeOverlayEditor(baseline.id);
-  expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(published);
+  expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(published);
   ui.openOverlayEditor(baseline.id);
-  expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(edited);
+  expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(edited);
   store.stepHistory(baseline.id, "undo");
-  expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(published);
+  expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(published);
 
   ui.closeOverlayEditor(baseline.id);
   ui.openOverlayEditor(baseline.id);
   store.stepHistory(baseline.id, "redo");
-  expect(resolveOverlayCorners(store.getOverlayById(baseline.id)!)).toEqual(edited);
+  expect(resolveOverlayCorners(store.getMapImage(baseline.id)!)).toEqual(edited);
 
   ui.selectTab("contribute");
   expect(resolveOverlayCorners(unrelated)).toEqual(proposed);
@@ -1096,12 +1213,6 @@ test("one contribution read feeds the sidebar, map placement and editor proposal
       [overlay.id]: {
         ...overlay,
         requests: [validChange],
-        placement: {
-          corners: makeTileOverlay(overlay.id).baselineCorners,
-          createdAt: new Date(0),
-          centroid: { lat: 0.5, lng: 0.5 },
-          ownPending: false,
-        },
       },
     },
   });
@@ -1109,12 +1220,6 @@ test("one contribution read feeds the sidebar, map placement and editor proposal
     ...overlay,
     status: "approved",
     version: 2,
-    placement: {
-      corners: makeTileOverlay(overlay.id).baselineCorners,
-      createdAt: new Date(0),
-      centroid: { lat: 0.5, lng: 0.5 },
-      ownPending: false,
-    },
     lastReview: "approved",
     caption: "New caption",
   };
@@ -1136,26 +1241,24 @@ test("one contribution read feeds the sidebar, map placement and editor proposal
     await useContributionStore().refresh();
     const contributions = useUserContributions();
     expect(contributions.value.pending).toMatchObject([{ id: overlay.id, projectId: project.id }]);
-    expect(useImageStore().getOwnRequestsForImage(overlay.id)).toEqual([validChange]);
+    expect(useContributionStore().getOwnRequestsForImage(overlay.id)).toEqual([validChange]);
     expect(useContributionStore().mapOverlayIds).toEqual([overlay.id]);
-    expect(useModerationStore().mapSession).toBeNull();
+    expect(useModerationStore().mapOverlayIds).toEqual([]);
     expect(useProjectStore().getProjectById(project.id)?.boundaryPath).toEqual(
       project.boundaryPath,
     );
-    expect(useOverlayStore().getOverlayById(overlay.id)?.ownProposal).toEqual({
+    expect(useContributionStore().getOwnProposal(overlay.id)).toEqual({
       caption: "New caption",
     });
 
     useOverlayStore().setCaption(overlay.id, "Next edit");
-    useImageStore().removeOwnRequests([validChange.id]);
+    useContributionStore().removeOwnRequests([validChange.id]);
     expect(useContributionStore().mapOverlayIds).toEqual([]);
     await useContributionStore().refresh();
     expect(useContributionStore().mapOverlayIds).toEqual([]);
-    expect(useOverlayStore().getOverlayById(overlay.id)).toMatchObject({
-      baselineCaption: "New caption",
-      caption: "Next edit",
-      ownProposal: undefined,
-    });
+    expect(useOverlayStore().getMapImage(overlay.id)?.caption).toBe("New caption");
+    expect(useOverlayStore().caption(overlay)).toBe("Next edit");
+    expect(useContributionStore().getOwnProposal(overlay.id)).toBeUndefined();
     expect(contributions.value.drafts).toMatchObject([{ id: overlay.id, label: "Next edit" }]);
   } finally {
     fetchSpy.mockRestore();
@@ -1166,8 +1269,9 @@ test("a fresh application does not inherit submission drafts, locks, or map memb
   const submission = useSubmissionStore();
   const contributions = useContributionStore();
   const image = makePanelOverlay("overlay-1", "project-1");
+  const drafts = useOverlayStore();
   submission.pendingSubmission = { projectId: "project-1", entityName: "Draft" };
-  submission.setStagedRender("project-1", {
+  drafts.setStagedRender("project-1", {
     file: new File(["image"], "render.png", { type: "image/png" }),
     previewUrl: "data:image/png;base64,aW1hZ2U=",
   });
@@ -1178,9 +1282,9 @@ test("a fresh application does not inherit submission drafts, locks, or map memb
   const freshSubmission = useSubmissionStore(fresh);
   expect(freshSubmission.pendingSubmission).toBeNull();
   expect(freshSubmission.isSubmitting).toBeFalse();
-  expect(freshSubmission.stagedRenders.size).toBe(0);
+  expect(useOverlayStore(fresh).stagedRenders.size).toBe(0);
   expect(useContributionStore(fresh).entries).toEqual([]);
   // Creating another application must not clear work in the original one either.
-  expect(submission.stagedRenders.has("project-1")).toBeTrue();
+  expect(drafts.stagedRenders.has("project-1")).toBeTrue();
   expect(contributions.entries).toMatchObject([{ id: image.id, status: image.status }]);
 });

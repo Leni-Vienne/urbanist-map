@@ -51,7 +51,7 @@ export const useUiStore = defineStore("ui", () => {
     const id = selectedEditorId.value;
     if (!id || osmEditorOpen.value || activeTab.value !== "contribute" || !focus.selectedProjectId)
       return null;
-    return useOverlayStore().getOverlayById(id)?.projectId === focus.selectedProjectId ? id : null;
+    return useOverlayStore().getMapImage(id)?.projectId === focus.selectedProjectId ? id : null;
   });
   const inlineOsmEditor = computed(
     () => editor.value?.type === "osm" && editor.value.wayId !== null && !isMobile.value,
@@ -150,7 +150,7 @@ export const useUiStore = defineStore("ui", () => {
     () => focus.selectedProjectId,
     (projectId) => {
       for (const id of overlayEditors) {
-        if (useOverlayStore().getOverlayById(id)?.projectId !== projectId) closeOverlayEditor(id);
+        if (useOverlayStore().getMapImage(id)?.projectId !== projectId) closeOverlayEditor(id);
       }
     },
     { flush: "sync" },

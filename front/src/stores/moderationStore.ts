@@ -1,35 +1,26 @@
 import { useAuthStore } from "@/stores/authStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useOverlayStore } from "@/stores/overlayStore";
+import { useImageStore } from "@/stores/imageStore";
 import { useProjectStore } from "@/stores/projectStore";
-import { overlayWireToData } from "@/utils/typeFactories";
 import { t } from "@/locales";
 import { toastError } from "@/services/core/toast";
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
-import type {
-  BackendOverlayData,
-  Overlay,
-  PendingChangeRequest,
-  PositionChangeRequest,
-} from "@/types/index";
+import type { ReviewImage, PendingChangeRequest, PositionChangeRequest } from "@/types/index";
 import { trpc } from "@/client";
 
 type PreviewIntent = { changeId: string; side: "current" | "suggested" } | null;
 type PreviewState = { change: PositionChangeRequest; side: "current" | "suggested" } | null;
-type MapSessionSnapshot = { mode: "moderation"; overlayIds: string[] };
 
 export const useModerationStore = defineStore("moderation", () => {
   const authStore = useAuthStore();
   const focusStore = useFocusStore();
   const uiStore = useUiStore();
   let moderationFetchToken = 0;
-  const overlaysById = ref<Record<string, Overlay>>({});
-  const changeRequests = ref<PendingChangeRequest[]>([]);
+  const overlaysById = shallowRef<Record<string, ReviewImage>>({});
+  const changeRequests = shallowRef<PendingChangeRequest[]>([]);
   const previewIntent = ref<PreviewIntent>(null);
-  // Overlay ids the moderation session keeps on the map beyond the vector-tile viewport.
-  const mapSession = shallowRef<MapSessionSnapshot | null>(null);
 
   const previewState = computed<PreviewState>(() => {
     if (uiStore.mapMode !== "moderation") return null;
@@ -65,39 +56,22 @@ export const useModerationStore = defineStore("moderation", () => {
   const isLoading = ref(false);
 
   function setModerationData(data: {
-    overlaysById: Record<string, Overlay>;
+    overlaysById: Record<string, ReviewImage>;
     changeRequests: PendingChangeRequest[];
   }) {
     overlaysById.value = data.overlaysById;
     changeRequests.value = data.changeRequests;
   }
 
-  function clearMapSession(): void {
-    mapSession.value = null;
-  }
-
-  function removeMapSessionOverlay(overlayId: string): void {
-    const current = mapSession.value;
-    if (!current) return;
-    mapSession.value = {
-      ...current,
-      overlayIds: current.overlayIds.filter((id) => id !== overlayId),
-    };
-  }
-
-  function applyMapSessionRows(images: BackendOverlayData[]): void {
-    const overlays = useOverlayStore();
-    mapSession.value = {
-      mode: "moderation",
-      overlayIds: images.flatMap((image) =>
-        overlays.ingestBackendOverlay(image) ? [image.id] : [],
-      ),
-    };
-  }
+  const mapOverlayIds = computed(() =>
+    reviewImages.value
+      .flatMap(({ image }) => (image.kind === "map" ? [image] : []))
+      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((image) => image.id),
+  );
 
   function invalidateModerationData() {
     moderationFetchToken += 1;
-    clearMapSession();
     isLoading.value = false;
     overlaysById.value = {};
     changeRequests.value = [];
@@ -130,12 +104,17 @@ export const useModerationStore = defineStore("moderation", () => {
         projectStore.upsertProjectSummary(project);
       }
 
-      applyMapSessionRows(response.mapOverlays.map(overlayWireToData));
-
-      setModerationData({
-        overlaysById: response.overlaysById,
-        changeRequests: response.changeRequests,
-      });
+      const images = useImageStore();
+      for (const {
+        authorReportCount: _reports,
+        authorUsername: _user,
+        authorApprovedCount: _approved,
+        authorRejectedCount: _rejected,
+        ...image
+      } of Object.values(response.overlaysById)) {
+        if (image.kind === "map") images.ingest({ ...image, kind: image.kind });
+      }
+      setModerationData(response);
     } catch (error) {
       if (!isCurrentRequest()) return;
       console.error("Failed to load pending submissions:", error);
@@ -166,11 +145,9 @@ export const useModerationStore = defineStore("moderation", () => {
     previewIntent,
     previewState,
     isLoading,
-    mapSession,
+    mapOverlayIds,
     setModerationData,
     fetchPendingSubmissions,
-    clearMapSession,
-    removeMapSessionOverlay,
     clearAllState,
   };
 });

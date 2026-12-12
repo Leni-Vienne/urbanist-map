@@ -24,7 +24,11 @@ const previousNodeEnv = process.env.NODE_ENV;
 const overlayId = "11111111-1111-4111-8111-111111111111";
 const projectId = "22222222-2222-4222-8222-222222222222";
 const filename = "123-example.webp";
-const committed = { overlay: { filename }, before: { projectIds: [projectId], bounds: [] } };
+const committed = {
+  overlay: { filename },
+  before: { projectIds: [projectId], bounds: [] },
+  replaced: [],
+};
 const caller = router({ ...approvalProcedures, ...reportProcedures }).createCaller({
   user: {
     id: "33333333-3333-4333-8333-333333333333",
@@ -49,7 +53,7 @@ beforeEach(() => {
   spyOn(console, "error").mockImplementation(() => undefined);
   spyOn(effects, "reconcileProjectChanges").mockResolvedValue(undefined);
   // Supply the preflight row. Transaction internals are not executed by these ordering tests.
-  const proxy = drizzle(async () => ({ rows: [[filename, null, null, projectId, "FRA"]] }));
+  const proxy = drizzle(async () => ({ rows: [[filename, "map", null, null, projectId]] }));
   spyOn(database.db, "select").mockImplementation(proxy.select.bind(proxy));
 });
 
@@ -69,7 +73,7 @@ function stubPublication() {
 
 test("requests publication, transaction and local cleanup in order", async () => {
   const calls = stubPublication();
-  expect(await approve()).toEqual({ success: true });
+  expect(await approve()).toEqual({ success: true, replaced: [] });
   expect(calls.copy).toHaveBeenCalledWith(filename);
   expect(calls.cleanup).toHaveBeenCalledWith(filename);
   const transactionOrder = calls.transaction.mock.invocationCallOrder[0];
@@ -80,6 +84,81 @@ test("requests publication, transaction and local cleanup in order", async () =>
   expect(calls.copy.mock.invocationCallOrder[0]).toBeLessThan(transactionOrder);
   expect(transactionOrder).toBeLessThan(cleanupOrder);
 });
+
+const original = "44444444-4444-4444-8444-444444444444";
+test.each([
+  { kind: "map", target: null, found: false, updates: ["approve"] },
+  { kind: "map", target: original, found: false, updates: ["retire"] },
+  {
+    kind: "map",
+    target: original,
+    found: true,
+    updates: ["retire", "conflict", "reject competitors", "approve"],
+  },
+  { kind: "render", target: null, found: false, updates: ["retire", "approve"] },
+  { kind: "render", target: null, found: true, updates: ["retire", "approve"] },
+])(
+  "approval of $kind with target $target and original found $found",
+  async ({ kind, target, found, updates }) => {
+    const at = new Date(0);
+    const writes: string[] = [];
+    const proxy = drizzle(async (query, params) => {
+      if (query.startsWith("select")) {
+        return {
+          rows: query.includes('from "projects"')
+            ? [[projectId]]
+            : [[filename, kind, target, null, projectId]],
+        };
+      }
+      if (params.includes("replaced")) {
+        writes.push("retire");
+        expect(params).toContain(kind);
+        expect(params).toContain(projectId);
+        expect(params).toContain("approved");
+        expect(params.includes(original)).toBe(kind === "map");
+        return {
+          rows: found
+            ? [[original, kind, "replaced", projectId, "old.webp", null, 3, at, at, null]]
+            : [],
+        };
+      }
+      if (params.includes("conflicted")) writes.push("conflict");
+      if (params.includes("rejected")) {
+        writes.push("reject competitors");
+        expect(params).toContain(original);
+        expect(params).toContain(overlayId);
+        expect(query).toContain('"id" <>');
+      }
+      if (params.includes("approved")) {
+        writes.push("approve");
+        return { rows: [[projectId]] };
+      }
+      return { rows: [] };
+    });
+    spyOn(database.db, "select").mockImplementation(proxy.select.bind(proxy));
+    spyOn(mapState, "captureProjectMapState").mockResolvedValue(committed.before);
+    stubPublication().transaction.mockImplementation(async (work) => {
+      // oxlint-disable-next-line no-unsafe-type-assertion
+      return work(proxy as Transaction);
+    });
+    const retired = {
+      id: original,
+      kind,
+      status: "replaced",
+      projectId,
+      filename: "old.webp",
+      caption: null,
+      version: 3,
+      updatedAt: at,
+      createdAt: at,
+      authorId: null,
+    } as const;
+    expect(await approve()).toEqual(
+      target && !found ? { success: false } : { success: true, replaced: found ? [retired] : [] },
+    );
+    expect(writes).toEqual([...updates]);
+  },
+);
 
 test("publication failure prevents the transaction and local cleanup", async () => {
   const calls = stubPublication();

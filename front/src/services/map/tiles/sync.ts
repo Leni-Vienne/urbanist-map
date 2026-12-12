@@ -14,12 +14,12 @@ import type * as maplibregl from "maplibre-gl";
 import { getMapOrNull } from "@/services/core/map";
 import { throttle } from "@/utils/throttle";
 import { useOverlayStore } from "@/stores/overlayStore";
-import type { TileOverlayData, TileProperties } from "@/types/index";
+import type { PublicPlacement, TileProperties } from "@/types/index";
 import { matchesProjectFilters, type FilterableProject } from "@/services/core/filters";
 import { isValidQuad } from "@shared/overlayValidation";
 
 interface DecodedFootprint {
-  overlay: TileOverlayData | null;
+  overlay: PublicPlacement | null;
   project: FilterableProject;
 }
 
@@ -49,7 +49,8 @@ function decodeFootprint(feat: maplibregl.GeoJSONFeature): DecodedFootprint {
     { lat: Number(props.c3_lat), lng: Number(props.c3_lng) },
   ];
 
-  if (!id || !filename || !isValidQuad(corners)) {
+  const projectId = readString(props.project_id);
+  if (!projectId || !id || !filename || !isValidQuad(corners)) {
     return { overlay: null, project };
   }
 
@@ -61,11 +62,9 @@ function decodeFootprint(feat: maplibregl.GeoJSONFeature): DecodedFootprint {
       id,
       filename,
       caption,
-      status: "approved",
-      projectId: readString(props.project_id),
-      baselineCorners: corners,
-      baselineCaption: caption,
-      ...(typeof version === "number" && { version }),
+      projectId,
+      corners,
+      version: typeof version === "number" ? version : 0,
     },
   };
 }
@@ -95,12 +94,12 @@ export function syncOverlaysFromTiles(): void {
     });
 
     // Approved overlays represented by the current renderable tile set. Deduplicated by id.
-    const featureMap = new Map<string, TileOverlayData>();
+    const featureMap = new Map<string, PublicPlacement>();
     for (const feat of allFeatures) {
       const { overlay, project } = decodeFootprint(feat);
       if (!overlay || !matchesProjectFilters(project)) continue;
       const current = featureMap.get(overlay.id);
-      if (current && (current.version ?? 0) >= (overlay.version ?? 0)) continue;
+      if (current && current.version >= overlay.version) continue;
       featureMap.set(overlay.id, overlay);
     }
 

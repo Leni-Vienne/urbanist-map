@@ -1,16 +1,10 @@
-import type { OverlayData } from "@/types/index";
+import type { MapImage } from "@/types/index";
 import type { MapMode } from "@/stores/uiStore";
 import { activeFilterCount, matchesProjectFilters } from "@/services/core/filters";
 import { useProjectStore } from "@/stores/projectStore";
 
-type OverlayVisibilityInput = {
-  status: OverlayData["status"];
-  authorId?: OverlayData["authorId"];
-  projectId?: OverlayData["projectId"];
-};
-
 export function isOverlayVisible(
-  overlay: OverlayVisibilityInput,
+  overlay: MapImage,
   mode: MapMode,
   currentUserId?: string,
 ): boolean {
@@ -18,12 +12,13 @@ export function isOverlayVisible(
   if (mode === "moderation") return overlay.status === "pending";
   if (mode === "view") return false;
   return (
-    overlay.status === null || (overlay.status === "pending" && overlay.authorId === currentUserId)
+    overlay.status === "draft" ||
+    (overlay.status === "pending" && overlay.authorId === currentUserId)
   );
 }
 
-export function matchesMapFilters(overlay: OverlayVisibilityInput): boolean {
-  const project = overlay.projectId ? useProjectStore().getProjectById(overlay.projectId) : null;
+export function matchesMapFilters(overlay: MapImage): boolean {
+  const project = useProjectStore().getProjectById(overlay.projectId);
   if (!project) return activeFilterCount.value === 0;
   const lastModified = project.externalLastModified ?? project.updatedAt;
   return matchesProjectFilters({

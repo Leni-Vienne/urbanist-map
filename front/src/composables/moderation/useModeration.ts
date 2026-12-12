@@ -71,8 +71,21 @@ export function useModeration() {
       return { success: false, error: "unknown" };
     }
     if (!session.isCurrent()) return { success: false, error: "unknown" };
-    if (result.success && status === "rejected") {
-      removeOverlayFromState(id);
+    if (result.success) {
+      if (status === "rejected") removeOverlayFromState(id);
+      for (const { kind, caption, ...image } of result.replaced) {
+        // Keep the retired version to reject stale tiles, without a drawable footprint.
+        useImageStore().ingest(
+          kind === "map" ? { ...image, kind, caption, corners: null } : { ...image, kind },
+        );
+        removeOverlayFromState(image.id);
+      }
+      if (status === "approved" && item.replacesOverlayId) {
+        for (const { image } of moderationStore.reviewImages) {
+          if (image.id !== id && image.replacesOverlayId === item.replacesOverlayId)
+            removeOverlayFromState(image.id);
+        }
+      }
     }
     await refreshAfterDecision({
       projectIds: [item.projectId],
@@ -82,22 +95,6 @@ export function useModeration() {
     if (!session.isCurrent()) return { success: false, error: "unknown" };
 
     if (!result.success) return { success: false, error: "version_conflict" };
-
-    // The refreshed entity carries its authoritative version/status. Retire the replaced
-    // images too: they disappear from the pending response but can still be cached locally.
-    const { replacesOverlayId } = item;
-    if (status === "approved" && replacesOverlayId) {
-      const overlays = useOverlayStore();
-      for (const overlayId of overlays.overlayIds) {
-        if (
-          overlayId === replacesOverlayId ||
-          (overlayId !== id &&
-            overlays.getOverlayById(overlayId)?.replacesOverlayId === replacesOverlayId)
-        ) {
-          removeOverlayFromState(overlayId);
-        }
-      }
-    }
 
     return { success: true };
   }

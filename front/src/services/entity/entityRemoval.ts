@@ -1,6 +1,6 @@
 import { useContributionStore } from "@/stores/contributionStore";
 import { useAuthStore } from "@/stores/authStore";
-import { useModerationStore } from "@/stores/moderationStore";
+import { useImageStore } from "@/stores/imageStore";
 import { useOverlayStore } from "@/stores/overlayStore";
 import { useFocusStore } from "@/stores/focusStore";
 import { useSubmissionStore } from "@/stores/submissionStore";
@@ -22,8 +22,6 @@ export function removeOverlayFromState(overlayId: string, deleted = false) {
   }
 
   overlayStore.removeOverlay(overlayId, deleted);
-
-  useModerationStore().removeMapSessionOverlay(overlayId);
 }
 
 /**
@@ -38,20 +36,19 @@ export async function deleteOverlayDirect(
   const { showToast = false } = options;
 
   const overlayStore = useOverlayStore();
-  const overlayObject = overlayStore.getOverlayById(overlayId);
+  const local = overlayStore.getMapImage(overlayId)?.status === "draft";
+  if (!local && useImageStore().getImage(overlayId)?.status !== "pending") return false;
   const session = useAuthStore().currentSession();
 
   try {
-    const existsInBackend = overlayObject?.status !== null;
-
-    if (existsInBackend) {
+    if (!local) {
       await trpc.overlay.deleteOverlay.mutate({ id: overlayId });
       if (!session.isCurrent()) return true;
       useContributionStore().applyImageUpdates({ [overlayId]: null });
     }
 
-    removeOverlayFromState(overlayId, existsInBackend);
-    if (existsInBackend) await useContributionStore().refresh();
+    removeOverlayFromState(overlayId, !local);
+    if (!local) await useContributionStore().refresh();
 
     if (showToast) {
       toastSuccess(t("contribute.overlayDeleted"));

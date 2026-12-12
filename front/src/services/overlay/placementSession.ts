@@ -33,7 +33,7 @@ export function usePlacementSession(id: string, unproject: (point: Point) => Lat
   const store = useOverlayStore();
   const ui = useUiStore();
   const submission = useSubmissionStore();
-  const image = computed(() => store.getOverlayById(id));
+  const image = computed(() => store.getMapImage(id));
   const restingCorners = computed(() => image.value && resolveOverlayCorners(image.value));
   const footprint = computed(() =>
     preview.value?.id === id ? preview.value.corners : restingCorners.value,
@@ -112,7 +112,7 @@ export function usePlacementSession(id: string, unproject: (point: Point) => Lat
 
   function startCrop(): void {
     const quad = footprint.value;
-    if (!quad || image.value?.status !== null || state.value.kind !== "idle") return;
+    if (!quad || image.value?.status !== "draft" || state.value.kind !== "idle") return;
     const base = cornersToTransform(quad);
     if (!(base.width > 0 && base.height > 0)) return;
     state.value = { kind: "crop", base, bounds: fullImage };
@@ -135,11 +135,11 @@ export function usePlacementSession(id: string, unproject: (point: Point) => Lat
     const applying = { ...current, kind: "applying" } as const;
     state.value = applying;
     const session = useAuthStore().currentSession();
-    const history = image.value.history;
+    const history = store.history(id);
     const cropRect = composeRect(history?.current.cropRect ?? fullImage, current.bounds);
     try {
       const imageUrl = await cropImageToDataUrl(
-        history?.baseline.imageUrl ?? image.value.imageUrl,
+        history?.baseline.imageUrl ?? store.imageUrl(image.value),
         cropRect,
       );
       if (
@@ -148,7 +148,7 @@ export function usePlacementSession(id: string, unproject: (point: Point) => Lat
         ui.editingOverlayId !== id ||
         submission.isSubmitting ||
         !getRasterCorners(id) ||
-        !store.getOverlayById(id)
+        !store.getMapImage(id)
       )
         return;
       store.commitOverlayEdit(id, cropCorners(current.base, current.bounds), {

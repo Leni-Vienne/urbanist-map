@@ -33,12 +33,8 @@ test("leaving moderation invalidates its pending queue request before re-entry",
   try {
     const request = store.fetchPendingSubmissions();
     await started.promise;
-    useModerationStore().mapSession = {
-      mode: "moderation",
-      overlayIds: [],
-    };
     useUiStore().selectTab("contribute");
-    expect(useModerationStore().mapSession).toBeNull();
+    expect(useModerationStore().mapOverlayIds).toEqual([]);
     useUiStore().selectTab("moderation");
     delayed.resolve(
       Response.json([
@@ -47,7 +43,6 @@ test("leaving moderation invalidates its pending queue request before re-entry",
             data: superjson.serialize({
               projectsById: {},
               overlaysById: {},
-              mapOverlays: [],
               changeRequests: [],
             }),
           },
@@ -56,7 +51,7 @@ test("leaving moderation invalidates its pending queue request before re-entry",
     );
     await request;
     expect(store.isLoading).toBeFalse();
-    expect(useModerationStore().mapSession).toBeNull();
+    expect(useModerationStore().mapOverlayIds).toEqual([]);
   } finally {
     fetchSpy.mockRestore();
   }

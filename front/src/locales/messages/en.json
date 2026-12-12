@@ -174,7 +174,6 @@
     "navigationFailed": "Couldn’t show the image on the map",
     "viewCurrentPosition": "Current",
     "viewSuggestedPosition": "Proposed",
-    "publishErrorNoFilename": "Could not determine the image filename",
     "publishErrorNoProject": "This image must be assigned to a project before publishing",
     "previewFailed": "Couldn’t preview the image position",
     "replaceImage": "Replace image",
