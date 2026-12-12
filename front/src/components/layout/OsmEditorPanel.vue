@@ -43,12 +43,7 @@
             size="small"
             severity="secondary"
             outlined
-            :label="
-              way.name ||
-              t(way.kind === 'building' ? 'ui.buildingWay' : 'ui.constructionWay', {
-                id: way.base.id,
-              })
-            "
+            :label="wayLabel(way)"
             :disabled="pickerBusy || draft?.base?.base.id === way.base.id"
             @click="selectCandidate(way.base.id)"
           />
@@ -91,7 +86,7 @@
       <p v-if="newWayDraft && !errorMessage" class="text-sm text-muted-color" role="status">
         {{ areaStatus }}
       </p>
-      <div>
+      <div v-if="showFeatureType">
         <label
           id="osm-preset-label"
           for="osm-preset"
@@ -494,12 +489,13 @@ const wayTags = computed(() => {
   return tags;
 });
 const featureKind = computed(() => osmEditorFeatureKind(Object.fromEntries(wayTags.value)));
+const showFeatureType = computed(() => draft.value?.base?.kind !== null);
 const preset = computed(() =>
   featureKind.value ? `${featureKind.value}/${wayTags.value.get(featureKind.value)}` : null,
 );
 const tagTypeError = computed(() => {
-  const kind = draft.value?.base?.kind;
-  if (kind) return featureKind.value !== kind;
+  const base = draft.value?.base;
+  if (base) return base.kind !== null && featureKind.value !== base.kind;
   return (
     !featureKind.value &&
     (wayTags.value.has("building") ||
@@ -638,7 +634,8 @@ function readUseOptions() {
 function readOriginalTags(feature: OpenOsmWay | null): Map<string, string> {
   if (!feature) return new Map();
   if (feature.tags) return new Map(Object.entries(feature.tags));
-  const tags = new Map<string, string>([[feature.kind, feature.value]]);
+  const tags = new Map<string, string>();
+  if (feature.kind) tags.set(feature.kind, feature.value);
   for (const key of osmDetailKeys) if (feature[key]) tags.set(key, feature[key]);
   return tags;
 }
@@ -647,15 +644,24 @@ function optionLanguage({ context }: { context: { option: PresetChoice } }): { l
   return { lang: context.option.lang };
 }
 
+function wayLabel(way: WayCandidate): string {
+  if (way.name) return way.name;
+  let key = "ui.featureWay";
+  if (way.kind === "building") key = "ui.buildingWay";
+  else if (way.kind === "landuse") key = "ui.constructionWay";
+  return t(key, { id: way.base.id });
+}
+
 function localizedChoices(): PresetChoice[] {
   const feature = draft.value?.base;
+  const kind = feature?.kind ?? null;
   const options: PresetChoice[] = [];
   for (const value of osmPresets) {
-    if (!feature || value.startsWith(`${feature.kind}/`)) {
+    if (!feature || (kind !== null && value.startsWith(`${kind}/`))) {
       options.push({ ...localizedField(value), value });
     }
   }
-  const original = feature ? `${feature.kind}/${feature.value}` : null;
+  const original = feature && kind ? `${kind}/${feature.value}` : null;
   const extraChoices: PresetChoice[] = [];
   if (original && !isOsmPreset(original))
     extraChoices.push({ value: original, label: t("ui.currentType"), lang: copyLanguage.value });
@@ -684,7 +690,7 @@ function isOsmPreset(value: string | null): value is (typeof osmPresets)[number]
 function changePreset(value: string | null): void {
   const current = draft.value;
   if (!current || !value || value === preset.value) return;
-  const original = current.base ? `${current.base.kind}/${current.base.value}` : null;
+  const original = current.base?.kind ? `${current.base.kind}/${current.base.value}` : null;
   if (value !== original && !isOsmPreset(value)) return;
   const previous = preset.value;
   const construction = current.tags.get("construction");
@@ -737,7 +743,7 @@ function readReviewInput(): RouterInput["osmEditor"]["publish"] | null {
     !current ||
     initializing.value ||
     signInRequired.value ||
-    !featureKind.value ||
+    (!current.base && !featureKind.value) ||
     tagTypeError.value ||
     current.newTagKey ||
     tagErrors.value.size > 0 ||

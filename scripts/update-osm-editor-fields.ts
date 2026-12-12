@@ -3,12 +3,19 @@ import { constructionUses, osmPresets } from "../shared/osmEditor";
 const translationsDir = "package/dist/translations/";
 const inspectorDir = "package/dist/locales/";
 const output = new URL("../front/src/locales/osm-presets.json", import.meta.url);
+const areaKeysOutput = new URL("../back/src/services/osmAreaKeys.json", import.meta.url);
 
 type TaggingTranslation = {
   fields?: Record<string, { label?: string }>;
   presets?: Record<string, { name?: string }>;
 };
 type InspectorTranslation = { feature_type?: string; search_feature_type?: string };
+type TaggingPreset = {
+  geometry?: string[];
+  tags?: Record<string, string>;
+  addTags?: Record<string, string>;
+  replacement?: string;
+};
 
 function log(message: string): void {
   console.log(`[${new Date().toISOString()}] ${message}`);
@@ -26,14 +33,48 @@ const [schema, editor] = await Promise.all([
   download("id-tagging-schema", "7.3.0"),
   download("id", "2.42.3"),
 ]);
-const [files, inspectorFiles] = await Promise.all([
+const [files, inspectorFiles, presetFiles] = await Promise.all([
   schema.files([
     `${translationsDir}*.json`,
     `!${translationsDir}*.min.json`,
     `!${translationsDir}index.json`,
   ]),
   editor.files(`${inspectorDir}*.min.json`),
+  schema.files("package/dist/presets.min.json"),
 ]);
+const presetFile = presetFiles.get("package/dist/presets.min.json");
+if (!presetFile) throw new Error("Missing iD preset geometry data");
+const taggingPresets: Record<string, TaggingPreset> = await presetFile.json();
+const activePresets = Object.values(taggingPresets).filter(({ replacement }) => !replacement);
+const areaKeys = new Map<string, Set<string>>();
+const explicitAreaKeys = new Set([
+  "area",
+  "barrier",
+  "highway",
+  "footway",
+  "railway",
+  "junction",
+  "type",
+]);
+for (const { tags, geometry } of activePresets) {
+  const key = Object.keys(tags ?? {})[0];
+  if (key && geometry?.includes("area") && !explicitAreaKeys.has(key)) areaKeys.set(key, new Set());
+}
+for (const { addTags, tags, geometry } of activePresets) {
+  if (!geometry?.includes("line")) continue;
+  for (const [key, value] of Object.entries(addTags ?? tags ?? {})) {
+    if (value !== "*") areaKeys.get(key)?.add(value);
+  }
+}
+for (const value of ["yes", "private", "designated", "destination", "official"]) {
+  areaKeys.get("emergency")?.add(value);
+}
+const areaRows = Array.from(areaKeys).sort(([a], [b]) => a.localeCompare(b, "en"));
+await Bun.write(
+  areaKeysOutput,
+  `{\n${areaRows.map(([key, lines]) => `  ${JSON.stringify(key)}: ${JSON.stringify([...lines].sort())}`).join(",\n")}\n}\n`,
+);
+log(`Generated OSM area rules for ${areaKeys.size} tag keys`);
 log(`Extracting field labels from ${files.size} locale files`);
 
 const catalogs: Record<string, { language: string; labels: Record<string, string> }> = {};

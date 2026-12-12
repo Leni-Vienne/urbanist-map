@@ -1,6 +1,6 @@
 # Urbanist Map project decisions
 
-Urbanist Map focuses on urban projects in progress. Contributors edit buildings and construction sites directly in OpenStreetMap and submit project images to Urbanist Map for review. The editor is designed for someone new to OSM who wants to update one building at a time. Roads are a possible future feature. Multi-building editing, relation editing, and detailed 3D building design are outside the editor's scope.
+Urbanist Map focuses on urban projects in progress. Contributors edit the OpenStreetMap polygons behind a project directly in OpenStreetMap and submit project images to Urbanist Map for review. The editor is designed for someone new to OSM who wants to update one feature at a time. Roads are a possible future feature. Multi-building editing, relation editing, and detailed 3D building design are outside the editor's scope.
 
 ## OSM editor implementation status
 

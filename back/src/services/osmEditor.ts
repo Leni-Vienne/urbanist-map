@@ -27,7 +27,9 @@ import { logger } from "./logger";
 import {
   indexOsmWalls,
   isAddressOrEntranceNode,
-  isOsmOutline,
+  isEditableOsmArea,
+  isOsmRing,
+  isOsmSnapOutline,
   nodeIndex,
   osmDataSchema,
   osmElementId as elementId,
@@ -106,7 +108,8 @@ export const osmPublishSchema = z.union([
 ]);
 
 type PublishInput = z.infer<typeof osmPublishSchema>;
-type EditableWay = { way: OsmWay; kind: "building" | "landuse" };
+type FeatureKind = ReturnType<typeof osmEditorFeatureKind>;
+type EditableWay = { way: OsmWay; kind: FeatureKind };
 type Feature = EditableWay & { nodes: OsmNode[] };
 
 function osmFailure(status: number): TRPCError {
@@ -176,15 +179,14 @@ export async function readOsmScopes(token: string): Promise<string[]> {
 }
 
 function findFeature(way: OsmWay, index: Map<number, OsmNode>): Feature | null {
-  const kind = osmEditorFeatureKind(way.tags);
-  if (!kind || !isOsmOutline(way)) return null;
+  if (!isOsmRing(way)) return null;
   const nodes: OsmNode[] = [];
   for (const id of way.nodes.slice(0, -1)) {
     const node = index.get(id);
     if (!node) return null;
     nodes.push(node);
   }
-  return { way, nodes, kind };
+  return { way, nodes, kind: osmEditorFeatureKind(way.tags) };
 }
 
 async function readFeature(id: number): Promise<Feature> {
@@ -233,7 +235,10 @@ function editConflict(): TRPCError {
 }
 
 export async function loadOsmFeature(id: number) {
-  return openWay(await readFeature(id));
+  const feature = await readFeature(id);
+  if (!isEditableOsmArea(feature.way))
+    throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.unsupported" });
+  return openWay(feature);
 }
 
 function openWay(feature: Feature, ring = featureRing(feature)) {
@@ -242,35 +247,34 @@ function openWay(feature: Feature, ring = featureRing(feature)) {
   return {
     base: { id: way.id, version: way.version },
     kind,
-    value: way.tags?.[kind] ?? "",
-    name: way.tags?.name ?? "",
-    description: way.tags?.description ?? "",
-    website: way.tags?.website ?? "",
-    opening_date: way.tags?.opening_date ?? "",
-    construction_date: way.tags?.construction_date ?? "",
-    construction: way.tags?.construction ?? "",
-    otherConstruction: hasOtherOsmConstruction(new Map(Object.entries(tags)), kind),
+    value: kind ? (tags[kind] ?? "") : "",
+    name: tags.name ?? "",
+    description: tags.description ?? "",
+    website: tags.website ?? "",
+    opening_date: tags.opening_date ?? "",
+    construction_date: tags.construction_date ?? "",
+    construction: tags.construction ?? "",
+    otherConstruction:
+      kind !== null && hasOtherOsmConstruction(new Map(Object.entries(tags)), kind),
     tags,
     ring,
   };
 }
 
-function distanceToOutline(
-  point: OsmCoordinate,
-  ring: OsmCoordinate[],
-  longitudeScale: number,
-): number {
+function measureOutline(point: OsmCoordinate, ring: OsmCoordinate[], longitudeScale: number) {
   const offsets = ring.map(([lon, lat]): OsmCoordinate => [
     (((lon - point[0] + 540) % 360) - 180) * longitudeScale,
     lat - point[1],
   ]);
   let inside = false;
   let distance = Infinity;
+  let twiceArea = 0;
   for (const [i, start] of offsets.entries()) {
     const end = offsets[(i + 1) % offsets.length];
     if (!end) continue;
     const [x, y] = start;
     const [nx, ny] = end;
+    twiceArea += x * ny - nx * y;
     if (y > 0 !== ny > 0 && x - (y * (nx - x)) / (ny - y) > 0) inside = !inside;
     const projection = positionOnOsmSegment([0, 0], start, end);
     let closest = start;
@@ -278,7 +282,7 @@ function distanceToOutline(
       closest = projection.fraction >= 1 ? end : projection.position;
     distance = Math.min(distance, Math.hypot(...closest));
   }
-  return inside ? 0 : distance * 111_320;
+  return { distance: inside ? 0 : distance * 111_320, area: Math.abs(twiceArea) / 2 };
 }
 
 function lookupBounds([lon, lat]: OsmCoordinate, footprint?: OsmBounds): OsmBounds {
@@ -300,18 +304,21 @@ export async function lookupOsmWays({
   footprint,
   corner,
 }: z.infer<typeof osmWayLookupSchema>) {
-  const matches = new Map<number, { feature: Feature; ring: OsmCoordinate[]; distance: number }>();
+  const matches = new Map<
+    number,
+    { feature: Feature; ring: OsmCoordinate[]; distance: number; area: number }
+  >();
   const scale = Math.max(0.08, Math.cos((point[1] * Math.PI) / 180));
   async function search(bounds: OsmBounds): Promise<void> {
     const elements = await readElements(`/map.json?bbox=${bounds.join(",")}`);
     const nodes = nodeIndex(elements);
     for (const way of elements) {
-      if (way.type !== "way" || matches.has(way.id)) continue;
+      if (way.type !== "way" || matches.has(way.id) || !isEditableOsmArea(way)) continue;
       const feature = findFeature(way, nodes);
       if (!feature) continue;
       const ring = featureRing(feature);
-      const distance = distanceToOutline(point, ring, scale);
-      if (distance <= 30) matches.set(way.id, { feature, ring, distance });
+      const measure = measureOutline(point, ring, scale);
+      if (measure.distance <= 30) matches.set(way.id, { feature, ring, ...measure });
     }
   }
   const bounds = lookupBounds(point, footprint);
@@ -320,18 +327,22 @@ export async function lookupOsmWays({
   if (
     corner &&
     (corner[0] < west || corner[0] > east || corner[1] < south || corner[1] > north) &&
-    Math.hypot((corner[0] - point[0]) * scale, corner[1] - point[1]) < 0.02 &&
-    ![...matches.values()].some(({ distance }) => distance <= 0.05)
+    Math.hypot((corner[0] - point[0]) * scale, corner[1] - point[1]) < 0.02
   )
     await search(lookupBounds(corner));
 
-  const ordered = [...matches.values()].toSorted((a, b) => a.distance - b.distance);
-  const first = ordered[0];
-  if (first && first.distance <= 0.05 && (ordered[1]?.distance ?? Infinity) > 0.05)
+  const ordered = [...matches.values()].toSorted(
+    (a, b) => a.distance - b.distance || a.area - b.area || a.feature.way.id - b.feature.way.id,
+  );
+  const hits = ordered.filter(({ distance }) => distance <= 0.05);
+  const [first] = hits;
+  if (hits.length === 1 && first)
     return { way: openWay(first.feature, first.ring), candidates: [] };
   return {
     way: null,
-    candidates: ordered.slice(0, 8).map(({ feature, ring }) => openWay(feature, ring)),
+    candidates: (hits.length > 0 ? hits : ordered.slice(0, 8)).map(({ feature, ring }) =>
+      openWay(feature, ring),
+    ),
   };
 }
 
@@ -344,7 +355,7 @@ export async function findOsmFeatures(bounds: OsmBounds): Promise<OsmAreaWay[]> 
     return node.lon >= west && node.lon <= east && node.lat >= south && node.lat <= north;
   }
   return elements.flatMap((element) => {
-    if (element.type !== "way") return [];
+    if (element.type !== "way" || !isOsmSnapOutline(element)) return [];
     const feature = findFeature(element, nodes);
     if (!feature || !feature.nodes.some(inside)) return [];
     const vertices = feature.nodes.map((node): OsmAreaWay["vertices"][number] => ({
@@ -440,9 +451,8 @@ async function readSnapshot(base: NonNullable<PublishInput["base"]>): Promise<Ed
   const way = elements.find(
     (element): element is OsmWay => element.type === "way" && element.id === base.id,
   );
-  const kind = osmEditorFeatureKind(way?.tags);
-  if (!way || way.version !== base.version || !kind || !isOsmOutline(way)) throw editConflict();
-  return { way, kind };
+  if (!way || way.version !== base.version || !isEditableOsmArea(way)) throw editConflict();
+  return { way, kind: osmEditorFeatureKind(way.tags) };
 }
 
 function applyDetailChanges(
@@ -493,17 +503,21 @@ function nextFeatureTags(input: PublishInput, feature: EditableWay | null): Map<
       else nextTags.set(key, value);
     }
     const kind = osmEditorFeatureKind(Object.fromEntries(nextTags));
-    if (!kind || (feature && kind !== feature.kind))
+    let preservesType = kind !== null;
+    if (feature) preservesType = feature.kind === null || kind === feature.kind;
+    if (!preservesType)
       throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.tagFeatureType" });
     return nextTags;
   }
 
-  const previousPreset = feature ? `${feature.kind}/${nextTags.get(feature.kind)}` : null;
+  const featureKind = feature?.kind ?? null;
+  const previousPreset = featureKind ? `${featureKind}/${nextTags.get(featureKind)}` : null;
   const preset = input.preset ?? previousPreset;
-  if (!preset) throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.tagFeatureType" });
-  const otherConstruction = feature !== null && hasOtherOsmConstruction(nextTags, feature.kind);
+  if (!preset && !feature)
+    throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.tagFeatureType" });
+  const otherConstruction = featureKind !== null && hasOtherOsmConstruction(nextTags, featureKind);
   if (input.preset) {
-    if (feature && !input.preset.startsWith(`${feature.kind}/`)) {
+    if (featureKind && !input.preset.startsWith(`${featureKind}/`)) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.unsupported" });
     }
     applyOsmPreset(nextTags, input.preset, previousPreset);

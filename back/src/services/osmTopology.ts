@@ -8,6 +8,7 @@ import {
   type OsmSnapTarget,
   type OsmWayRevision,
 } from "@shared/osmEditor";
+import osmAreaKeys from "./osmAreaKeys.json";
 
 export const osmElementId = z.int().positive();
 export const osmVersion = z.int().positive();
@@ -42,13 +43,29 @@ export type OsmData = z.infer<typeof osmDataSchema>["elements"];
 export type OsmNode = z.infer<typeof nodeSchema>;
 export type OsmWay = z.infer<typeof waySchema>;
 
-export function isOsmOutline(way: OsmWay): boolean {
-  return (
-    Boolean(osmEditorFeatureKind(way.tags)) &&
-    way.nodes.length >= 4 &&
-    way.nodes.length <= 2000 &&
-    way.nodes[0] === way.nodes.at(-1)
-  );
+export function isOsmRing(way: OsmWay): boolean {
+  return way.nodes.length >= 4 && way.nodes.length <= 2000 && way.nodes[0] === way.nodes.at(-1);
+}
+
+const linearAreaValues = new Map<string, readonly string[]>(Object.entries(osmAreaKeys));
+const lifecyclePrefix =
+  /^(?:proposed|planned|construction|disused|abandoned|was|dismantled|razed|demolished|destroyed|removed|intermittent):/u;
+
+export function isEditableOsmArea(way: OsmWay): boolean {
+  const { tags } = way;
+  if (!tags || tags.area === "no" || !isOsmRing(way) || new Set(way.nodes).size < 3) return false;
+  let isArea = tags.area === "yes";
+  for (const [tag, value] of Object.entries(tags)) {
+    const key = tag.replace(lifecyclePrefix, "");
+    if (key === "boundary" && value === "administrative") return false;
+    const linearValues = linearAreaValues.get(key);
+    if (value && value !== "no" && linearValues && !linearValues.includes(value)) isArea = true;
+  }
+  return isArea;
+}
+
+export function isOsmSnapOutline(way: OsmWay): boolean {
+  return Boolean(osmEditorFeatureKind(way.tags)) && isEditableOsmArea(way);
 }
 
 export function nodeIndex(elements: OsmData): Map<number, OsmNode> {
@@ -89,7 +106,7 @@ export function indexOsmWalls(elements: OsmData) {
   for (const way of ways.values()) {
     if (
       !relationWays.has(way.id) &&
-      isOsmOutline(way) &&
+      isOsmSnapOutline(way) &&
       way.nodes.length < 2000 &&
       new Set(way.nodes).size === way.nodes.length - 1
     )
@@ -126,7 +143,7 @@ function existingCorner(
   const node = nodes.get(snap.node.id);
   return Boolean(
     way &&
-    isOsmOutline(way) &&
+    isOsmSnapOutline(way) &&
     way.nodes.includes(snap.node.id) &&
     node &&
     !isAddressOrEntranceNode(node) &&

@@ -141,7 +141,7 @@ test("overlapping and nearby ways are ready to edit from one lookup", async () =
   expect(distant).toEqual({ way: null, candidates: [] });
 });
 
-test("a visible footprint corner can locate a way whose nodes are far from the click", async () => {
+test("a visible park corner locates a way whose nodes are far from the click", async () => {
   const largeRing: OsmCoordinate[] = [
     [2, 48],
     [2.008, 48],
@@ -152,7 +152,8 @@ test("a visible footprint corner can locate a way whose nodes are far from the c
   const calls = osmStub({
     mapResponse: (bbox) => {
       const west = Number(bbox?.split(",")[0]);
-      return Response.json({ elements: west < 2 ? [...largeNodes, way] : [] });
+      const park = { ...way, tags: { leisure: "park" } };
+      return Response.json({ elements: west < 2 ? [...largeNodes, park] : [] });
     },
   });
   const result = await lookupOsmWays({
@@ -160,8 +161,59 @@ test("a visible footprint corner can locate a way whose nodes are far from the c
     footprint: [2, 48, 2.008, 48.008],
     corner: [2, 48],
   });
-  expect(result.way?.ring).toEqual(largeRing);
+  expect(result.way).toMatchObject({ base, kind: null, ring: largeRing });
   expect(calls).toHaveLength(2);
+});
+
+test("keeps all ways under a click and orders smaller outlines first", async () => {
+  const outerNodes = nodes.map(({ id, lat, lon, ...node }) => ({
+    ...node,
+    id: id + 100,
+    lat: 48.0005 + (lat - 48.0005) * 2,
+    lon: 2.0005 + (lon - 2.0005) * 2,
+  }));
+  const parks = Array.from({ length: 8 }, (_, id) => ({
+    ...way,
+    id: id + 10,
+    nodes: way.nodes.map((ref) => ref + 100),
+    tags: { leisure: "park" },
+  }));
+  osmStub({ context: [...nodes, ...outerNodes, ...parks, way] });
+  const result = await lookupOsmWays({ point: [2.0005, 48.0005] });
+  expect(result.way).toBeNull();
+  expect(result.candidates.map(({ base }) => base.id)).toEqual([
+    way.id,
+    ...parks.map(({ id }) => id),
+  ]);
+});
+
+test.each<[string, Record<string, string>]>([
+  ["roundabout", { highway: "residential", junction: "roundabout" }],
+  ["park tagged area=no", { leisure: "park", area: "no" }],
+  ["ambiguous track", { leisure: "track" }],
+  ["administrative boundary", { boundary: "administrative", area: "yes" }],
+  ["untagged ring", {}],
+])("excludes a closed %s from editing and snapping", async (_label, tags) => {
+  const calls = osmStub({ tags });
+  expect(await lookupOsmWays({ point: [2.0005, 48.0005] })).toEqual({ way: null, candidates: [] });
+  expect(await findOsmFeatures([1.999, 47.999, 2.002, 48.002])).toEqual([]);
+  await expect(loadOsmFeature(way.id)).rejects.toThrow("osmEditor.unsupported");
+  await expect(
+    publishOsmFeature({ base, tagChanges: [{ key: "name", value: "Changed" }] }, "contributor"),
+  ).rejects.toThrow("osmEditor.conflict");
+  expect(calls.some(({ path }) => path.endsWith("/create"))).toBe(false);
+});
+
+test("opens an explicit pedestrian area and a proposed building area", async () => {
+  osmStub({
+    context: [
+      ...nodes,
+      { ...way, tags: { highway: "pedestrian", area: "yes" } },
+      { ...way, id: 43, tags: { "proposed:building": "apartments" } },
+    ],
+  });
+  const result = await lookupOsmWays({ point: [2.0005, 48.0005] });
+  expect(result.candidates.map(({ base }) => base.id)).toEqual([way.id, 43]);
 });
 
 test("simultaneous snapping requests for one tile share a download", async () => {
@@ -239,6 +291,38 @@ test("edits tags while preserving the node references of an existing way", async
   expect(upload?.body).toContain('<tag k="name" v="A &amp; &quot;B&quot;"/>');
   expect(calls.filter(({ path }) => path.endsWith("/map.json"))).toHaveLength(1);
   expect(calls.at(-1)?.path).toEndWith("/close");
+});
+
+test("finds and edits a park using only OpenStreetMap data", async function editPark() {
+  const calls = osmStub({ tags: { leisure: "park", name: "Playground" } });
+  const result = await lookupOsmWays({ point: [2.0005, 48.0005] });
+  expect(result).toMatchObject({ way: { base, kind: null, name: "Playground" }, candidates: [] });
+  const feature = await loadOsmFeature(42);
+  expect(feature).toMatchObject({ base, kind: null, value: "" });
+  await publishOsmFeature(
+    {
+      base,
+      tagChanges: [
+        { key: "surface", value: "grass" },
+        { key: "leisure", value: null },
+      ],
+    },
+    "contributor",
+  );
+  const upload = calls.find((call) => call.path.endsWith("/upload"))?.body;
+  expect(upload).toContain('<tag k="surface" v="grass"/>');
+  expect(upload).not.toContain('k="leisure"');
+  expect(upload).toContain('<tag k="name" v="Playground"/>');
+  await expect(
+    publishOsmFeature(
+      osmPublishSchema.parse({
+        base: null,
+        ring,
+        tagChanges: [{ key: "surface", value: "grass" }],
+      }),
+      "contributor",
+    ),
+  ).rejects.toThrow("osmEditor.tagFeatureType");
 });
 
 test("asks the editor to zoom in when OSM rejects a dense area", async function denseArea() {
@@ -378,16 +462,20 @@ test("a revision conflict during a snapped upload lets the draft reconnect", asy
   expect(calls.at(-1)?.path).toEndWith("/close");
 });
 
-test("does not offer or modify a wall shared with an unsupported way", async () => {
-  const road = { ...way, id: 43, nodes: [100, 101], tags: { highway: "residential" } };
-  const calls = osmStub({ context: [...nodes, way, road] });
-  const [candidate] = await findOsmFeatures([1.999, 47.999, 2.002, 48.002]);
+test.each([
+  { ...way, id: 43, nodes: [100, 101], tags: { highway: "residential" } },
+  { ...way, id: 43, tags: { leisure: "park" } },
+])("does not offer or modify a wall shared with a way outside snapping scope", async (other) => {
+  const calls = osmStub({ context: [...nodes, way, other] });
+  const candidates = await findOsmFeatures([1.999, 47.999, 2.002, 48.002]);
+  expect(candidates.map(({ id }) => id)).toEqual([way.id]);
+  const [candidate] = candidates;
   expect(candidate?.walls[0]).toBeNull();
   await expect(
     publishOsmFeature(
       {
         base: null,
-        vertices: adjoiningWall([{ id: way.id, version: way.version }]),
+        vertices: adjoiningWall([base, { id: other.id, version: other.version }]),
         preset: "building/house",
       },
       "contributor",

@@ -166,6 +166,7 @@ export function positionOnOsmSegment(
 
 const osmApiAreaLimit = 0.01;
 
+// Guided-form classification. The editor accepts other OSM areas through All tags.
 export function osmEditorFeatureKind(tags: Record<string, unknown> | null | undefined) {
   if (!tags || tags.area === "no") return null;
   if (typeof tags.building === "string" && tags.building && tags.building !== "no")

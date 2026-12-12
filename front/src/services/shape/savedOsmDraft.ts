@@ -52,7 +52,8 @@ function isBase(value: unknown): boolean {
   if (value === null) return true;
   if (!isRecord(value) || !isRecord(value.base)) return false;
   if (typeof value.base.id !== "number" || typeof value.base.version !== "number") return false;
-  if (typeof value.kind !== "string" || typeof value.value !== "string") return false;
+  if (value.kind !== null && typeof value.kind !== "string") return false;
+  if (typeof value.value !== "string") return false;
   if (!Array.isArray(value.ring) || !value.ring.every(isCoordinate)) return false;
   return value.tags === undefined || isRecord(value.tags);
 }

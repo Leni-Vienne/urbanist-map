@@ -1,22 +1,22 @@
 # Editing OpenStreetMap in Urbanist Map
 
-- Draw a new building or construction-site polygon, or edit the details of an existing one.
+- Draw a new building or construction-site polygon, or edit the tags of an existing polygon.
 - Publish directly to OpenStreetMap. Image submissions use a separate workflow.
 - Preserve the contributor outcomes when redesigning the editor. The labels, placements, and shortcuts below describe the current interface and can evolve.
 
 ## Edit a way already linked to a project
 
 - The **Edit OSM data** pencil in the project card opens the linked OpenStreetMap way, with its details filled in and the map camera in place.
-- For a project without an editable building or construction-site way, choose **Images** and expand **OSM editing unavailable** to see the reason.
+- For a project without an editable OSM way, choose **Images** and expand **OSM editing unavailable** to see the reason.
 
 ## Find an existing way on the map
 
-- Open **Edit OpenStreetMap** from the desktop sidebar header or from the **Images** header in the mobile **Contribute** drawer. Start here to edit a building or construction site that has no Urbanist Map project.
-- At **Select a building or construction site on the map**, pan to the location and click or tap. Hover highlights project shapes and basemap footprints. Click a project to open its linked way or click elsewhere to search OpenStreetMap at that location. A project with no editable linked way shows a toast and keeps any draft open. Moving the map cancels a search in progress.
+- Open **Edit OpenStreetMap** from the desktop sidebar header or from the **Images** header in the mobile **Contribute** drawer. Start here to edit an OpenStreetMap area, such as a park, that has no Urbanist Map project.
+- At **Select a feature on the map**, pan to the location and click or tap. Hover highlights project shapes and basemap footprints. Click a project to open its linked way or click elsewhere to search OpenStreetMap at that location. A project with no editable linked way shows a toast and keeps any draft open. Moving the map cancels a search in progress.
 - **One way under the click.** Open its editor immediately, with its existing details and a reference outline. Keep the map camera in place.
 - **Overlapping ways or only nearby matches.** Show **Select a highlighted feature on the map to edit it** and give the contributor two ways to choose:
   - **On the map.** Highlight candidate outlines so contributors can choose by location. Click or tap the polygon to open its editor.
-  - **In the editor panel.** Let contributors choose a specific way even when its outline is obscured by another. Today, the buttons below the prompt show the name or a label such as **Building #123456** or **Construction site #123456** with the OSM way number. Each button opens that way's editor.
+  - **In the editor panel.** Let contributors choose a specific way even when its outline is obscured by another. Today, the buttons below the prompt show the name or a label such as **Building #123456**, **Construction site #123456**, or **OpenStreetMap feature #123456** with the OSM way number. Each button opens that way's editor.
   - The chooser takes the place of the form and hides its reference outline. **Back** restores the previous draft and its outline, or returns to the picker. Ask before replacing a draft with unpublished changes when a candidate is selected.
 - **Back** from a draft opened through the picker returns to picking. **Back** from the picker closes the editor.
 
@@ -30,7 +30,7 @@
 - **Draw a new polygon** is available while picking a way. It opens **Add a project** and turns map clicks into corner placement.
 - Place at least three corners. Select the first corner again to close the polygon, then drag the corner handles to reshape it.
 - With the map focused, **Enter** closes the polygon and **Escape** clears an unfinished outline. Use **Ctrl/Cmd+Z** to undo and **Ctrl/Cmd+Shift+Z** or **Ctrl/Cmd+Y** to redo outline edits.
-- New polygon corners snap to nearby corners and walls. A wall connection adds a shared point to the existing outline when published.
+- New polygon corners snap to nearby building and construction outlines. A wall connection adds a shared point to the existing outline when published.
   - The form counts reused corners and existing outlines that will receive shared points.
   - Drag an attached corner away to detach it.
   - **Retry loading this area** appears if some nearby outlines could not be loaded. Zoom in if the editor asks for a closer view.
@@ -41,7 +41,7 @@
 - **Feature type** is searchable. A new polygon needs a type. For construction, choose between the footprint of the building under construction and the boundary of the whole site.
 - For an existing way, the outline is read-only. Type choices stay within the way's current category. **Keep existing type** lets contributors edit other fields when its current type is outside the offered choices.
 - **Name**, **Description**, and **Website** describe the feature. **Intended use** and opening or completion dates appear where applicable.
-- Open **All tags** to add, change, or remove tags directly. The guided fields reflect those edits. An existing building or construction area keeps its category.
+- Open **All tags** to add, change, or remove tags directly. The guided fields reflect those edits. Buildings and construction sites keep their guided category. Other areas have no type selector.
 - Enter a date using **Year**, **Month**, and **Day**. Leave month or day blank when only part of the date is known. If an existing OSM date cannot be shown in those fields, display the original value alongside **Clear date**.
 - **Editor language** offers **Automatic** to follow the site, **Whole editor** translations, and **Field labels only** translations.
 - **Back** closes the editor when it was opened with **Edit OSM data**. Ask before discarding unpublished changes.

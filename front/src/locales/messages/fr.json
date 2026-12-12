@@ -51,7 +51,6 @@
       "group": "Les projets qui regroupent plusieurs tracés OSM ne sont pas modifiables ici.",
       "relation": "Les relations OSM ne sont pas modifiables ici.",
       "line": "Les tracés linéaires ne sont pas modifiables ici.",
-      "type": "Seuls les bâtiments et les chantiers sont modifiables ici.",
       "source": "Ce projet vient d’un autre serveur OpenStreetMap.",
       "sandbox": "Seuls les projets du bac à sable sont modifiables ici.",
       "way": "Ce projet n’est pas lié à un tracé OSM modifiable."

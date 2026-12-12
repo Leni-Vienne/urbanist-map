@@ -95,11 +95,13 @@ export function attachOsmEditorMap(
   let hoveredId: number | undefined;
   let projectHovered = false;
   let hoveredFootprint = "";
-  const buildingLayers = map
+  const footprintLayers = map
     .getStyle()
     .layers.flatMap((layer) =>
       "source-layer" in layer &&
-      (layer["source-layer"] === "building" || layer["source-layer"] === "landuse") &&
+      (layer["source-layer"] === "building" ||
+        layer["source-layer"] === "landuse" ||
+        layer["source-layer"] === "park") &&
       (layer.type === "fill" || layer.type === "fill-extrusion")
         ? [layer.id]
         : [],
@@ -112,10 +114,10 @@ export function attachOsmEditorMap(
   }
 
   function footprintAt({ point, lngLat }: MapMouseEvent): Footprint | undefined {
-    if (buildingLayers.length === 0) return undefined;
-    for (const feature of map.queryRenderedFeatures(point, { layers: buildingLayers })) {
+    if (footprintLayers.length === 0) return undefined;
+    for (const feature of map.queryRenderedFeatures(point, { layers: footprintLayers })) {
       const { geometry, sourceLayer, properties } = feature;
-      if (sourceLayer !== "building" && properties.class !== "construction") continue;
+      if (sourceLayer === "landuse" && properties.class !== "construction") continue;
       if (geometry.type === "Polygon") return geometry;
       if (geometry.type === "MultiPolygon") {
         const component = polygonAtPoint(geometry, [lngLat.lng, lngLat.lat]);

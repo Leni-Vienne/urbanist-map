@@ -23,6 +23,7 @@ const empty = {
 
 test("accepts an empty draft and a fully shaped one", () => {
   expect(isSavedOsmDraft(empty)).toBeTrue();
+  expect(isSavedOsmDraft({ ...empty, base: { ...base, kind: null, value: "" } })).toBeTrue();
   expect(
     isSavedOsmDraft({
       ...empty,
