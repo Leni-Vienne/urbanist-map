@@ -62,7 +62,7 @@ export async function sendEmail(to: string, subject: string, html: string): Prom
       subject,
       html,
     });
-    console.log(`Email sent successfully to ${to}:`, result.messageId);
+    console.log("Email sent successfully:", result.messageId);
   } catch (error) {
     console.error("Email sending error:", error);
 

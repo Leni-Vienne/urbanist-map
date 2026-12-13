@@ -1,9 +1,23 @@
 # Host-level Caddyfile for routing both production and preview environments
 # This file should be deployed to /etc/caddy/Caddyfile on the server
 
-# Production API
-api.urbanistmap.org {
-    reverse_proxy 127.0.0.1:3000
+{
+    # Proxy errors also contain the request. Apply the same filter to both log streams.
+    log default {
+        format filter {
+            request>remote_ip delete
+            request>client_ip delete
+            request>remote_port delete
+            request>headers delete
+            resp_headers delete
+            request>uri regexp `\?.*$` ?REDACTED
+        }
+    }
+}
+
+(api) {
+    log
+    reverse_proxy 127.0.0.1:{args[0]}
 
     # A custom match list replaces Caddy's default Content-Type list, so the defaults are
     # re-listed here alongside the MVT tile type (which the defaults do not include).
@@ -20,33 +34,12 @@ api.urbanistmap.org {
             header Content-Type image/svg+xml*
         }
     }
-
-    log {
-        output stdout
-        format console
-    }
 }
 
-# Preview API
+api.urbanistmap.org {
+    import api 3000
+}
+
 preview-api.urbanistmap.org {
-    reverse_proxy 127.0.0.1:3001
-
-    encode zstd gzip {
-        match {
-            header Content-Type application/vnd.mapbox-vector-tile*
-            header Content-Type text/*
-            header Content-Type application/json*
-            header Content-Type application/javascript*
-            header Content-Type application/xhtml+xml*
-            header Content-Type application/atom+xml*
-            header Content-Type application/rss+xml*
-            header Content-Type application/wasm*
-            header Content-Type image/svg+xml*
-        }
-    }
-
-    log {
-        output stdout
-        format console
-    }
+    import api 3001
 }

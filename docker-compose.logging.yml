@@ -5,10 +5,12 @@ services:
     image: grafana/alloy:1.12.0@sha256:85e4a706181741dd735d9a69bea81f9e03e16d5349bff46dd9640379f143c007
     container_name: urbanist-alloy
     restart: unless-stopped
+    # The netdev collector needs the VM's interfaces. Keep Alloy's HTTP server on loopback.
+    network_mode: host
     command:
       [
         "run",
-        "--server.http.listen-addr=0.0.0.0:12345",
+        "--server.http.listen-addr=127.0.0.1:12347",
         "--storage.path=/var/lib/alloy/data",
         "/etc/alloy/config.alloy",
       ]
@@ -16,6 +18,8 @@ services:
       GCLOUD_HOSTED_LOGS_URL: ${GCLOUD_HOSTED_LOGS_URL:?}
       GCLOUD_HOSTED_LOGS_ID: ${GCLOUD_HOSTED_LOGS_ID:?}
       GCLOUD_RW_API_KEY: ${GCLOUD_RW_API_KEY:?}
+      GCLOUD_HOSTED_METRICS_URL: ${GCLOUD_HOSTED_METRICS_URL:?}
+      GCLOUD_HOSTED_METRICS_ID: ${GCLOUD_HOSTED_METRICS_ID:?}
     volumes:
       - type: bind
         source: ./alloy-config.alloy
@@ -27,8 +31,6 @@ services:
       - /run/log/journal:/run/log/journal:ro
       - /etc/machine-id:/etc/machine-id:ro
       - alloy_data:/var/lib/alloy/data
-    ports:
-      - "127.0.0.1:12347:12345"
     logging:
       driver: local
 

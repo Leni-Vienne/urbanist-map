@@ -3,6 +3,7 @@ import { and, eq, ne } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import * as rateLimit from "../lib/rateLimit";
 import { getClientIp } from "../utils/ip";
+import { logger } from "../services/logger";
 import { loggedInProcedure, router } from "../trpc";
 import { db } from "../database";
 import {
@@ -20,7 +21,6 @@ export const accountRouter = router({
       const userId = ctx.user.id;
 
       // Rate limit: 5 data exports per hour per user (prevent abuse)
-      const ip = getClientIp(ctx.hono);
       if (!rateLimit.check(`export:${userId}`, 5, 60 * 60 * 1000)) {
         throw new TRPCError({
           code: "TOO_MANY_REQUESTS",
@@ -71,8 +71,7 @@ export const accountRouter = router({
             .where(and(eq(oauthAccounts.userId, userId), ne(oauthAccounts.provider, "credential"))),
         ]);
 
-      // Audit log: Record data export for compliance
-      console.log(`[GDPR] Data export requested by user ${userId} (${user.email}) from IP ${ip}`);
+      logger.info({ event: "account_export", userId });
 
       // Return complete data export
       return {
@@ -153,10 +152,7 @@ export const accountRouter = router({
           });
         }
 
-        // Audit log: Record account deletion for compliance and forensics
-        console.log(
-          `[GDPR] Account deletion initiated by user ${userId} (${user.email}) from IP ${ip}`,
-        );
+        logger.info({ event: "account_deletion_started", userId });
 
         // Use transaction to ensure atomic operation
         await db.transaction(async (tx) => {
@@ -173,8 +169,7 @@ export const accountRouter = router({
 
         // Account and session foreign keys cascade with the deleted user.
 
-        // Audit log: Confirm successful deletion
-        console.log(`[GDPR] Account ${userId} (${user.email}) successfully deleted`);
+        logger.info({ event: "account_deleted", userId });
 
         return {
           success: true,

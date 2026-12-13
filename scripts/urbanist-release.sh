@@ -39,7 +39,7 @@ fi
 exec 9>"/run/urbanist-release-$1.lock"
 flock -w 30 9
 tmp=$(mktemp -d /opt/.urbanist-release.XXXXXXXX)
-trap 'rm -f -- "$tmp/bundle" "$tmp/Caddyfile" "$tmp/docker-compose.logging.yml" "$tmp/alloy-config.alloy"; rmdir "$tmp"' EXIT
+trap 'rm -f -- "$tmp/bundle" "$tmp/Caddyfile" "$tmp/docker-compose.logging.yml" "$tmp/alloy-config.alloy" "$tmp/alloy.env"; rmdir "$tmp"' EXIT
 
 case "$1/$target" in
   production/api|preview/api)
@@ -69,14 +69,17 @@ case "$1/$target" in
     install -m 644 "$tmp/Caddyfile" /etc/caddy/Caddyfile
     systemctl reload caddy
     ;;
-  infra/logging)
+  infra/alloy)
     receive "$tmp/docker-compose.logging.yml"
     receive "$tmp/alloy-config.alloy"
+    receive "$tmp/alloy.env"
     log "Checking logging configuration"
     dir=/opt/urbanist-logging
-    docker compose --env-file "$dir/.env.logging" -f "$tmp/docker-compose.logging.yml" config --quiet
+    compose=(docker compose --env-file "$tmp/alloy.env")
+    "${compose[@]}" -f "$tmp/docker-compose.logging.yml" config --quiet
+    mkdir -p "$dir"
     install -m 600 -t "$dir" "$tmp/docker-compose.logging.yml" "$tmp/alloy-config.alloy"
-    docker compose --env-file "$dir/.env.logging" -f "$dir/docker-compose.logging.yml" up -d --force-recreate
+    "${compose[@]}" -f "$dir/docker-compose.logging.yml" up -d --force-recreate
     curl -fsS --retry 10 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:12347/-/ready
     ;;
   *) fail "Operation denied for $1" ;;

@@ -54,8 +54,7 @@ export async function requestLogger(c: Context<AppEnv>, next: Next) {
   }
 
   const userAgent = c.req.header("User-Agent");
-  const ip = getClientIp(c);
-  const visitorId = visitorIdFor(ip);
+  const visitorId = visitorIdFor(getClientIp(c));
   const cloudflare = getCloudflareHeaders(c);
 
   try {
@@ -83,15 +82,12 @@ export async function requestLogger(c: Context<AppEnv>, next: Next) {
       path,
       status,
       duration,
-      ip,
       visitorId,
       cfCountry: cloudflare.cfCountry,
       cfRay: cloudflare.cfRay,
       userId,
       botClass: verdict.botClass,
       botKind: verdict.botKind,
-      // userAgent is wide and low-signal on success; keep it only on failures
-      userAgent: status >= 400 ? userAgent : undefined,
     });
   } catch (error) {
     const duration = Date.now() - startTime;
@@ -105,11 +101,9 @@ export async function requestLogger(c: Context<AppEnv>, next: Next) {
       path,
       status,
       duration,
-      ip,
       visitorId,
       cfCountry: cloudflare.cfCountry,
       cfRay: cloudflare.cfRay,
-      userAgent,
       botClass: verdict.botClass,
       botKind: verdict.botKind,
       error: error instanceof Error ? error.message : String(error),

@@ -24,4 +24,4 @@ jobs:
     uses: ./.github/workflows/deploy-vm.yml
     secrets: inherit
     with:
-      target: logging
+      target: alloy

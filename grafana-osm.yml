@@ -1,4 +1,3 @@
-# Grafana dashboard resource. Setup and query limitations: docs/GRAFANA_OSM.md
 apiVersion: dashboard.grafana.app/v2
 kind: Dashboard
 metadata:
@@ -8,7 +7,7 @@ spec:
   cursorSync: "Off"
   description:
     Daily OSM updates from structured logfmt script events and systemd journal messages. Requires the grafanacloud-logs
-    Loki data source and the shared Alloy collector on the host running osm-update.service. Charts show history across the selected time range, connecting reported samples with visible markers. They do not join events into runs. See docs/GRAFANA_OSM.md for setup and limitations.
+    Loki data source and the shared Alloy collector on the host running osm-update.service. Charts connect reported samples across runs. For continuous host metrics, zoom to a run and open Urbanist VM.
   editable: true
   elements:
     panel-4:
@@ -1286,7 +1285,18 @@ spec:
             x: 0
             y: 58
 
-  links: []
+  links:
+    - {
+        type: dashboards,
+        title: "Urbanist VM",
+        tags: [urbanist-vm],
+        keepTime: true,
+        includeVars: false,
+        targetBlank: false,
+        asDropdown: false,
+        icon: dashboard,
+        tooltip: "",
+      }
   liveNow: false
   preload: false
   tags:

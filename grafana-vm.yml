@@ -1,0 +1,815 @@
+apiVersion: dashboard.grafana.app/v2
+kind: Dashboard
+metadata: {}
+spec:
+  title: Urbanist VM
+  description: Host metrics sampled every 15 seconds. Zoom into an OSM step to compare CPU, stalls and storage activity across the same time range.
+  tags: [urbanist, osm, urbanist-vm]
+  editable: true
+  cursorSync: Crosshair
+  liveNow: false
+  preload: false
+  variables: []
+  links:
+    - {
+        type: link,
+        title: "OSM daily updates",
+        url: "/d/levfnhb/osm-daily-updates",
+        keepTime: true,
+        includeVars: false,
+        targetBlank: false,
+        asDropdown: false,
+        icon: dashboard,
+        tags: [],
+        tooltip: "",
+      }
+  timeSettings:
+    from: now-24h
+    to: now
+    timezone: browser
+    autoRefresh: 1m
+    autoRefreshIntervals: [30s, 1m, 5m, 15m, 1h]
+    fiscalYearStartMonth: 0
+    hideTimepicker: false
+  annotations:
+    - kind: AnnotationQuery
+      spec:
+        name: OSM update
+        enable: true
+        hide: false
+        iconColor: "#FF9830"
+        query:
+          kind: DataQuery
+          group: loki
+          version: v0
+          datasource: { name: grafanacloud-logs }
+          spec:
+            queryType: range
+            expr: |-
+              {service="osm-update"} |= "event=" | logfmt
+              | component="update_daily" | dry_run="0" | event=~"step_started|script_completed|script_failed"
+              | line_format `OSM {{.step}} {{.event}}`
+  elements:
+    panel-1:
+      kind: Panel
+      spec:
+        id: 1
+        title: CPU time
+        description: Processing excludes idle and I/O wait. The percentage is averaged across all virtual CPUs.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Processing"
+                      expr: 100 * (1 - avg(sum by (cpu) (rate(node_cpu_seconds_total{job="integrations/unix",instance="urbanist-vm",mode=~"idle|iowait"}[$__rate_interval]))))
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Waiting for I/O"
+                      expr: 100 * avg(rate(node_cpu_seconds_total{job="integrations/unix",instance="urbanist-vm",mode="iowait"}[$__rate_interval]))
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: percent
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, max],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-2:
+      kind: Panel
+      spec:
+        id: 2
+        title: Memory and swap
+        description: Available memory includes reclaimable cache. The series overlap.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Available"
+                      expr: node_memory_MemAvailable_bytes{job="integrations/unix",instance="urbanist-vm"}
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Cache"
+                      expr: node_memory_Cached_bytes{job="integrations/unix",instance="urbanist-vm"}
+              - kind: PanelQuery
+                spec:
+                  refId: C
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Swap used"
+                      expr: node_memory_SwapTotal_bytes{job="integrations/unix",instance="urbanist-vm"} - node_memory_SwapFree_bytes{job="integrations/unix",instance="urbanist-vm"}
+              - kind: PanelQuery
+                spec:
+                  refId: D
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Total RAM"
+                      expr: node_memory_MemTotal_bytes{job="integrations/unix",instance="urbanist-vm"}
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: bytes
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, max],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-3:
+      kind: Panel
+      spec:
+        id: 3
+        title: Resource pressure
+        description: Share of time at least one task was waiting for each resource.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "CPU"
+                      expr: 100 * rate(node_pressure_cpu_waiting_seconds_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Memory"
+                      expr: 100 * rate(node_pressure_memory_waiting_seconds_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+              - kind: PanelQuery
+                spec:
+                  refId: C
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "I/O"
+                      expr: 100 * rate(node_pressure_io_waiting_seconds_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: percent
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, max],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-4:
+      kind: Panel
+      spec:
+        id: 4
+        title: Full stalls
+        description: Share of time all active tasks were stalled on memory or I/O.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Memory"
+                      expr: 100 * rate(node_pressure_memory_stalled_seconds_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "I/O"
+                      expr: 100 * rate(node_pressure_io_stalled_seconds_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: percent
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, max],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-5:
+      kind: Panel
+      spec:
+        id: 5
+        title: Disk throughput
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "{{device}} reads"
+                      expr: rate(node_disk_read_bytes_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "{{device}} writes"
+                      expr: rate(node_disk_written_bytes_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: Bps
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, max],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-6:
+      kind: Panel
+      spec:
+        id: 6
+        title: Mean disk latency
+        description: Mean time per completed operation. Gaps indicate intervals without completions or missing samples.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "{{device}} reads"
+                      expr: rate(node_disk_read_time_seconds_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval]) / (rate(node_disk_reads_completed_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval]) > 0)
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "{{device}} writes"
+                      expr: rate(node_disk_write_time_seconds_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval]) / (rate(node_disk_writes_completed_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval]) > 0)
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: s
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, max],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-7:
+      kind: Panel
+      spec:
+        id: 7
+        title: Disk activity
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "{{device}} busy"
+                      expr: 100 * rate(node_disk_io_time_seconds_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: percent
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, max],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-8:
+      kind: Panel
+      spec:
+        id: 8
+        title: Free disk space
+        description: The Alloy data volume shares the VM root disk with the OSM files. The line shows the lowest available space in each interval.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Minimum available"
+                      expr: min_over_time(node_filesystem_avail_bytes{job="integrations/unix",instance="urbanist-vm"}[$__interval])
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Capacity"
+                      expr: node_filesystem_size_bytes{job="integrations/unix",instance="urbanist-vm"}
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: bytes
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, min],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-9:
+      kind: Panel
+      spec:
+        id: 9
+        title: Network traffic
+        description: Physical and virtual Ethernet uplinks. Container bridges and tunnels are excluded.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "{{device}} inbound"
+                      expr: 8 * rate(node_network_receive_bytes_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "{{device}} outbound"
+                      expr: 8 * rate(node_network_transmit_bytes_total{job="integrations/unix",instance="urbanist-vm"}[$__rate_interval])
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: bps
+                min: 0
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, max],
+                }
+              tooltip: { mode: multi, sort: desc }
+    panel-10:
+      kind: Panel
+      spec:
+        id: 10
+        title: Metric collection
+        description: One means all sampled checks succeeded. Zero indicates at least one failure. Gaps indicate missing samples.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queryOptions: { interval: 15s }
+            transformations: []
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "Scrape"
+                      expr: min_over_time(up{job="integrations/unix",instance="urbanist-vm"}[$__interval])
+              - kind: PanelQuery
+                spec:
+                  refId: B
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource: { name: grafanacloud-prom }
+                    spec:
+                      range: true
+                      instant: false
+                      interval: 15s
+                      legendFormat: "{{collector}}"
+                      expr: min_over_time(node_scrape_collector_success{job="integrations/unix",instance="urbanist-vm"}[$__interval])
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.2.0-29316898481
+          spec:
+            fieldConfig:
+              defaults:
+                unit: short
+                min: 0
+                max: 1
+                color: { mode: palette-classic }
+                custom: { fillOpacity: 8, lineWidth: 2, showPoints: never, spanNulls: false }
+              overrides: []
+            options:
+              legend:
+                {
+                  showLegend: true,
+                  placement: bottom,
+                  displayMode: table,
+                  calcs: [lastNotNull, min],
+                }
+              tooltip: { mode: multi, sort: desc }
+  layout:
+    kind: GridLayout
+    spec:
+      items:
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-1 },
+              x: 0,
+              y: 0,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-2 },
+              x: 12,
+              y: 0,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-3 },
+              x: 0,
+              y: 10,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-4 },
+              x: 12,
+              y: 10,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-5 },
+              x: 0,
+              y: 20,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-6 },
+              x: 12,
+              y: 20,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-7 },
+              x: 0,
+              y: 30,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-8 },
+              x: 12,
+              y: 30,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-9 },
+              x: 0,
+              y: 40,
+              width: 12,
+              height: 10,
+            }
+        - kind: GridLayoutItem
+          spec:
+            {
+              element: { kind: ElementReference, name: panel-10 },
+              x: 12,
+              y: 40,
+              width: 12,
+              height: 10,
+            }

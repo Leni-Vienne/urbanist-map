@@ -29,6 +29,23 @@ test("health checks report database readiness without logging requests", async (
   expect(error).not.toHaveBeenCalled();
 });
 
+test("request logs count visitors without storing client addresses or raw headers", async () => {
+  const warn = spyOn(logger, "warn").mockImplementation(() => undefined);
+  for (const ip of ["192.0.2.1", "192.0.2.1", "192.0.2.2"]) {
+    const response = await app.request("/api/missing?code=private-code", {
+      headers: { "CF-Connecting-IP": ip, "User-Agent": "private-agent" },
+    });
+    expect(response.status).toBe(404);
+  }
+  const records = warn.mock.calls.map(([record]) => record);
+  expect(records).toHaveLength(3);
+  expect(JSON.stringify(records)).not.toMatch(/192\.0\.2\.|private-code|private-agent/);
+  const [first, same, other] = records.map((entry) => (entry as { visitorId: string }).visitorId);
+  expect(first).toMatch(/^[\w-]{22}$/);
+  expect(same).toBe(first);
+  expect(other).not.toBe(first);
+});
+
 test("the mounted tile and image routes apply their respective security headers", async () => {
   const tile = await app.request("/api/tiles/projects/0/0/0");
   expect(tile.status).toBe(204);

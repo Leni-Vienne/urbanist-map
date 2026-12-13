@@ -19,14 +19,14 @@ jobs:
       (github.ref == 'refs/heads/preview' && (inputs.target == 'api' || inputs.target == 'check'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: ${{ (inputs.target == 'logging' || inputs.target == 'caddy') && 'deploy-infra' || format('deploy-{0}', github.ref_name) }}
+    environment: ${{ (inputs.target == 'alloy' || inputs.target == 'caddy') && 'deploy-infra' || format('deploy-{0}', github.ref_name) }}
     steps:
       - uses: actions/download-artifact@v8
         if: inputs.target == 'api'
         with:
           name: backend
       - uses: actions/checkout@v6
-        if: inputs.target == 'logging' || inputs.target == 'caddy'
+        if: inputs.target == 'alloy' || inputs.target == 'caddy'
         with:
           persist-credentials: false
 
@@ -43,8 +43,14 @@ jobs:
           HOST: ${{ vars.URBANIST_VM_IP }}
           HOST_KEY: ${{ vars.URBANIST_VM_HOST_KEY }}
           DEPLOY_KEY: ${{ secrets.URBANIST_DEPLOY_KEY }}
+          GCLOUD_HOSTED_LOGS_URL: ${{ vars.GCLOUD_HOSTED_LOGS_URL }}
+          GCLOUD_HOSTED_LOGS_ID: ${{ vars.GCLOUD_HOSTED_LOGS_ID }}
+          GCLOUD_HOSTED_METRICS_URL: ${{ vars.GCLOUD_HOSTED_METRICS_URL }}
+          GCLOUD_HOSTED_METRICS_ID: ${{ vars.GCLOUD_HOSTED_METRICS_ID }}
+          GCLOUD_RW_API_KEY: ${{ inputs.target == 'alloy' && secrets.GCLOUD_RW_API_KEY || '' }}
         run: |
           umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/key" "$RUNNER_TEMP/alloy.env"' EXIT
           printf '%s\n' "${DEPLOY_KEY:?Missing GitHub environment secret URBANIST_DEPLOY_KEY}" > "$RUNNER_TEMP/key"
           printf '[%s]:54722 %s\n' "${HOST:?}" "${HOST_KEY:?}" > "$RUNNER_TEMP/known_hosts"
           send_file() {
@@ -53,15 +59,31 @@ jobs:
             cat "$1"
           }
 
+          if [[ "$TARGET" == alloy ]]; then
+            for name in GCLOUD_HOSTED_LOGS_URL GCLOUD_HOSTED_LOGS_ID \
+                        GCLOUD_HOSTED_METRICS_URL GCLOUD_HOSTED_METRICS_ID GCLOUD_RW_API_KEY; do
+              value=${!name}
+              if [[ -z "$value" || "$value" == *"'"* || "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+                echo "Missing or invalid $name in deploy-infra" >&2
+                exit 1
+              fi
+              printf "%s='%s'\n" "$name" "$value"
+            done > "$RUNNER_TEMP/alloy.env"
+          fi
+
           account="um-$GITHUB_REF_NAME"
-          if [[ "$TARGET" == logging || "$TARGET" == caddy ]]; then account=um-infra; fi
+          if [[ "$TARGET" == alloy || "$TARGET" == caddy ]]; then account=um-infra; fi
           echo "[$(date -Iseconds)] Sending $TARGET to $account"
           {
             echo "$TARGET"
             case "$TARGET" in
               api) cut -d' ' -f1 schema.sha256; send_file server.bundle.js ;;
               caddy) send_file Caddyfile.host ;;
-              logging) send_file docker-compose.logging.yml; send_file alloy-config.alloy ;;
+              alloy)
+                send_file docker-compose.logging.yml
+                send_file alloy-config.alloy
+                send_file "$RUNNER_TEMP/alloy.env"
+                ;;
               check) ;;
               *) exit 1 ;;
             esac

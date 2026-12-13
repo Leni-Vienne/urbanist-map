@@ -74,3 +74,63 @@ loki.source.journal "osm_manager" {
   labels     = { job = "systemd-journal", service = "osm-update" }
   forward_to = [loki.write.default.receiver]
 }
+
+prometheus.exporter.unix "vm" {
+  set_collectors = ["cpu", "diskstats", "filesystem", "meminfo", "netdev", "pressure"]
+
+  disk {
+    device_include = "^(sd[a-z]+|vd[a-z]+|nvme[0-9]+n[0-9]+)$"
+  }
+
+  netdev {
+    device_include = "^(en|eth).*"
+  }
+}
+
+prometheus.scrape "vm" {
+  targets         = prometheus.exporter.unix.vm.targets
+  scrape_interval = "15s"
+  forward_to      = [prometheus.relabel.vm.receiver]
+}
+
+prometheus.relabel "vm" {
+  forward_to = [prometheus.remote_write.cloud.receiver]
+
+  // The Alloy volume shares the VM root filesystem with the OSM data. Measure it once.
+  rule {
+    source_labels = ["mountpoint"]
+    regex         = "(/var/lib/alloy/data)?"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["mode"]
+    regex         = "(idle|iowait)?"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__name__"]
+    regex = "up|node_scrape_collector_success|node_cpu_seconds_total|" +
+            "node_memory_(MemTotal|MemAvailable|Cached|SwapTotal|SwapFree)_bytes|" +
+            "node_pressure_(cpu|io|memory)_(waiting|stalled)_seconds_total|" +
+            "node_filesystem_(avail|size)_bytes|node_network_(receive|transmit)_bytes_total|" +
+            "node_disk_(read_bytes|written_bytes|reads_completed|writes_completed|read_time_seconds|write_time_seconds|io_time_seconds)_total"
+    action = "keep"
+  }
+
+  rule {
+    target_label = "instance"
+    replacement  = "urbanist-vm"
+  }
+}
+
+prometheus.remote_write "cloud" {
+  endpoint {
+    url = sys.env("GCLOUD_HOSTED_METRICS_URL")
+    basic_auth {
+      username = sys.env("GCLOUD_HOSTED_METRICS_ID")
+      password = sys.env("GCLOUD_RW_API_KEY")
+    }
+  }
+}

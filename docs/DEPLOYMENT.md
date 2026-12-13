@@ -22,12 +22,19 @@ The `deploy-production` and `deploy-preview` GitHub environments have separate `
 | R2 bucket        | `construction-map-uploads`   | `construction-map-preview-uploads` |
 | CF Pages project | `construction-map`           | `construction-map-preview`         |
 
+Preview has its own database and bucket, but publishing there edits live OpenStreetMap. Check `osmSandbox` in `/api/check-session` before testing writes.
+
 ## Logging
 
-Rotate Grafana credentials in `/opt/urbanist-logging/.env.logging` on the VM, then run [Deploy logging](../.github/workflows/deploy-logging.yml) on `production`.
+Before the first Alloy release, install the updated SSH entry point on the VM. The old version rejects the `alloy` command. The new one ignores `.env.logging`.
 
-Both APIs log client IPs to the host journal. Its retention limits apply across services,
-so Docker's per-container rotation settings no longer bound request log retention.
+In the GitHub `deploy-infra` environment, set `GCLOUD_HOSTED_LOGS_URL`, `GCLOUD_HOSTED_LOGS_ID`, `GCLOUD_HOSTED_METRICS_URL` and `GCLOUD_HOSTED_METRICS_ID` as variables. Use the Prometheus remote write URL ending in `/api/prom/push` and its own instance ID. Store `GCLOUD_RW_API_KEY` as a secret with both log and metric write permissions.
+
+After changing any value, run [Deploy logging](../.github/workflows/deploy-logging.yml) on `production`. Docker restarts keep the container's existing configuration.
+
+Import [Urbanist VM](../grafana-vm.yml) and [OSM daily updates](../grafana-osm.yml) separately in Grafana. The logging workflow does not publish dashboards. If the OSM data moves to another filesystem, change the disk space collector filter, which currently measures the filesystem backing the Alloy volume.
+
+The host journal shares its retention limits across services. Docker's per-container rotation settings do not bound API log retention.
 
 The [Caddy workflow](../.github/workflows/deploy-caddy.yml) manages both APIs from `production`.
 If `/api/health` changes, update both the [VM readiness check](../scripts/urbanist-release.sh) and Grafana’s `Urbanist production API` synthetic check.
