@@ -1,11 +1,6 @@
 # Environment-agnostic Docker Compose for both production and preview
 # Use with: docker compose --env-file .env.prod up -d
 # Or with: docker compose --env-file .env.preview up -d
-#
-# Every service caps its json-file log. Without this Docker keeps the whole log for the container's
-# lifetime, so request lines (which contain IP addresses) would outlive the retention promised in
-# the privacy policy. Grafana Cloud Loki is the durable store, so what sits on disk here only has to
-# cover local debugging.
 
 services:
   postgres:
@@ -32,7 +27,9 @@ services:
       - "max_parallel_workers_per_gather=0"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d ${POSTGRES_DB:-construction_map}"]
-      interval: 10s
+      start_period: 30s
+      start_interval: 2s
+      interval: 60s
       timeout: 5s
       retries: 5
     logging:
@@ -57,8 +54,6 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       COOKIE_SECRET: ${COOKIE_SECRET}
       CORS_ORIGIN: "${CORS_ORIGIN}"
-      VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
       VITE_API_BASE_URL: ${VITE_API_BASE_URL}
       OSM_CLIENT_ID: ${OSM_CLIENT_ID}
       OSM_CLIENT_SECRET: ${OSM_CLIENT_SECRET}
@@ -72,9 +67,7 @@ services:
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY}
       R2_BUCKET_NAME: ${R2_BUCKET_NAME}
       R2_PUBLIC_URL: ${R2_PUBLIC_URL}
-      ALERT_EMAIL: ${ALERT_EMAIL}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL}
-      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
     user: bun
     volumes:
@@ -92,12 +85,6 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-3000}:3000"
     networks:
       - app-network
-    healthcheck:
-      test: ["CMD", "sh", "-c", "nc -z localhost 3000"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
     # The VM-wide Alloy instance reads backend logs from the system journal.
     logging:
       driver: journald

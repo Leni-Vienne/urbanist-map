@@ -1,0 +1,25 @@
+name: Deploy Caddy configuration
+
+on:
+  push:
+    branches: [production]
+    paths:
+      - Caddyfile.host
+      - .github/workflows/deploy-caddy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: deploy-caddy
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/production'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy-vm.yml
+    with:
+      target: caddy

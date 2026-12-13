@@ -1,251 +1,162 @@
-# Deploys frontend to Cloudflare Pages and backend to Docker Compose on the
-# self-hosted runner. Production stack lives in /opt/construction-map-prod,
-# preview stack in /opt/construction-map-preview (separate DBs, ports, R2
-# buckets). See docs/DEPLOYMENT.md for the stack-by-stack reference table.
-
-name: Deploy and Migrate Split
+name: Deploy application
 
 on:
   push:
-    branches: ["preview", "production"]
-    paths-ignore:
-      - .github/workflows/deploy-logging.yml
-      - docker-compose.logging.yml
-      - alloy-config.alloy
-      - grafana.yml
-      - grafana-osm.yml
+    branches: [preview, production]
+    paths:
+      - front/**
+      - functions/**
+      - back/**
+      - shared/**
+      - package.json
+      - bun.lock
+      - tsconfig.json
+      - .github/workflows/deploy-and-migrate.yml
   workflow_dispatch:
+    inputs:
+      target:
+        description: Components to redeploy, or check VM access without a release
+        type: choice
+        options: [both, frontend, backend, check]
+        default: both
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
+
+concurrency: deploy-app-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  deploy-and-migrate:
-    # Runner must be hardcoded - environment vars aren't available at runs-on evaluation time
-    runs-on:
-      - self-hosted
-      - home-github-runner
-    environment: ${{ github.ref == 'refs/heads/production' && 'production' || 'preview' }}
+  check:
+    if: inputs.target == 'check'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy-vm.yml
+    with:
+      target: check
 
+  build:
+    if: inputs.target != 'check' && (github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/production')
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name }}
+    outputs:
+      frontend: ${{ steps.changes.outputs.frontend }}
+      backend: ${{ steps.changes.outputs.backend }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-        # needed for wrangler deploy (cloudflare)
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
+      - uses: actions/checkout@v6
         with:
-          node-version: "24"
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install
-
-      - name: Set environment variables
+      - name: Select components since the last successful push
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
         run: |
-          if [ "$GITHUB_REF" = "refs/heads/production" ]; then
-            echo "PROJECT_NAME=construction-map"
-            echo "DEPLOY_TARGET=production"
-            echo "DEPLOY_DIR=/opt/construction-map-prod"
-            echo "DB_PORT=5432"
-            echo "DB_NAME=construction_map"
-          else
-            echo "PROJECT_NAME=construction-map-preview"
-            echo "DEPLOY_TARGET=preview"
-            echo "DEPLOY_DIR=/opt/construction-map-preview"
-            echo "DB_PORT=5433"
-            echo "DB_NAME=construction_map_preview"
-          fi >> "$GITHUB_ENV"
+          frontend=true
+          backend=true
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # A failed or superseded run may have changed the other component.
+            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-and-migrate.yml/runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+            if [[ -n "$base" ]] && git merge-base --is-ancestor "$base" HEAD; then
+              # Include reverts of a failed deployment even when the net diff is empty.
+              common=(shared package.json bun.lock tsconfig.json .github/workflows/deploy-and-migrate.yml)
+              if [[ -z $(git log -1 --format=%H "$base..HEAD" -- front functions "${common[@]}") ]]; then frontend=false; fi
+              if [[ -z $(git log -1 --format=%H "$base..HEAD" -- back "${common[@]}") ]]; then backend=false; fi
+            fi
+          elif [[ "$TARGET" == frontend ]]; then
+            backend=false
+          elif [[ "$TARGET" == backend ]]; then
+            frontend=false
+          fi
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+        env:
+          HUSKY: "0"
+      - run: bun run typecheck
+      - run: bun --no-env-file test
 
       - name: Build frontend
+        if: steps.changes.outputs.frontend == 'true'
         run: bun run build-front
         env:
           VITE_R2_PUBLIC_URL: ${{ vars.VITE_R2_PUBLIC_URL }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
+      - uses: actions/upload-artifact@v7
+        if: steps.changes.outputs.frontend == 'true'
+        with:
+          name: frontend
+          path: front/dist/
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Build backend bundle
-        run: bun run build-back
-        env:
-          NODE_ENV: production
-
-      - name: Verify backend release
+      - name: Build and verify backend
+        if: steps.changes.outputs.backend == 'true'
         env:
           NODE_ENV: production
         run: |
-          echo "[$(date -Iseconds)] Checking backend bundle and configuration files"
+          echo "[$(date -Iseconds)] Building API"
+          bun run build-back
           test -s server.bundle.js
-          test -s docker-compose.yml
-          echo "[$(date -Iseconds)] Bundling tile tests for an isolated runtime check"
-          tile_test_dir="$(mktemp -d "$RUNNER_TEMP/urbanist-tiles.XXXXXX")"
-          bun --no-env-file build back/src/routes/tiles.test.ts --target=bun --outfile "$tile_test_dir/tiles.test.js"
-          echo "[$(date -Iseconds)] Checking uncached tile query execution"
-          cd "$tile_test_dir"
-          bun --no-env-file test tiles.test.js
+          echo "[$(date -Iseconds)] Testing bundled tile routes outside the checkout"
+          test_dir=$(mktemp -d)
+          bun --no-env-file build back/src/routes/tiles.test.ts --target=bun --outfile "$test_dir/tiles.test.js"
+          (cd "$test_dir" && bun --no-env-file test tiles.test.js)
+          migrations=(back/drizzle/*/migration.sql)
+          sha256sum "${migrations[-1]}" > schema.sha256
+      - uses: actions/upload-artifact@v7
+        if: steps.changes.outputs.backend == 'true'
+        with:
+          name: backend
+          path: |
+            server.bundle.js
+            schema.sha256
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Run database migrations
-        run: |
-          # Only the genuine "database not up yet" case (fresh host, Postgres container not
-          # started until a later step) should be tolerated. A reachable DB that fails to
-          # migrate is a real error and must fail the deploy, not be swallowed.
-          if command -v pg_isready >/dev/null 2>&1 && pg_isready -h localhost -p "$DB_PORT" >/dev/null 2>&1; then
-            DB_UP=1
-          elif timeout 3 bash -c "cat < /dev/null > /dev/tcp/localhost/$DB_PORT" >/dev/null 2>&1; then
-            DB_UP=1
-          else
-            DB_UP=0
-          fi
+  backend:
+    needs: build
+    if: needs.build.outputs.backend == 'true'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy-vm.yml
+    with:
+      target: api
 
-          if [ "$DB_UP" = "1" ]; then
-            echo "Database reachable on localhost:$DB_PORT — running migrations"
-            # Auth schema cutovers cannot run while the previous backend serves requests.
-            if [ -f "$DEPLOY_DIR/docker-compose.yml" ]; then
-              sudo docker compose --env-file "$DEPLOY_DIR/.env" -f "$DEPLOY_DIR/docker-compose.yml" stop backend
-            fi
-            bun run db:migrate
-          else
-            echo "⚠️ Database not reachable on localhost:$DB_PORT — skipping migration (fresh deployment)"
-          fi
-        env:
-          DATABASE_URL: postgres://postgres:${{ secrets.POSTGRES_PASSWORD }}@localhost:${{ env.DB_PORT }}/${{ env.DB_NAME }}
-
-      - name: Deploy frontend to Cloudflare Pages
-        id: deploy-frontend
-        uses: cloudflare/wrangler-action@v4
+  frontend:
+    needs: [build, backend]
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.build.outputs.frontend == 'true' &&
+      (needs.backend.result == 'success' || needs.build.outputs.backend == 'false')
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend
+          path: front/dist
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CF_API_TOKEN }}
           accountId: ${{ secrets.CF_ACCOUNT_ID }}
-          command: pages deploy front/dist --project-name=${{ env.PROJECT_NAME }} --branch=production --commit-dirty=true
-
-      - name: Cleanup old Cloudflare Pages deployments
-        run: |
-          # Keep only the 5 most recent deployments, delete the rest
-          DEPLOYMENTS=$(curl -s -X GET \
-            "https://api.cloudflare.com/client/v4/accounts/${{ secrets.CF_ACCOUNT_ID }}/pages/projects/${{ env.PROJECT_NAME }}/deployments" \
-            -H "Authorization: Bearer ${{ secrets.CF_API_TOKEN }}" \
-            -H "Content-Type: application/json")
-
-          # Extract deployment IDs, skip the first 5 (most recent), delete the rest
-          echo "$DEPLOYMENTS" | jq -r '.result[5:] | .[].id' | while read -r DEPLOYMENT_ID; do
-            if [ -n "$DEPLOYMENT_ID" ]; then
-              echo "Deleting old deployment: $DEPLOYMENT_ID"
-              curl -s -X DELETE \
-                "https://api.cloudflare.com/client/v4/accounts/${{ secrets.CF_ACCOUNT_ID }}/pages/projects/${{ env.PROJECT_NAME }}/deployments/$DEPLOYMENT_ID?force=true" \
-                -H "Authorization: Bearer ${{ secrets.CF_API_TOKEN }}" \
-                -H "Content-Type: application/json"
-            fi
-          done
-          echo "Old deployments cleanup complete"
-
-      - name: Deploy backend with docker compose
-        env:
-          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          COOKIE_SECRET: ${{ secrets.COOKIE_SECRET }}
-          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
-          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
-          R2_PUBLIC_URL: ${{ vars.VITE_R2_PUBLIC_URL }}
-          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          OSM_CLIENT_ID: ${{ secrets.OSM_CLIENT_ID }}
-          OSM_CLIENT_SECRET: ${{ secrets.OSM_CLIENT_SECRET }}
-          CORS_ORIGIN: ${{ vars.CORS_ORIGIN }}
-          FRONTEND_URL: ${{ vars.FRONTEND_URL }}
-          SES_REGION: ${{ vars.SES_REGION }}
-          FROM_EMAIL: ${{ vars.FROM_EMAIL }}
-          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
-          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-
-        run: |
-          # Determine environment-specific values
-          if [ "$DEPLOY_TARGET" = "production" ]; then
-            COMPOSE_PROJECT_NAME="construction-map-prod"
-            BACKEND_PORT="3000"
-          else
-            COMPOSE_PROJECT_NAME="construction-map-preview"
-            BACKEND_PORT="3001"
-          fi
-
-          DATABASE_URL="postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/${DB_NAME}"
-          compose=(sudo docker compose --env-file "$DEPLOY_DIR/.env" -f "$DEPLOY_DIR/docker-compose.yml")
-
-          # Conditionally install Caddy if reverse proxy is enabled
-          if [ "${{ vars.INCLUDE_REVERSE_PROXY }}" = "true" ]; then
-            if ! command -v caddy &> /dev/null; then
-              echo "Installing Caddy..."
-              sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl
-              curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-              curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
-              sudo apt update
-              sudo apt install -y caddy
-              sudo systemctl enable caddy
-            fi
-          fi
-
-          # Create deployment directory and stop existing containers
-          sudo mkdir -p "$DEPLOY_DIR"
-          if [ -f "$DEPLOY_DIR/docker-compose.yml" ]; then
-            "${compose[@]}" down
-          fi
-
-          # Copy new files directly (runner is the deployment host)
-          sudo cp -T ./server.bundle.js "$DEPLOY_DIR/server.bundle.js"
-
-          # Ensure uploads bind-mount target exists and is owned by the container's bun user (UID 1000).
-          sudo install -d -o 1000 -g 1000 "$DEPLOY_DIR/uploads"
-
-          # Create .env file from GitHub secrets/vars with environment-specific values
-          sudo tee "$DEPLOY_DIR/.env" > /dev/null <<EOF
-          COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}
-          POSTGRES_DB=${DB_NAME}
-          POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-          DATABASE_URL=${DATABASE_URL}
-          DB_PORT=${DB_PORT}
-          BACKEND_PORT=${BACKEND_PORT}
-          COOKIE_SECRET=${COOKIE_SECRET}
-          CORS_ORIGIN=${CORS_ORIGIN}
-          VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}
-          GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
-          VITE_API_BASE_URL=${VITE_API_BASE_URL}
-          OSM_CLIENT_ID=${OSM_CLIENT_ID}
-          OSM_CLIENT_SECRET=${OSM_CLIENT_SECRET}
-          FRONTEND_URL=${FRONTEND_URL}
-          PORT=3000
-          ALERT_EMAIL=${ALERT_EMAIL}
-          SMTP_USERNAME=${SMTP_USERNAME}
-          SMTP_PASSWORD=${SMTP_PASSWORD}
-          SES_REGION=${SES_REGION}
-          FROM_EMAIL=${FROM_EMAIL}
-          R2_ENDPOINT=${R2_ENDPOINT}
-          R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID}
-          R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY}
-          R2_BUCKET_NAME=${R2_BUCKET_NAME}
-          R2_PUBLIC_URL=${R2_PUBLIC_URL}
-          TURNSTILE_SECRET_KEY=${TURNSTILE_SECRET_KEY}
-          DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL}
-          EOF
-
-          # Start services
-          sudo cp -T ./docker-compose.yml "$DEPLOY_DIR/docker-compose.yml"
-          "${compose[@]}" up -d
-
-          # Show status
-          "${compose[@]}" ps
-
-          # Conditionally deploy Caddyfile and reload if reverse proxy is enabled
-          if [ "${{ vars.INCLUDE_REVERSE_PROXY }}" = "true" ]; then
-            sudo cp ./Caddyfile.host /etc/caddy/Caddyfile
-            sudo systemctl reload caddy
-            echo "Caddy configuration deployed and reloaded"
-          fi
+          command: pages deploy front/dist --project-name=${{ github.ref_name == 'production' && 'construction-map' || 'construction-map-preview' }} --branch=production --commit-dirty=true

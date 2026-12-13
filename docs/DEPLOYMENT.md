@@ -1,6 +1,12 @@
 # Deployment
 
-Two Docker Compose stacks (production and preview) run side-by-side on a single server, with separate Postgres DBs and ports. A host-level Caddy fronts both. The same machine also hosts the GitHub Actions self-hosted runner (`home-github-runner`), so the deploy step just copies files into place locally rather than over SSH.
+[Deploy application](../.github/workflows/deploy-and-migrate.yml) builds on GitHub and replaces only the API container on the VM. Apply pending migrations yourself before deploying the API. A mismatch with the latest migration stops the release. PostgreSQL configuration changes require separate maintenance.
+
+Backend releases send only the bundle and the migration checksum. Update the VM's root-only `.env` and `docker-compose.yml` in the relevant deploy directory before redeploying with **Run workflow → backend**. Changing GitHub secrets alone won't update the running API. If readiness fails, revert the change and push again.
+
+**Deploy application → Run workflow → check** tests the selected branch without replacing the API. The [reusable workflow](../.github/workflows/deploy-vm.yml) filename, branch and environment are part of the Tailscale identity. Keep the root-owned [SSH entry point](../scripts/urbanist-release.sh) at `/usr/local/sbin/urbanist-release` in sync manually. CI cannot replace it.
+
+The `deploy-production` and `deploy-preview` GitHub environments have separate `URBANIST_DEPLOY_KEY` secrets and `TS_CLIENT_ID` variables. Only `deploy-infra` can change Caddy or Alloy, and it requires owner approval. If the VM changes, update the pinned `URBANIST_VM_HOST_KEY`, `URBANIST_VM_IP` and the Tailscale grant for `tag:urbanist-ci`.
 
 ## Stacks
 
@@ -18,14 +24,12 @@ Two Docker Compose stacks (production and preview) run side-by-side on a single 
 
 ## Logging
 
-After rotating `GCLOUD_HOSTED_LOGS_URL`, `GCLOUD_HOSTED_LOGS_ID` or the `GCLOUD_RW_API_KEY`
-secret in the production GitHub environment, run [Deploy logging](../.github/workflows/deploy-logging.yml)
-on `production`. Application deploys leave the shared collector for both APIs untouched.
+Rotate Grafana credentials in `/opt/urbanist-logging/.env.logging` on the VM, then run [Deploy logging](../.github/workflows/deploy-logging.yml) on `production`.
 
 Both APIs log client IPs to the host journal. Its retention limits apply across services,
 so Docker's per-container rotation settings no longer bound request log retention.
 
-`INCLUDE_REVERSE_PROXY=true` (per-environment GitHub variable) makes [.github/workflows/deploy-and-migrate.yml](../.github/workflows/deploy-and-migrate.yml) install Caddy if missing and overwrite `/etc/caddy/Caddyfile` from [Caddyfile.host](../Caddyfile.host) on each deploy. Set it to `false` if a different reverse proxy fronts the box.
+The [Caddy workflow](../.github/workflows/deploy-caddy.yml) manages both APIs from `production`. Keep Caddy's health checks until the Grafana alert that relies on their logs has been replaced.
 
 ## Local dev against a deployed database
 

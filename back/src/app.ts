@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
@@ -5,6 +6,7 @@ import { trpcServer } from "@hono/trpc-server";
 import { secureHeaders } from "hono/secure-headers";
 import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./routes";
+import { db } from "./database";
 import { tilesApp } from "./routes/tiles";
 import { devApp } from "./routes/dev";
 import { seoApp } from "./routes/seo";
@@ -43,12 +45,15 @@ app.use("*", (c: Context<AppEnv, string>, next) => {
   return applySecureHeaders(c, next);
 });
 
-// Keep health checks outside request logging; they have their own heartbeat log.
-app.get("/api/health", (c) => {
+// Grafana alerts on missing successful heartbeats. Keep failures out of the request logger.
+app.get("/api/health", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    await db.execute(sql`SELECT 1`);
+  } catch {
+    return c.json({ status: "unavailable" }, 503);
+  }
   const timestamp = new Date().toISOString();
-
-  // Log health check at info level for Grafana heartbeat monitoring
-  // Caddy polls every 30s - these logs are used to detect service downtime
   logger.info(
     {
       method: "GET",

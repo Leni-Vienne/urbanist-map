@@ -1,0 +1,70 @@
+name: Deploy to VM
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+jobs:
+  release:
+    if: >-
+      github.ref == 'refs/heads/production' ||
+      (github.ref == 'refs/heads/preview' && (inputs.target == 'api' || inputs.target == 'check'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ (inputs.target == 'logging' || inputs.target == 'caddy') && 'deploy-infra' || format('deploy-{0}', github.ref_name) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        if: inputs.target == 'api'
+        with:
+          name: backend
+      - uses: actions/checkout@v6
+        if: inputs.target == 'logging' || inputs.target == 'caddy'
+        with:
+          persist-credentials: false
+
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: api.tailscale.com/${{ vars.TS_CLIENT_ID }}
+          tags: tag:urbanist-ci
+
+      - name: Send release to the restricted VM account
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          HOST: ${{ vars.URBANIST_VM_IP }}
+          HOST_KEY: ${{ vars.URBANIST_VM_HOST_KEY }}
+          DEPLOY_KEY: ${{ secrets.URBANIST_DEPLOY_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "${DEPLOY_KEY:?}" > "$RUNNER_TEMP/key"
+          printf '[%s]:54722 %s\n' "${HOST:?}" "${HOST_KEY:?}" > "$RUNNER_TEMP/known_hosts"
+          send_file() {
+            test -s "$1"
+            printf '%s %s\n' "$(stat -c %s "$1")" "$(sha256sum "$1" | cut -d' ' -f1)"
+            cat "$1"
+          }
+
+          account="um-$GITHUB_REF_NAME"
+          if [[ "$TARGET" == logging || "$TARGET" == caddy ]]; then account=um-infra; fi
+          echo "[$(date -Iseconds)] Sending $TARGET to $account"
+          {
+            echo "$TARGET"
+            case "$TARGET" in
+              api) cut -d' ' -f1 schema.sha256; send_file server.bundle.js ;;
+              caddy) send_file Caddyfile.host ;;
+              logging) send_file docker-compose.logging.yml; send_file alloy-config.alloy ;;
+              check) ;;
+              *) exit 1 ;;
+            esac
+          } | ssh -T -p 54722 -i "$RUNNER_TEMP/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "$account@$HOST"

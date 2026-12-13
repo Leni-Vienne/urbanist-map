@@ -3,8 +3,10 @@
 
 # Production API
 api.urbanistmap.org {
-    reverse_proxy localhost:3000 {
+    # Keep Grafana's heartbeat through short API replacements without ejecting the only upstream.
+    reverse_proxy 127.0.0.1:3000 {
         health_uri /api/health
+        health_fails 3
         health_interval 30s
         health_timeout 10s
     }
@@ -33,8 +35,9 @@ api.urbanistmap.org {
 
 # Preview API
 preview-api.urbanistmap.org {
-    reverse_proxy localhost:3001 {
+    reverse_proxy 127.0.0.1:3001 {
         health_uri /api/health
+        health_fails 3
         health_interval 30s
         health_timeout 10s
     }

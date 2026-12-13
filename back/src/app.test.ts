@@ -1,9 +1,34 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 
 process.env.DATABASE_URL ??= "postgres://test:test@localhost:1/test";
 process.env.CORS_ORIGIN ??= "http://localhost";
 process.env.COOKIE_SECRET ??= "http-app-test-secret-at-least-32-characters";
 const { default: app } = await import("./app");
+const { db } = await import("./database");
+const { logger } = await import("./services/logger");
+
+afterEach(() => mock.restore());
+
+test("only a database-ready API emits the Grafana heartbeat", async () => {
+  const query = spyOn(db, "execute")
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error("offline"));
+  const info = spyOn(logger, "info").mockImplementation(() => undefined);
+  const ready = await app.request("/api/health");
+  expect(ready.status).toBe(200);
+  expect(await ready.json()).toMatchObject({ status: "ok" });
+  expect(ready.headers.get("cache-control")).toBe("no-store");
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({ path: "/api/health", status: 200 }),
+    "Health check",
+  );
+
+  const unavailable = await app.request("/api/health");
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.headers.get("cache-control")).toBe("no-store");
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(info).toHaveBeenCalledTimes(1);
+});
 
 test("the mounted tile and image routes apply their respective security headers", async () => {
   const tile = await app.request("/api/tiles/projects/0/0/0");
