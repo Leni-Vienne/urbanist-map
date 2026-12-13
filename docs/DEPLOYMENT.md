@@ -12,17 +12,18 @@ Two Docker Compose stacks (production and preview) run side-by-side on a single 
 | DB name          | `construction_map`           | `construction_map_preview`         |
 | Backend port     | 3000                         | 3001                               |
 | Postgres port    | 5432                         | 5433                               |
-| Alloy port       | 12345                        | 12346                              |
 | Hostname         | `api.urbanistmap.org`        | `preview-api.urbanistmap.org`      |
 | R2 bucket        | `construction-map-uploads`   | `construction-map-preview-uploads` |
 | CF Pages project | `construction-map`           | `construction-map-preview`         |
-| `JOURNAL_UNIT`   | `osm-update.service`         | empty                              |
 
-Both stacks mount the host journal read-only, so `JOURNAL_UNIT` is what keeps the daily OSM refresh
-from being ingested twice under identical stream labels. Query it in Loki with
-`{service="osm-update"}`; leaving the variable set on both stacks would double the ingest and give
-no label to tell the copies apart. Setting it to a unit that logs continuously would ship that unit's
-full output, so keep it on the once-a-day timer.
+## Logging
+
+After rotating `GCLOUD_HOSTED_LOGS_URL`, `GCLOUD_HOSTED_LOGS_ID` or the `GCLOUD_RW_API_KEY`
+secret in the production GitHub environment, run [Deploy logging](../.github/workflows/deploy-logging.yml)
+on `production`. Application deploys leave the shared collector for both APIs untouched.
+
+Both APIs log client IPs to the host journal. Its retention limits apply across services,
+so Docker's per-container rotation settings no longer bound request log retention.
 
 `INCLUDE_REVERSE_PROXY=true` (per-environment GitHub variable) makes [.github/workflows/deploy-and-migrate.yml](../.github/workflows/deploy-and-migrate.yml) install Caddy if missing and overwrite `/etc/caddy/Caddyfile` from [Caddyfile.host](../Caddyfile.host) on each deploy. Set it to `false` if a different reverse proxy fronts the box.
 

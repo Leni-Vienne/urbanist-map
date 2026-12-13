@@ -8,7 +8,7 @@ spec:
   cursorSync: "Off"
   description:
     Daily OSM updates from structured logfmt script events and systemd journal messages. Requires the grafanacloud-logs
-    Loki data source and JOURNAL_UNIT=osm-update.service on one Alloy stack. Charts show history across the selected time range, connecting reported samples with visible markers. They do not join events into runs. See docs/GRAFANA_OSM.md for setup and limitations.
+    Loki data source and the shared Alloy collector on the host running osm-update.service. Charts show history across the selected time range, connecting reported samples with visible markers. They do not join events into runs. See docs/GRAFANA_OSM.md for setup and limitations.
   editable: true
   elements:
     panel-4:

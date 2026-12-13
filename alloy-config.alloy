@@ -1,34 +1,26 @@
-// Grafana Alloy configuration for log shipping
-// This captures Docker container logs and pushes them to Grafana Loki
-
-discovery.docker "containers" {
-  host = "unix:///var/run/docker.sock"
-  
-  // Scrape backend container logs (matches both prod and preview environments)
-  filter {
-    name   = "name"
-    values = [env("COMPOSE_PROJECT_NAME") + "-backend"]
-  }
+loki.source.journal "production" {
+  matches    = "CONTAINER_NAME=construction-map-prod-backend"
+  labels     = { container = "/construction-map-prod-backend", service = "backend" }
+  forward_to = [loki.process.json.receiver]
 }
 
-loki.source.docker "backend_logs" {
-  host             = "unix:///var/run/docker.sock"
-  targets          = discovery.docker.containers.targets
-  forward_to       = [loki.process.json.receiver]
-  relabel_rules    = loki.relabel.backend.rules
+loki.source.journal "preview" {
+  matches    = "CONTAINER_NAME=construction-map-preview-backend"
+  labels     = { container = "/construction-map-preview-backend", service = "backend" }
+  forward_to = [loki.process.json.receiver]
 }
 
 loki.process "json" {
   forward_to = [loki.write.default.receiver]
 
+  // Preserve the existing backend stream labels across the driver change.
+  stage.label_drop {
+    values = ["job"]
+  }
+
   stage.json {
     expressions = {
       level     = "level",
-      time      = "time",
-      msg       = "msg",
-      method    = "method",
-      path      = "path",
-      status    = "status",
       cfCountry = "cfCountry",
       botClass  = "botClass",
       botKind   = "botKind",
@@ -61,38 +53,19 @@ loki.process "json" {
 
 }
 
-loki.relabel "backend" {
-  rule {
-    source_labels = ["__meta_docker_container_name"]
-    target_label  = "container"
-  }
-  
-  rule {
-    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
-    target_label  = "service"
-  }
-  
-  forward_to = []
-}
-
 loki.write "default" {
   endpoint {
-    url = env("GCLOUD_HOSTED_LOGS_URL")
+    url = sys.env("GCLOUD_HOSTED_LOGS_URL")
     basic_auth {
-      username = env("GCLOUD_HOSTED_LOGS_ID")
-      password = env("GCLOUD_RW_API_KEY")
+      username = sys.env("GCLOUD_HOSTED_LOGS_ID")
+      password = sys.env("GCLOUD_RW_API_KEY")
     }
   }
 }
 
-// The daily OSM refresh logs to the host journal rather than to a container, and every stack on the
-// box runs this same config off the same journal. JOURNAL_UNIT is set on one stack only; anywhere
-// else it is empty and the match names a unit that exists nowhere, so the stream is shipped once.
-// The unit runs once a day and logs per step, so no relabelling is needed to keep it bounded: both
-// labels below are constant, and journal metadata is dropped without a relabel rule to promote it.
 loki.source.journal "osm" {
   path       = "/var/log/journal"
-  matches    = "_SYSTEMD_UNIT=" + coalesce(env("JOURNAL_UNIT"), "unset.service")
+  matches    = "_SYSTEMD_UNIT=osm-update.service"
   labels     = { job = "systemd-journal", service = "osm-update" }
   forward_to = [loki.write.default.receiver]
 }
@@ -101,7 +74,7 @@ loki.source.journal "osm" {
 // _SYSTEMD_UNIT. Collect its accounting and diagnostics separately from stdout.
 loki.source.journal "osm_manager" {
   path       = "/var/log/journal"
-  matches    = "UNIT=" + coalesce(env("JOURNAL_UNIT"), "unset.service") + " _PID=1"
+  matches    = "UNIT=osm-update.service _PID=1"
   labels     = { job = "systemd-journal", service = "osm-update" }
   forward_to = [loki.write.default.receiver]
 }

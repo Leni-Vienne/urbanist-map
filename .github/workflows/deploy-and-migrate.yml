@@ -8,12 +8,17 @@ name: Deploy and Migrate Split
 on:
   push:
     branches: ["preview", "production"]
-  # to manually deploy on github
+    paths-ignore:
+      - .github/workflows/deploy-logging.yml
+      - docker-compose.logging.yml
+      - alloy-config.alloy
+      - grafana.yml
+      - grafana-osm.yml
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy-and-migrate:
@@ -43,19 +48,19 @@ jobs:
 
       - name: Set environment variables
         run: |
-          if [ "${{ github.ref }}" = "refs/heads/production" ]; then
-            echo "WRANGLER_ENV=" >> $GITHUB_ENV
-            echo "DEPLOY_TARGET=production" >> $GITHUB_ENV
-            echo "DEPLOY_DIR=/opt/construction-map-prod" >> $GITHUB_ENV
-            echo "DB_PORT=5432" >> $GITHUB_ENV
-            echo "DB_NAME=construction_map" >> $GITHUB_ENV
+          if [ "$GITHUB_REF" = "refs/heads/production" ]; then
+            echo "PROJECT_NAME=construction-map"
+            echo "DEPLOY_TARGET=production"
+            echo "DEPLOY_DIR=/opt/construction-map-prod"
+            echo "DB_PORT=5432"
+            echo "DB_NAME=construction_map"
           else
-            echo "WRANGLER_ENV=preview" >> $GITHUB_ENV
-            echo "DEPLOY_TARGET=preview" >> $GITHUB_ENV
-            echo "DEPLOY_DIR=/opt/construction-map-preview" >> $GITHUB_ENV
-            echo "DB_PORT=5433" >> $GITHUB_ENV
-            echo "DB_NAME=construction_map_preview" >> $GITHUB_ENV
-          fi
+            echo "PROJECT_NAME=construction-map-preview"
+            echo "DEPLOY_TARGET=preview"
+            echo "DEPLOY_DIR=/opt/construction-map-preview"
+            echo "DB_PORT=5433"
+            echo "DB_NAME=construction_map_preview"
+          fi >> "$GITHUB_ENV"
 
       - name: Build frontend
         run: bun run build-front
@@ -77,7 +82,6 @@ jobs:
           echo "[$(date -Iseconds)] Checking backend bundle and configuration files"
           test -s server.bundle.js
           test -s docker-compose.yml
-          test -s alloy-config.alloy
           echo "[$(date -Iseconds)] Bundling tile tests for an isolated runtime check"
           tile_test_dir="$(mktemp -d "$RUNNER_TEMP/urbanist-tiles.XXXXXX")"
           bun --no-env-file build back/src/routes/tiles.test.ts --target=bun --outfile "$tile_test_dir/tiles.test.js"
@@ -117,20 +121,7 @@ jobs:
         with:
           apiToken: ${{ secrets.CF_API_TOKEN }}
           accountId: ${{ secrets.CF_ACCOUNT_ID }}
-          command: pages deploy front/dist --project-name=${{ env.WRANGLER_ENV == '' && 'construction-map' || 'construction-map-preview' }} --branch=production --commit-dirty=true
-
-      - name: Extract frontend URL
-        id: extract-url
-        run: |
-          # Use FRONTEND_URL from GitHub environment variables instead of hardcoding
-          FRONTEND_URL="${{ vars.FRONTEND_URL }}"
-          if [ "${{ env.WRANGLER_ENV }}" = "" ]; then
-            echo "PROJECT_NAME=construction-map" >> $GITHUB_ENV
-          else
-            echo "PROJECT_NAME=construction-map-preview" >> $GITHUB_ENV
-          fi
-          echo "FRONTEND_URL=$FRONTEND_URL" >> $GITHUB_ENV
-          echo "Frontend deployed to: $FRONTEND_URL"
+          command: pages deploy front/dist --project-name=${{ env.PROJECT_NAME }} --branch=production --commit-dirty=true
 
       - name: Cleanup old Cloudflare Pages deployments
         run: |
@@ -169,12 +160,10 @@ jobs:
           OSM_CLIENT_ID: ${{ secrets.OSM_CLIENT_ID }}
           OSM_CLIENT_SECRET: ${{ secrets.OSM_CLIENT_SECRET }}
           CORS_ORIGIN: ${{ vars.CORS_ORIGIN }}
+          FRONTEND_URL: ${{ vars.FRONTEND_URL }}
           SES_REGION: ${{ vars.SES_REGION }}
           FROM_EMAIL: ${{ vars.FROM_EMAIL }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
-          GCLOUD_HOSTED_LOGS_URL: ${{ vars.GCLOUD_HOSTED_LOGS_URL }}
-          GCLOUD_HOSTED_LOGS_ID: ${{ vars.GCLOUD_HOSTED_LOGS_ID }}
-          GCLOUD_RW_API_KEY: ${{ secrets.GCLOUD_RW_API_KEY }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
 
@@ -183,14 +172,9 @@ jobs:
           if [ "$DEPLOY_TARGET" = "production" ]; then
             COMPOSE_PROJECT_NAME="construction-map-prod"
             BACKEND_PORT="3000"
-            ALLOY_PORT="12345"
-            # The OSM refresh timer runs once for the whole box, so only this stack ships its journal.
-            JOURNAL_UNIT="osm-update.service"
           else
             COMPOSE_PROJECT_NAME="construction-map-preview"
             BACKEND_PORT="3001"
-            ALLOY_PORT="12346"
-            JOURNAL_UNIT=""
           fi
 
           DATABASE_URL="postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/${DB_NAME}"
@@ -217,11 +201,6 @@ jobs:
 
           # Copy new files directly (runner is the deployment host)
           sudo cp -T ./server.bundle.js "$DEPLOY_DIR/server.bundle.js"
-          # Older deployments could create an empty directory for a missing bind source.
-          if [ -d "$DEPLOY_DIR/alloy-config.alloy" ]; then
-            sudo rmdir "$DEPLOY_DIR/alloy-config.alloy"
-          fi
-          sudo cp -T ./alloy-config.alloy "$DEPLOY_DIR/alloy-config.alloy"
 
           # Ensure uploads bind-mount target exists and is owned by the container's bun user (UID 1000).
           sudo install -d -o 1000 -g 1000 "$DEPLOY_DIR/uploads"
@@ -234,11 +213,6 @@ jobs:
           DATABASE_URL=${DATABASE_URL}
           DB_PORT=${DB_PORT}
           BACKEND_PORT=${BACKEND_PORT}
-          ALLOY_PORT=${ALLOY_PORT}
-          JOURNAL_UNIT=${JOURNAL_UNIT}
-          GCLOUD_HOSTED_LOGS_URL=${GCLOUD_HOSTED_LOGS_URL}
-          GCLOUD_HOSTED_LOGS_ID=${GCLOUD_HOSTED_LOGS_ID}
-          GCLOUD_RW_API_KEY=${GCLOUD_RW_API_KEY}
           COOKIE_SECRET=${COOKIE_SECRET}
           CORS_ORIGIN=${CORS_ORIGIN}
           VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}

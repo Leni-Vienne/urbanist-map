@@ -1,0 +1,41 @@
+name: Deploy logging
+
+on:
+  push:
+    branches: [production]
+    paths:
+      - .github/workflows/deploy-logging.yml
+      - docker-compose.logging.yml
+      - alloy-config.alloy
+  workflow_dispatch:
+
+concurrency: deploy-logging
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/production'
+    runs-on: [self-hosted, home-github-runner]
+    environment: production
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Deploy shared Alloy collector
+        env:
+          GCLOUD_HOSTED_LOGS_URL: ${{ vars.GCLOUD_HOSTED_LOGS_URL }}
+          GCLOUD_HOSTED_LOGS_ID: ${{ vars.GCLOUD_HOSTED_LOGS_ID }}
+          GCLOUD_RW_API_KEY: ${{ secrets.GCLOUD_RW_API_KEY }}
+        run: |
+          echo "[$(date -Iseconds)] Checking logging configuration"
+          docker compose -f docker-compose.logging.yml config --quiet
+
+          echo "[$(date -Iseconds)] Deploying Alloy"
+          sudo install -d -m 700 /opt/urbanist-logging
+          sudo install -m 600 -t /opt/urbanist-logging docker-compose.logging.yml alloy-config.alloy
+          sudo --preserve-env=GCLOUD_HOSTED_LOGS_URL,GCLOUD_HOSTED_LOGS_ID,GCLOUD_RW_API_KEY \
+            docker compose -f /opt/urbanist-logging/docker-compose.logging.yml up -d --force-recreate
+
+          echo "[$(date -Iseconds)] Waiting for Alloy to load its configuration"
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --max-time 3 http://127.0.0.1:12347/-/ready

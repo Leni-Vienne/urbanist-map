@@ -98,56 +98,13 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
-    # Request logs carry client IPs, so this is the cap that bounds how long they live on disk.
+    # The VM-wide Alloy instance reads backend logs from the system journal.
     logging:
-      driver: json-file
-      options:
-        max-size: ${BACKEND_LOG_MAX_SIZE:-10m}
-        max-file: "${BACKEND_LOG_MAX_FILE:-3}"
-
-  # Grafana Alloy - Log shipper that captures stdout and sends to Loki
-  alloy:
-    image: grafana/alloy:latest
-    container_name: ${COMPOSE_PROJECT_NAME}-alloy
-    restart: unless-stopped
-    command: run --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
-    volumes:
-      - type: bind
-        source: ./alloy-config.alloy
-        target: /etc/alloy/config.alloy
-        read_only: true
-        bind:
-          create_host_path: false
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - alloy_data:/var/lib/alloy/data
-      # Host journal, read by the osm-update log source (machine-id resolves the journal directory).
-      - /var/log/journal:/var/log/journal:ro
-      - /etc/machine-id:/etc/machine-id:ro
-    environment:
-      # Grafana Cloud Loki push endpoint, instance ID, and token (names match the Grafana onboarding script)
-      GCLOUD_HOSTED_LOGS_URL: ${GCLOUD_HOSTED_LOGS_URL}
-      GCLOUD_HOSTED_LOGS_ID: ${GCLOUD_HOSTED_LOGS_ID}
-      GCLOUD_RW_API_KEY: ${GCLOUD_RW_API_KEY}
-      # Project name for container filtering in alloy-config.alloy
-      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
-      # Systemd unit whose journal is shipped. Empty on every stack that must not ship it.
-      JOURNAL_UNIT: ${JOURNAL_UNIT:-}
-    networks:
-      - app-network
-    ports:
-      - "127.0.0.1:${ALLOY_PORT:-12345}:12345" # Alloy UI
-    logging:
-      driver: json-file
-      options:
-        max-size: ${ALLOY_LOG_MAX_SIZE:-5m}
-        max-file: "${ALLOY_LOG_MAX_FILE:-3}"
+      driver: journald
 
 volumes:
   postgres_data:
     name: ${COMPOSE_PROJECT_NAME}-postgres-data
-    driver: local
-  alloy_data:
-    name: ${COMPOSE_PROJECT_NAME}-alloy-data
     driver: local
 
 networks:
