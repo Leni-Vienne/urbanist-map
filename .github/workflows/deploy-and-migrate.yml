@@ -157,8 +157,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
-      - uses: cloudflare/wrangler-action@v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          apiToken: ${{ secrets.CF_API_TOKEN }}
-          accountId: ${{ secrets.CF_ACCOUNT_ID }}
-          command: pages deploy front/dist --project-name=${{ github.ref_name == 'production' && 'construction-map' || 'construction-map-preview' }} --branch=production --commit-dirty=true
+          bun-version: 1.4.5
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PROJECT: ${{ github.ref_name == 'production' && 'construction-map' || 'construction-map-preview' }}
+        run: bunx wrangler@4 pages deploy front/dist --project-name="$PROJECT" --branch=production --commit-dirty=true
