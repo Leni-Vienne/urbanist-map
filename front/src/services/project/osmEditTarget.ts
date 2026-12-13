@@ -10,7 +10,8 @@ export function getOsmEditTarget(
   if (/^r(?:elation\/?)?\d+$/u.test(externalId)) return "project.editUnavailable.relation";
   if (hasLines) return "project.editUnavailable.line";
   const website = sandbox ? sandboxOsmWebsite : liveOsmWebsite;
-  if (!importSource.urlTemplate?.startsWith(`${website}/`)) return "project.editUnavailable.source";
+  if (!importSource.urlTemplate?.startsWith(`${website}/`))
+    return sandbox ? "project.editUnavailable.sandbox" : "project.editUnavailable.source";
   const id = Number(/^w(?:ay\/?)?(?<id>\d+)$/u.exec(externalId)?.groups?.id);
   return Number.isSafeInteger(id) && id > 0 ? id : "project.editUnavailable.way";
 }

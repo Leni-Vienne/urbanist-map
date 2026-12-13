@@ -1,5 +1,9 @@
 import * as z from "zod";
 import {
+  osmElementId,
+  osmVersion,
+  osmLongitude,
+  osmLatitude,
   osmEditorFeatureKind,
   positionOnOsmSegment,
   type OsmCoordinate,
@@ -10,18 +14,14 @@ import {
 } from "@shared/osmEditor";
 import osmAreaKeys from "./osmAreaKeys.json";
 
-export const osmElementId = z.int().positive();
-export const osmVersion = z.int().positive();
-export const osmLongitude = z.number().min(-180).max(180);
-export const osmLatitude = z.number().min(-90).max(90);
-const tags = z.record(z.string(), z.string()).optional();
+const tagSchema = z.record(z.string(), z.string()).optional();
 const nodeSchema = z.object({
   type: z.literal("node"),
   id: osmElementId,
   version: osmVersion,
   lon: osmLongitude,
   lat: osmLatitude,
-  tags,
+  tags: tagSchema,
 });
 const waySchema = z.object({
   type: z.literal("way"),
@@ -29,7 +29,7 @@ const waySchema = z.object({
   version: osmVersion,
   timestamp: z.string().optional(),
   nodes: z.array(osmElementId),
-  tags,
+  tags: tagSchema,
 });
 const relationSchema = z.object({
   type: z.literal("relation"),

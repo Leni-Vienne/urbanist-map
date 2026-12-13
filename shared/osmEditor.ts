@@ -1,3 +1,4 @@
+import * as z from "zod";
 import { PRESENT_STATE_OSM_KEYS } from "./osmRules";
 
 export const liveOsmWebsite = "https://www.openstreetmap.org";
@@ -57,11 +58,8 @@ export type OsmDetailKey = (typeof osmDetailKeys)[number];
 
 // OSM limits tag values to 255 Unicode code points. XML 1.0 excludes these characters.
 export function isOsmText(value: string): boolean {
-  return (
-    value.length <= 510 &&
-    Array.from(value).length <= 255 &&
-    !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u.test(value)
-  );
+  // oxlint-disable-next-line no-control-regex
+  return /^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]{0,255}$/u.test(value);
 }
 
 export function isOsmTagKey(key: string): boolean {
@@ -134,13 +132,33 @@ export function osmFieldError(key: OsmDetailKey | "source", value: string) {
   return null;
 }
 
-export type OsmCoordinate = [longitude: number, latitude: number];
-export type OsmWayRevision = { id: number; version: number };
-export type OsmSnapNode = OsmWayRevision & { position: OsmCoordinate };
-export type OsmSnapTarget =
-  | { type: "node"; wayId: number; node: OsmSnapNode }
-  | { type: "edge"; start: OsmSnapNode; end: OsmSnapNode; ways: OsmWayRevision[] };
-export type OsmDraftVertex = { position: OsmCoordinate; snap?: OsmSnapTarget };
+export const osmElementId = z.int().positive();
+export const osmVersion = osmElementId;
+export const osmLongitude = z.number().min(-180).max(180);
+export const osmLatitude = z.number().min(-90).max(90);
+export const coordinate = z.tuple([osmLongitude, osmLatitude]);
+export const wayRevision = z.object({ id: osmElementId, version: osmVersion });
+const snapNode = wayRevision.extend({ position: coordinate });
+export const draftVertex = z.object({
+  position: coordinate,
+  snap: z
+    .discriminatedUnion("type", [
+      z.object({ type: z.literal("node"), wayId: osmElementId, node: snapNode }),
+      z.object({
+        type: z.literal("edge"),
+        start: snapNode,
+        end: snapNode,
+        ways: z.array(wayRevision).min(1),
+      }),
+    ])
+    .optional(),
+});
+
+export type OsmCoordinate = z.infer<typeof coordinate>;
+export type OsmWayRevision = z.infer<typeof wayRevision>;
+export type OsmSnapNode = z.infer<typeof snapNode>;
+export type OsmDraftVertex = z.infer<typeof draftVertex>;
+export type OsmSnapTarget = NonNullable<OsmDraftVertex["snap"]>;
 export type OsmAreaWay = {
   id: number;
   vertices: (OsmSnapNode & { snapBlocked?: true })[];

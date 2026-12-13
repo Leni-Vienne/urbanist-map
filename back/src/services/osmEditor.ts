@@ -1,18 +1,17 @@
 import { TRPCError } from "@trpc/server";
 import * as z from "zod";
 import {
-  applyOsmPreset,
-  constructionUses,
+  coordinate,
+  draftVertex,
+  wayRevision,
   diffOsmTags,
-  hasOtherOsmConstruction,
-  isConstructionPreset,
   isOsmEditorArea,
-  isOsmText,
-  osmDateField,
-  osmDetailKeys,
+  osmElementId as elementId,
+  osmLatitude as latitude,
+  osmLongitude as longitude,
+  osmVersion,
   osmEditorFeatureKind,
   osmFieldError,
-  osmPresets,
   osmTagError,
   positionOnOsmSegment,
   roundOsmCoordinate,
@@ -32,10 +31,6 @@ import {
   isOsmSnapOutline,
   nodeIndex,
   osmDataSchema,
-  osmElementId as elementId,
-  osmLatitude as latitude,
-  osmLongitude as longitude,
-  osmVersion,
   planOsmConnections,
   type OsmData,
   type OsmNode,
@@ -44,73 +39,23 @@ import {
 
 const agent = "UrbanistMapEditor/1.0 (https://urbanistmap.org; contact@urbanistmap.org)";
 let activeDownloads = 0;
-const coordinate = z.tuple([longitude, latitude]);
-const wayRevision = z.object({ id: elementId, version: osmVersion });
-const snapNode = wayRevision.extend({ position: coordinate });
-const draftVertex = z.object({
-  position: coordinate,
-  snap: z
-    .discriminatedUnion("type", [
-      z.object({ type: z.literal("node"), wayId: elementId, node: snapNode }),
-      z.object({
-        type: z.literal("edge"),
-        start: snapNode,
-        end: snapNode,
-        ways: z.array(wayRevision).min(1),
-      }),
-    ])
-    .optional(),
-});
-
 export const osmWayIdSchema = z.object({ id: elementId });
 export const osmWayLookupSchema = z.object({
   point: coordinate,
   footprint: z.tuple([longitude, latitude, longitude, latitude]).optional(),
   corner: coordinate.optional(),
 });
-const changesSchema = {
-  tagChanges: z.array(z.object({ key: z.string(), value: z.string().nullable() })).optional(),
-  name: z.string().optional(),
-  description: z.string().trim().optional(),
-  website: z.string().trim().optional(),
-  opening_date: z.string().trim().optional(),
-  construction_date: z.string().trim().optional(),
-  construction: z.string().optional(),
+const changes = {
+  tagChanges: z.array(z.object({ key: z.string(), value: z.string().nullable() })),
   source: z.string().trim().optional(),
-  comment: z.string().trim().refine(isOsmText, "osmEditor.invalidComment").optional(),
 };
-const newWaySchema = z.object({
-  ...changesSchema,
-  base: z.null(),
-  preset: z.enum(osmPresets).optional(),
-});
 export const osmPublishSchema = z.union([
-  newWaySchema.extend({
-    vertices: z.array(draftVertex).min(3).max(1999),
-    ring: z.never().optional(),
-  }),
-  newWaySchema
-    .extend({
-      ring: z.array(coordinate).min(3).max(1999),
-      vertices: z.never().optional(),
-    })
-    .transform(({ ring, ...input }) => ({
-      ...input,
-      vertices: ring.map((position): OsmDraftVertex => ({ position })),
-    })),
-  z.object({
-    ...changesSchema,
-    base: wayRevision,
-    ring: z.never().optional(),
-    vertices: z.never().optional(),
-    preset: z.enum(osmPresets).optional(),
-  }),
+  z.strictObject({ ...changes, base: wayRevision }),
+  z.strictObject({ ...changes, base: z.null(), vertices: z.array(draftVertex).min(3).max(1999) }),
 ]);
 
 type PublishInput = z.infer<typeof osmPublishSchema>;
-type FeatureKind = ReturnType<typeof osmEditorFeatureKind>;
-type EditableWay = { way: OsmWay; kind: FeatureKind };
-type Feature = EditableWay & { nodes: OsmNode[] };
+type Feature = { way: OsmWay; nodes: OsmNode[] };
 
 function osmFailure(status: number): TRPCError {
   if (status === 401)
@@ -119,7 +64,6 @@ function osmFailure(status: number): TRPCError {
     return new TRPCError({ code: "FORBIDDEN", message: "osmEditor.osmForbidden" });
   if (status === 404 || status === 410)
     return new TRPCError({ code: "NOT_FOUND", message: "osmEditor.missing" });
-  if (status === 409 || status === 412) return editConflict();
   if (status === 429)
     return new TRPCError({ code: "TOO_MANY_REQUESTS", message: "osmEditor.rateLimited" });
   return new TRPCError({ code: "BAD_GATEWAY", message: "osmEditor.apiError" });
@@ -133,7 +77,7 @@ async function osmRequest(path: string, init: RequestInit): Promise<Response> {
     ...init,
     headers,
     redirect: "error",
-    signal: AbortSignal.timeout(9_000),
+    signal: AbortSignal.timeout(9000),
   });
 }
 
@@ -146,12 +90,11 @@ async function readOsmJson(path: string, token?: string): Promise<unknown> {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
     if (token && response.status === 401) return { permissions: [] };
-    if (
-      response.status === 400 &&
-      path.startsWith("/map.json?") &&
-      (await response.text()).includes("too many nodes")
-    )
-      throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.areaTooLarge" });
+    if (response.status === 400 && path.startsWith("/map.json?")) {
+      const reason = await response.text();
+      if (reason.includes("too many nodes"))
+        throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.areaTooLarge" });
+    }
     if (!response.ok) throw osmFailure(response.status);
     return await response.json();
   } catch (error) {
@@ -173,9 +116,9 @@ export async function readOsmScopes(token: string): Promise<string[]> {
     .object({ permissions: z.array(z.string()) })
     .safeParse(await readOsmJson("/permissions.json", token));
   if (!data.success) throw osmFailure(502);
-  return data.data.permissions.flatMap(function scope(value) {
-    return value.startsWith("allow_") ? [value.slice(6)] : [];
-  });
+  return data.data.permissions.flatMap((scope) =>
+    scope.startsWith("allow_") ? [scope.slice(6)] : [],
+  );
 }
 
 function findFeature(way: OsmWay, index: Map<number, OsmNode>): Feature | null {
@@ -186,23 +129,21 @@ function findFeature(way: OsmWay, index: Map<number, OsmNode>): Feature | null {
     if (!node) return null;
     nodes.push(node);
   }
-  return { way, nodes, kind: osmEditorFeatureKind(way.tags) };
+  return { way, nodes };
 }
 
 async function readFeature(id: number): Promise<Feature> {
   const elements = await readElements(`/way/${id}/full.json`);
-  const way = elements.find(function matches(element): element is OsmWay {
-    return element.type === "way" && element.id === id;
-  });
+  const way = elements.find(
+    (element): element is OsmWay => element.type === "way" && element.id === id,
+  );
   const feature = way && findFeature(way, nodeIndex(elements));
   if (!feature) throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.unsupported" });
   return feature;
 }
 
 function featureRing(feature: Feature): OsmCoordinate[] {
-  return feature.nodes.map(function position(node): OsmCoordinate {
-    return [node.lon, node.lat];
-  });
+  return feature.nodes.map(({ lon, lat }): OsmCoordinate => [lon, lat]);
 }
 
 export async function readPublishedOsmWay(id: number, minimumVersion: number) {
@@ -242,23 +183,8 @@ export async function loadOsmFeature(id: number) {
 }
 
 function openWay(feature: Feature, ring = featureRing(feature)) {
-  const { way, kind } = feature;
-  const tags = way.tags ?? {};
-  return {
-    base: { id: way.id, version: way.version },
-    kind,
-    value: kind ? (tags[kind] ?? "") : "",
-    name: tags.name ?? "",
-    description: tags.description ?? "",
-    website: tags.website ?? "",
-    opening_date: tags.opening_date ?? "",
-    construction_date: tags.construction_date ?? "",
-    construction: tags.construction ?? "",
-    otherConstruction:
-      kind !== null && hasOtherOsmConstruction(new Map(Object.entries(tags)), kind),
-    tags,
-    ring,
-  };
+  const { id, version, tags = {} } = feature.way;
+  return { base: { id, version }, tags, ring };
 }
 
 function measureOutline(point: OsmCoordinate, ring: OsmCoordinate[], longitudeScale: number) {
@@ -331,9 +257,11 @@ export async function lookupOsmWays({
   )
     await search(lookupBounds(corner));
 
-  const ordered = [...matches.values()].toSorted(
-    (a, b) => a.distance - b.distance || a.area - b.area || a.feature.way.id - b.feature.way.id,
-  );
+  const ordered = [...matches.values()].toSorted((a, b) => {
+    if (a.distance !== b.distance) return a.distance - b.distance;
+    if (a.area !== b.area) return a.area - b.area;
+    return a.feature.way.id - b.feature.way.id;
+  });
   const hits = ordered.filter(({ distance }) => distance <= 0.05);
   const [first] = hits;
   if (hits.length === 1 && first)
@@ -396,14 +324,7 @@ function intersects(
 function validRing(input: OsmCoordinate[]): OsmCoordinate[] {
   const ring = input.map(roundOsmCoordinate);
   const first = ring[0];
-  if (
-    !first ||
-    new Set(
-      ring.map(function key(point) {
-        return point.join(",");
-      }),
-    ).size !== ring.length
-  )
+  if (!first || new Set(ring.map((point) => point.join(","))).size !== ring.length)
     throw invalidPolygon();
   let area = 0;
   for (const [i, a] of ring.entries()) {
@@ -443,7 +364,7 @@ function nodeXml(id: number, [lon, lat]: OsmCoordinate, changeset: number): stri
   return `<node id="${id}" changeset="${changeset}" lat="${lat}" lon="${lon}"/>`;
 }
 
-async function readSnapshot(base: NonNullable<PublishInput["base"]>): Promise<EditableWay> {
+async function readSnapshot(base: NonNullable<PublishInput["base"]>): Promise<OsmWay> {
   const elements = await readElements(`/way/${base.id}.json`).catch((error: unknown) => {
     if (error instanceof TRPCError && error.code === "NOT_FOUND") throw editConflict();
     throw error;
@@ -452,78 +373,27 @@ async function readSnapshot(base: NonNullable<PublishInput["base"]>): Promise<Ed
     (element): element is OsmWay => element.type === "way" && element.id === base.id,
   );
   if (!way || way.version !== base.version || !isEditableOsmArea(way)) throw editConflict();
-  return { way, kind: osmEditorFeatureKind(way.tags) };
+  return way;
 }
 
-function applyDetailChanges(
-  input: PublishInput,
-  nextTags: Map<string, string>,
-  preset: string | null,
-  otherConstruction: boolean,
-) {
-  for (const key of osmDetailKeys) {
-    const value = input[key];
-    if (value === undefined || value === (nextTags.get(key) ?? "")) continue;
-    const error = osmFieldError(key, value);
+function nextFeatureTags({ tagChanges }: PublishInput, way?: OsmWay) {
+  const tags = new Map(Object.entries(way?.tags ?? {}));
+  const seen = new Set<string>();
+  for (const { key, value } of tagChanges) {
+    if (seen.has(key))
+      throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.duplicateTagKey" });
+    seen.add(key);
+    if ((tags.get(key) ?? null) === value) continue;
+    const error = osmTagError(key, value);
     if (error) throw new TRPCError({ code: "BAD_REQUEST", message: `osmEditor.${error}` });
-    if (
-      key === "construction" &&
-      (otherConstruction ||
-        !isConstructionPreset(preset) ||
-        (value !== "" && !constructionUses[preset].some((use) => use.endsWith(`/${value}`))))
-    ) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.unsupported" });
-    }
-    if (
-      (key === "opening_date" || key === "construction_date") &&
-      !nextTags.has(key) &&
-      key !== osmDateField(preset)
-    )
-      throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.unsupported" });
-    if (value) nextTags.set(key, value);
-    else nextTags.delete(key);
+    if (value === null) tags.delete(key);
+    else tags.set(key, value);
   }
-}
-
-function nextFeatureTags(input: PublishInput, feature: EditableWay | null): Map<string, string> {
-  const nextTags = new Map(Object.entries(feature?.way.tags ?? {}));
-  if (input.tagChanges) {
-    if (input.preset || osmDetailKeys.some((key) => input[key] !== undefined))
-      throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.unsupported" });
-    const seen = new Set<string>();
-    for (const { key, value } of input.tagChanges) {
-      const error = seen.has(key)
-        ? "duplicateTagKey"
-        : (nextTags.get(key) ?? null) === value
-          ? null
-          : osmTagError(key, value);
-      if (error) throw new TRPCError({ code: "BAD_REQUEST", message: `osmEditor.${error}` });
-      seen.add(key);
-      if (value === null) nextTags.delete(key);
-      else nextTags.set(key, value);
-    }
-    const kind = osmEditorFeatureKind(Object.fromEntries(nextTags));
-    let preservesType = kind !== null;
-    if (feature) preservesType = feature.kind === null || kind === feature.kind;
-    if (!preservesType)
-      throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.tagFeatureType" });
-    return nextTags;
-  }
-
-  const featureKind = feature?.kind ?? null;
-  const previousPreset = featureKind ? `${featureKind}/${nextTags.get(featureKind)}` : null;
-  const preset = input.preset ?? previousPreset;
-  if (!preset && !feature)
+  const original = osmEditorFeatureKind(way?.tags);
+  const kind = osmEditorFeatureKind(Object.fromEntries(tags));
+  if (way ? original && kind !== original : !kind)
     throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.tagFeatureType" });
-  const otherConstruction = featureKind !== null && hasOtherOsmConstruction(nextTags, featureKind);
-  if (input.preset) {
-    if (featureKind && !input.preset.startsWith(`${featureKind}/`)) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.unsupported" });
-    }
-    applyOsmPreset(nextTags, input.preset, previousPreset);
-  }
-  applyDetailChanges(input, nextTags, preset, otherConstruction);
-  return nextTags;
+  return tags;
 }
 
 async function prepareConnections(vertices: OsmDraftVertex[], ring: OsmCoordinate[]) {
@@ -557,9 +427,8 @@ function renderWayXml(
 async function prepareDiff(input: PublishInput) {
   const root = '<osmChange version="0.6" generator="Urbanist Map">';
   if (input.base !== null) {
-    const feature = await readSnapshot(input.base);
-    const { way } = feature;
-    const nextTags = nextFeatureTags(input, feature);
+    const way = await readSnapshot(input.base);
+    const nextTags = nextFeatureTags(input, way);
     if (diffOsmTags(new Map(Object.entries(way.tags ?? {})), nextTags).length === 0)
       throw new TRPCError({ code: "BAD_REQUEST", message: "osmEditor.noChanges" });
     return {
@@ -568,7 +437,7 @@ async function prepareDiff(input: PublishInput) {
         `${root}<modify>${renderWayXml(way.id, way.nodes, nextTags, changeset, way.version)}</modify></osmChange>`,
     };
   }
-  const nextTags = nextFeatureTags(input, null);
+  const nextTags = nextFeatureTags(input);
   const ring = validRing(input.vertices.map(({ position }) => position));
   const connections = await prepareConnections(input.vertices, ring);
   return { originalWayId: null, buildXml };
@@ -579,7 +448,7 @@ async function prepareDiff(input: PublishInput) {
     );
     const xml = renderWayXml(
       -1,
-      connections.refs.concat(connections.refs.slice(0, 1)),
+      [...connections.refs, ...connections.refs.slice(0, 1)],
       nextTags,
       changeset,
     );
@@ -597,29 +466,18 @@ async function prepareDiff(input: PublishInput) {
   }
 }
 
-function uploadFailure(status: number, input: PublishInput): TRPCError {
-  if (
-    (status === 409 || status === 412) &&
-    input.base === null &&
-    input.vertices.some(({ snap }) => snap)
-  )
-    return new TRPCError({ code: "CONFLICT", message: "osmEditor.snapConflict" });
-  return osmFailure(status);
-}
-
 export async function publishOsmFeature(input: PublishInput, token: string) {
   const sourceError = osmFieldError("source", input.source ?? "");
   if (sourceError)
     throw new TRPCError({ code: "BAD_REQUEST", message: `osmEditor.${sourceError}` });
   const { originalWayId, buildXml } = await prepareDiff(input);
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "text/xml; charset=utf-8" };
-  const comment = input.comment ? tagXml(["comment", input.comment]) : "";
   const source = input.source ? tagXml(["source", input.source]) : "";
   const created = await osmRequest("/changeset/create", {
     method: "PUT",
     headers,
-    body: `<osm><changeset>${tagXml(["created_by", "Urbanist Map"])}${comment}${source}</changeset></osm>`,
-  }).catch(function unavailable() {
+    body: `<osm><changeset>${tagXml(["created_by", "Urbanist Map"])}${source}</changeset></osm>`,
+  }).catch(() => {
     throw osmFailure(503);
   });
   if (!created.ok) throw osmFailure(created.status);
@@ -636,16 +494,20 @@ export async function publishOsmFeature(input: PublishInput, token: string) {
     if (!result.ok) {
       if (result.status >= 500)
         return { status: "unknown" as const, changesetId: id, wayId: originalWayId };
-      if (result.status === 400 || result.status === 403) {
-        const message = await result.text();
-        return {
-          status: "rejected" as const,
-          changesetId: id,
-          wayId: originalWayId,
-          reason: message.slice(0, 500),
-        };
+      if (result.status === 409 || result.status === 412) {
+        if (input.base) throw editConflict();
+        if (input.vertices.some(({ snap }) => snap))
+          throw new TRPCError({ code: "CONFLICT", message: "osmEditor.snapConflict" });
+      } else if (result.status !== 400 && result.status !== 403) {
+        throw osmFailure(result.status);
       }
-      throw uploadFailure(result.status, input);
+      const message = await result.text();
+      return {
+        status: "rejected" as const,
+        changesetId: id,
+        wayId: originalWayId,
+        reason: message.slice(0, 500),
+      };
     }
     const way = uploadedWay(await result.text(), originalWayId ?? -1);
     if (!way) return { status: "unknown" as const, changesetId: id, wayId: originalWayId };

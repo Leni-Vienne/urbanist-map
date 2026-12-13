@@ -1,14 +1,15 @@
 import {
   Marker,
   type ExpressionSpecification,
-  type FilterSpecification,
   type GeoJSONSource,
   type LngLat,
   type Map as MapLibreMap,
   type MapMouseEvent,
   type Point,
 } from "maplibre-gl";
-import type { OsmPolygonDraft } from "./osmPolygonDraft";
+import type { Draft } from "./osmDraft";
+import { registerKeyboardCommand } from "@/services/core/keyboardCommands";
+import { isTypingTarget } from "@/utils/keyboard";
 import {
   positionOnOsmSegment,
   roundOsmCoordinate,
@@ -79,22 +80,18 @@ function candidateFeature(id: number, ring: OsmCoordinate[]): GeoJSON.Feature<Ge
 
 export function attachOsmEditorMap(
   map: MapLibreMap,
-  onCandidate: (id: number) => void,
   lookup: {
     available: () => boolean;
-    onClick: (input: OsmMapLookup) => void;
+    pick: (input: OsmMapLookup) => void;
+    select: (id: number) => void;
   },
 ) {
-  let polygon: Pick<OsmPolygonDraft, "current" | "place" | "finish" | "move" | "cancel"> | null =
-    null;
+  let polygon: Draft["polygon"];
   let snapWays: OsmAreaWay[] = [];
   let projected: ProjectedOsmWay[] | null = null;
   const handles: Marker[] = [];
   let dragActive = false;
-  let selectedWayId: number | undefined;
-  let hoveredId: number | undefined;
-  let projectHovered = false;
-  let hoveredFootprint = "";
+  let hovered: ReturnType<typeof targetAt> = null;
   const footprintLayers = map
     .getStyle()
     .layers.flatMap((layer) =>
@@ -106,12 +103,6 @@ export function attachOsmEditorMap(
         ? [layer.id]
         : [],
     );
-
-  function candidateAt({ point }: MapMouseEvent): number | undefined {
-    if (!map.getLayer(fill)) return undefined;
-    const id = map.queryRenderedFeatures(point, { layers: [fill] })[0]?.id;
-    return typeof id === "number" ? id : undefined;
-  }
 
   function footprintAt({ point, lngLat }: MapMouseEvent): Footprint | undefined {
     if (footprintLayers.length === 0) return undefined;
@@ -128,10 +119,13 @@ export function attachOsmEditorMap(
   }
 
   function targetAt(event: MapMouseEvent) {
-    const id = candidateAt(event);
-    const project = id === undefined ? queryProjectTile(event, map) : null;
-    const geometry = id === undefined && !project ? footprintAt(event) : undefined;
-    return { id, project, geometry };
+    const id = map.queryRenderedFeatures(event.point, { layers: [fill] })[0]?.id;
+    if (typeof id === "number") return { kind: "candidate", id, key: `way:${id}` } as const;
+    const project = queryProjectTile(event, map);
+    if (project) return { kind: "project", project, key: `${project.kind}:${project.id}` } as const;
+    const geometry = footprintAt(event);
+    if (geometry) return { kind: "footprint", geometry, key: JSON.stringify(geometry) } as const;
+    return null;
   }
 
   function pick(event: MapMouseEvent): void {
@@ -144,63 +138,45 @@ export function attachOsmEditorMap(
       return;
     }
     if (map.isMoving() || !lookup.available()) return;
-    const { id, project, geometry } = targetAt(event);
+    const target = targetAt(event);
     stopHover();
-    if (id !== undefined) onCandidate(id);
-    else lookup.onClick(project ? { projectId: project.id } : lookupAt(event, geometry));
+    if (target?.kind === "candidate") lookup.select(target.id);
+    else if (target?.kind === "project") lookup.pick({ projectId: target.project.id });
+    else lookup.pick(lookupAt(event, target?.geometry));
   }
 
-  function setHoveredCandidate(id?: number): void {
-    if (hoveredId === id) return;
-    if (hoveredId !== undefined) map.removeFeatureState({ source, id: hoveredId }, "hover");
-    if (id !== undefined) map.setFeatureState({ source, id }, { hover: true });
-    hoveredId = id;
+  function stopHover() {
+    if (!hovered) return;
+    if (hovered.kind === "candidate") map.removeFeatureState({ source, id: hovered.id }, "hover");
+    else if (hovered.kind === "project") setHoveredProjectTile(map, null);
+    else void map.getSource<GeoJSONSource>(footprintSource)?.setData(empty);
+    hovered = null;
+    map.getCanvas().style.cursor = "";
   }
 
-  function showFootprint(geometry?: Footprint): void {
-    const key = geometry ? JSON.stringify(geometry.coordinates) : "";
-    if (key === hoveredFootprint) return;
-    hoveredFootprint = key;
-    void map
-      .getSource<GeoJSONSource>(footprintSource)
-      ?.setData(geometry ? { type: "Feature", geometry, properties: {} } : empty);
-  }
-
-  function hover(event: MapMouseEvent): void {
+  function hover(event: MapMouseEvent) {
     if (polygon && !polygon.current.closed) {
       const first = polygon.current.vertices[0];
       paintDraft(atClosingCorner(event.point) ? first : vertexAt(event.lngLat));
       return;
     }
-    if (polygon || map.isMoving() || !lookup.available()) {
-      stopHover();
-      return;
-    }
-    const { id, project, geometry } = targetAt(event);
-    if (id === undefined && !project && !geometry) {
-      stopHover();
-      return;
-    }
-    setHoveredCandidate(id);
-    if (project || projectHovered) setHoveredProjectTile(map, project);
-    projectHovered = project !== null;
-    showFootprint(geometry);
-    const style = map.getCanvas().style;
-    if (!style.cursor) style.cursor = "pointer";
+    const target = !polygon && !map.isMoving() && lookup.available() ? targetAt(event) : null;
+    if (hovered?.key === target?.key) return;
+    stopHover();
+    if (!target) return;
+    hovered = target;
+    map.getCanvas().style.cursor = "pointer";
+    if (target.kind === "candidate")
+      map.setFeatureState({ source, id: target.id }, { hover: true });
+    else if (target.kind === "project") setHoveredProjectTile(map, target.project);
+    else
+      void map.getSource<GeoJSONSource>(footprintSource)?.setData({
+        type: "Feature",
+        geometry: target.geometry,
+        properties: {},
+      });
   }
 
-  function stopHover(): void {
-    if (hoveredId === undefined && !projectHovered && !hoveredFootprint) return;
-    setHoveredCandidate();
-    if (projectHovered) setHoveredProjectTile(map, null);
-    projectHovered = false;
-    showFootprint();
-    const style = map.getCanvas().style;
-    if (style.cursor === "pointer") style.cursor = "";
-  }
-
-  // Hover runs rendered-feature queries and snapping over every visible way, so cap it at the
-  // same frame rate the main map uses instead of running it per mousemove event.
   const throttledHover = throttle(hover, 32);
 
   function prepareCandidates(): void {
@@ -309,28 +285,26 @@ export function attachOsmEditorMap(
         "circle-stroke-color": "#fff",
       },
     });
-    map.on("move", invalidateProjection);
-    map.on("resize", invalidateProjection);
-    map.on("click", pick);
-    map.on("mousemove", throttledHover);
-    map.on("dblclick", preventDrawingZoom);
-    map.getCanvas().addEventListener("keydown", drawingKey);
-    map.on("mouseout", leave);
-    map.on("movestart", leave);
   }
 
-  function setDraftColor(color = defaultDraftColor): void {
-    map.setPaintProperty(reference, "fill-color", color);
-    map.setPaintProperty(referenceOutline, "line-color", color);
-  }
+  const subscriptions = [
+    map.on("move", invalidateProjection),
+    map.on("resize", invalidateProjection),
+    map.on("click", pick),
+    map.on("mousemove", throttledHover),
+    map.on("dblclick", preventDrawingZoom),
+    map.on("mouseout", leave),
+    map.on("movestart", leave),
+  ];
+  map.getCanvas().addEventListener("keydown", drawingKey);
 
-  async function setCandidates(nearby: OsmOutline[], ways: OsmAreaWay[]): Promise<void> {
+  function setCandidates(nearby: OsmOutline[], ways: OsmAreaWay[]) {
     throttledHover.cancel();
+    stopHover();
     snapWays = ways;
     invalidateProjection();
-    stopHover();
     const features = nearby.map(({ base, ring }) => candidateFeature(base.id, ring));
-    const drawn = new Set(nearby.map(({ base }) => base.id));
+    const drawn = new Set<number>();
     for (const { id, vertices } of ways) {
       if (drawn.has(id)) continue;
       drawn.add(id);
@@ -341,10 +315,7 @@ export function attachOsmEditorMap(
         ),
       );
     }
-    await map.getSource<GeoJSONSource>(source)?.setData({
-      type: "FeatureCollection",
-      features,
-    });
+    void map.getSource<GeoJSONSource>(source)?.setData({ type: "FeatureCollection", features });
   }
 
   function paintDraft(
@@ -399,43 +370,43 @@ export function attachOsmEditorMap(
     return marker;
   }
 
-  function showDraft(
-    next: typeof polygon,
-    way: OsmOutline | undefined,
-    showWayOutline: boolean,
-  ): void {
-    polygon = next;
+  function showDraft(draft: Draft | undefined, editable: boolean, color = defaultDraftColor) {
+    polygon = draft?.polygon;
     stopHover();
-    if (way?.base.id !== selectedWayId) {
-      selectedWayId = way?.base.id;
-      const filter: FilterSpecification =
-        selectedWayId === undefined ? true : ["!=", ["id"], selectedWayId];
-      map.setFilter(fill, filter);
-      map.setFilter(outline, filter);
-    }
+    map.setPaintProperty(reference, "fill-color", color);
+    map.setPaintProperty(referenceOutline, "line-color", color);
     const vertices = polygon?.current.closed ? polygon.current.vertices : [];
     while (handles.length > vertices.length) handles.pop()?.remove();
     vertices.forEach((vertex, i) => {
-      const handle = (handles[i] ??= addHandle(i, vertex));
-      handle.setLngLat(vertex.position);
+      const handle = handles[i] ?? addHandle(i, vertex);
+      handles[i] = handle;
+      handle.setDraggable(editable).setLngLat(vertex.position);
       handle.getElement().style.setProperty("--corner-color", vertex.snap ? "#e16819" : "#007eb6");
     });
     map.getCanvas().style.cursor = polygon && !polygon.current.closed ? "crosshair" : "";
     if (polygon) paintDraft();
-    else
-      void map.getSource<GeoJSONSource>(reference)?.setData(
-        way && showWayOutline
-          ? {
-              type: "Feature",
-              geometry: {
-                type: "LineString",
-                coordinates: way.ring.concat(way.ring.slice(0, 1)),
-              },
-              properties: {},
-            }
-          : empty,
-      );
+    else {
+      const way = draft?.way;
+      void map
+        .getSource<GeoJSONSource>(reference)
+        ?.setData(way ? candidateFeature(way.base.id, way.ring) : empty);
+    }
   }
+
+  const unregister = registerKeyboardCommand((event) => {
+    if (
+      !polygon ||
+      !lookup.available() ||
+      dragActive ||
+      event.isComposing ||
+      event.altKey ||
+      isTypingTarget(event.target)
+    )
+      return false;
+    const key = event.key.toLowerCase();
+    if (!(event.ctrlKey || event.metaKey) || (key !== "z" && key !== "y")) return false;
+    return polygon.step(key === "z" && !event.shiftKey ? -1 : 1);
+  });
 
   function leave(): void {
     throttledHover.cancel();
@@ -456,17 +427,12 @@ export function attachOsmEditorMap(
   }
 
   function destroy(): void {
+    unregister();
     throttledHover.cancel();
     stopHover();
     for (const marker of handles) marker.remove();
-    map.off("move", invalidateProjection);
-    map.off("resize", invalidateProjection);
-    map.off("click", pick);
-    map.off("dblclick", preventDrawingZoom);
+    for (const listener of subscriptions) listener.unsubscribe();
     map.getCanvas().removeEventListener("keydown", drawingKey);
-    map.off("mousemove", throttledHover);
-    map.off("mouseout", leave);
-    map.off("movestart", leave);
     for (const id of [fill, outline, footprintSource, connections, referenceOutline, reference])
       if (map.getLayer(id)) map.removeLayer(id);
     for (const id of [source, footprintSource, reference])
@@ -482,7 +448,7 @@ export function attachOsmEditorMap(
   }
   return {
     setCandidates,
-    setDraftColor,
+    map,
     showDraft,
     isDragging: () => dragActive,
     destroy,

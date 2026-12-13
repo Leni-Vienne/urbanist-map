@@ -42,7 +42,7 @@
 - For an existing way, the outline is read-only. Type choices stay within the way's current category. **Keep existing type** lets contributors edit other fields when its current type is outside the offered choices.
 - **Name**, **Description**, and **Website** describe the feature. **Intended use** and opening or completion dates appear where applicable.
 - Open **All tags** to add, change, or remove tags directly. The guided fields reflect those edits. Buildings and construction sites keep their guided category. Other areas have no type selector.
-- Enter a date using **Year**, **Month**, and **Day**. Leave month or day blank when only part of the date is known. If an existing OSM date cannot be shown in those fields, display the original value alongside **Clear date**.
+- Enter a year, month or full date (`2028`, `2028-04` or `2028-04-15`). Leave an existing OSM date unchanged to preserve its original format. Clear the field to remove the tag.
 - **Editor language** offers **Automatic** to follow the site, **Whole editor** translations, and **Field labels only** translations.
 - **Back** closes the editor when it was opened with **Edit OSM data**. Ask before discarding unpublished changes.
 

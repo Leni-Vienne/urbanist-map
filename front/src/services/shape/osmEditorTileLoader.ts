@@ -1,72 +1,66 @@
 import { osmEditorTileKey, type OsmEditorTile } from "@shared/osmEditorTiles";
 
-export type OsmTileView<T> = {
-  data: T[];
-  loading: boolean;
-  failed: boolean;
-};
+type Tile<T> =
+  | { status: "queued" | "failed"; tile: OsmEditorTile }
+  | { status: "loading"; request: AbortController }
+  | { status: "loaded"; data: T };
 
-const maxConcurrent = 2;
+export type OsmTileView<T> = { data: T[]; loading: boolean; failed: boolean };
 
 export function createOsmEditorTileLoader<T>(
   read: (tile: OsmEditorTile, signal: AbortSignal) => Promise<T>,
   change: (view: OsmTileView<T>) => void,
 ) {
-  const loaded = new Map<number, T>();
-  const pending = new Map<number, AbortController>();
-  const failures = new Set<number>();
-  let visible = new Map<number, OsmEditorTile>();
-  let view: OsmTileView<T> = { data: [], loading: false, failed: false };
+  const visible = new Map<number, Tile<T>>();
 
-  function show(tiles: OsmEditorTile[]): void {
-    visible = new Map(tiles.map((tile) => [osmEditorTileKey(tile), tile]));
-    for (const [key, request] of pending) {
-      if (visible.has(key)) continue;
-      pending.delete(key);
-      request.abort();
+  function show(tiles: OsmEditorTile[]) {
+    const keys = new Set(tiles.map(osmEditorTileKey));
+    if (keys.size === visible.size && tiles.every((tile) => visible.has(osmEditorTileKey(tile))))
+      return;
+    for (const [key, state] of visible) {
+      if (keys.has(key)) continue;
+      if (state.status === "loading") state.request.abort();
+      visible.delete(key);
     }
-    for (const key of failures) if (!visible.has(key)) failures.delete(key);
-    for (const key of loaded.keys()) if (!visible.has(key)) loaded.delete(key);
+    for (const tile of tiles) {
+      const key = osmEditorTileKey(tile);
+      if (!visible.has(key)) visible.set(key, { status: "queued", tile });
+    }
     update();
   }
 
-  function update(): void {
-    for (const [key, tile] of visible) {
-      if (pending.size >= maxConcurrent) break;
-      if (!loaded.has(key) && !pending.has(key) && !failures.has(key)) load(key, tile);
+  function update() {
+    const states = [...visible.values()];
+    let active = states.filter(({ status }) => status === "loading").length;
+    for (const [key, state] of visible) {
+      if (active >= 2) break;
+      if (state.status !== "queued") continue;
+      active++;
+      void load(key, state.tile);
     }
-    const data = [...loaded.values()];
-    const loading = pending.size > 0;
-    const failed = failures.size > 0;
-    const sameData =
-      data.length === view.data.length && data.every((item, index) => item === view.data[index]);
-    if (sameData && loading === view.loading && failed === view.failed) return;
-    view = { data: sameData ? view.data : data, loading, failed };
-    change(view);
+    change({
+      data: states.flatMap((state) => (state.status === "loaded" ? [state.data] : [])),
+      loading: active > 0,
+      failed: states.some(({ status }) => status === "failed"),
+    });
   }
 
-  function load(key: number, tile: OsmEditorTile): void {
+  async function load(key: number, tile: OsmEditorTile) {
     const request = new AbortController();
-    pending.set(key, request);
-    void read(tile, request.signal)
-      .then(
-        (data) => {
-          if (request.signal.aborted) return;
-          loaded.set(key, data);
-        },
-        () => {
-          if (!request.signal.aborted) failures.add(key);
-        },
-      )
-      .finally(() => {
-        if (request.signal.aborted) return;
-        pending.delete(key);
-        update();
-      });
+    visible.set(key, { status: "loading", request });
+    try {
+      const data = await read(tile, request.signal);
+      if (request.signal.aborted) return;
+      visible.set(key, { status: "loaded", data });
+    } catch {
+      if (request.signal.aborted) return;
+      visible.set(key, { status: "failed", tile });
+    }
+    update();
   }
 
-  function retry(): void {
-    failures.clear();
+  function retry() {
+    for (const state of visible.values()) if (state.status === "failed") state.status = "queued";
     update();
   }
 

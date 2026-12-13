@@ -2,6 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   applyOsmPreset,
   diffOsmTags,
+  isOsmText,
   type OsmCoordinate,
   type OsmDraftVertex,
   type OsmSnapNode,
@@ -26,6 +27,9 @@ const ring: OsmCoordinate[] = [
   [2.001, 48.001],
   [2, 48.001],
 ];
+const vertices = ring.map((position) => ({ position }));
+const house = [{ key: "building", value: "house" }];
+const rename = [{ key: "name", value: "Changed" }];
 const nodes = ring.map(function node([lon, lat], index) {
   return { type: "node", id: 100 + index, version: 10 + index, lon, lat };
 });
@@ -124,13 +128,11 @@ test("overlapping and nearby ways are ready to edit from one lookup", async () =
   const overlap = await lookupOsmWays({ point: [2.0005, 48.0005] });
   expect(overlap.way).toBeNull();
   expect(overlap.candidates).toMatchObject([
-    { base, ring, kind: "building" },
+    { base, ring, tags: way.tags },
     {
       base: { id: 43, version: 3 },
       ring,
-      kind: "landuse",
-      value: "construction",
-      description: "Surveyed site",
+      tags: { landuse: "construction", description: "Surveyed site" },
     },
   ]);
   expect(calls.map(({ path }) => path)).toEqual(["/api/0.6/map.json"]);
@@ -161,7 +163,7 @@ test("a visible park corner locates a way whose nodes are far from the click", a
     footprint: [2, 48, 2.008, 48.008],
     corner: [2, 48],
   });
-  expect(result.way).toMatchObject({ base, kind: null, ring: largeRing });
+  expect(result.way).toMatchObject({ base, ring: largeRing });
   expect(calls).toHaveLength(2);
 });
 
@@ -266,7 +268,7 @@ test("edits tags while preserving the node references of an existing way", async
   const feature = await loadOsmFeature(42);
   expect(feature).toMatchObject({ base, ring });
   const receipt = await publishOsmFeature(
-    { base: feature.base, comment: "Field survey", name: 'A & "B"' },
+    { base: feature.base, source: "Field survey", tagChanges: [{ key: "name", value: 'A & "B"' }] },
     "contributor",
   );
   expect(receipt).toEqual({
@@ -278,7 +280,7 @@ test("edits tags while preserving the node references of an existing way", async
   const changeset = calls.find(function isCreate(call) {
     return call.path.endsWith("/create");
   });
-  expect(changeset?.body).toContain('<tag k="comment" v="Field survey"/>');
+  expect(changeset?.body).toContain('<tag k="source" v="Field survey"/>');
   const upload = calls.find(function isUpload(call) {
     return call.path.endsWith("/upload");
   });
@@ -296,9 +298,9 @@ test("edits tags while preserving the node references of an existing way", async
 test("finds and edits a park using only OpenStreetMap data", async function editPark() {
   const calls = osmStub({ tags: { leisure: "park", name: "Playground" } });
   const result = await lookupOsmWays({ point: [2.0005, 48.0005] });
-  expect(result).toMatchObject({ way: { base, kind: null, name: "Playground" }, candidates: [] });
+  expect(result).toMatchObject({ way: { base, tags: { name: "Playground" } }, candidates: [] });
   const feature = await loadOsmFeature(42);
-  expect(feature).toMatchObject({ base, kind: null, value: "" });
+  expect(feature).toMatchObject({ base, tags: { leisure: "park" } });
   await publishOsmFeature(
     {
       base,
@@ -317,7 +319,7 @@ test("finds and edits a park using only OpenStreetMap data", async function edit
     publishOsmFeature(
       osmPublishSchema.parse({
         base: null,
-        ring,
+        vertices,
         tagChanges: [{ key: "surface", value: "grass" }],
       }),
       "contributor",
@@ -361,7 +363,7 @@ test("reuses existing corners without uploading changes to the existing way or n
   const input = osmPublishSchema.parse({
     base: null,
     vertices: adjoiningCorners,
-    preset: "building/house",
+    tagChanges: house,
   });
   expect(await publishOsmFeature(input, "contributor")).toMatchObject({
     status: "published",
@@ -388,10 +390,7 @@ test.each([
   expect(candidate?.vertices[1]?.snapBlocked).toBeUndefined();
   expect(candidate?.walls[0]).toEqual([{ id: way.id, version: way.version }]);
   await expect(
-    publishOsmFeature(
-      { base: null, vertices: adjoiningCorners, preset: "building/house" },
-      "contributor",
-    ),
+    publishOsmFeature({ base: null, vertices: adjoiningCorners, tagChanges: house }, "contributor"),
   ).rejects.toThrow("osmEditor.snapConflict");
   expect(calls.some(({ path }) => path.endsWith("/create"))).toBe(false);
 });
@@ -418,7 +417,7 @@ test("inserts both snapped corners in order into each outline sharing a wall", a
   expect(candidates[0]?.walls[0]).toEqual(owners);
   expect(
     await publishOsmFeature(
-      { base: null, vertices: adjoiningWall(owners), preset: "building/house" },
+      { base: null, vertices: adjoiningWall(owners), tagChanges: house },
       "contributor",
     ),
   ).toMatchObject({ status: "published", wayId: 83, wayVersion: 1 });
@@ -445,19 +444,32 @@ test("rejects stale corner or wall requests before opening a changeset", async (
     adjoiningWall([{ id: way.id, version: way.version }]),
   ]) {
     await expect(
-      publishOsmFeature({ base: null, vertices, preset: "building/house" }, "contributor"),
+      publishOsmFeature({ base: null, vertices, tagChanges: house }, "contributor"),
     ).rejects.toThrow("osmEditor.snapConflict");
   }
   expect(calls.map(({ path }) => path)).toEqual(["/api/0.6/map.json", "/api/0.6/map.json"]);
 });
 
+test.each([409, 412])("an existing way conflict (%i) blocks the stale version", async (status) => {
+  osmStub({ upload: new Response(null, { status }) });
+  await expect(publishOsmFeature({ base, tagChanges: rename }, "contributor")).rejects.toThrow(
+    "osmEditor.conflict",
+  );
+});
+
+test.each([409, 412])("an unsnapped new way has no stale version to lock (%i)", async (status) => {
+  osmStub({ upload: new Response("Upload rejected", { status }) });
+  const result = await publishOsmFeature(
+    { base: null, vertices, tagChanges: house },
+    "contributor",
+  );
+  expect(result).toMatchObject({ status: "rejected", reason: "Upload rejected" });
+});
+
 test("a revision conflict during a snapped upload lets the draft reconnect", async () => {
   const calls = osmStub({ upload: new Response(null, { status: 409 }) });
   await expect(
-    publishOsmFeature(
-      { base: null, vertices: adjoiningCorners, preset: "building/house" },
-      "contributor",
-    ),
+    publishOsmFeature({ base: null, vertices: adjoiningCorners, tagChanges: house }, "contributor"),
   ).rejects.toThrow("osmEditor.snapConflict");
   expect(calls.at(-1)?.path).toEndWith("/close");
 });
@@ -476,7 +488,7 @@ test.each([
       {
         base: null,
         vertices: adjoiningWall([base, { id: other.id, version: other.version }]),
-        preset: "building/house",
+        tagChanges: house,
       },
       "contributor",
     ),
@@ -491,16 +503,16 @@ test("rejects a wall connection whose inserted point would move the outline", as
   if (!first) throw new Error("Missing wall corner in fixture");
   first.position = [2.00075, 48.00005];
   await expect(
-    publishOsmFeature({ base: null, vertices, preset: "building/house" }, "contributor"),
+    publishOsmFeature({ base: null, vertices, tagChanges: house }, "contributor"),
   ).rejects.toThrow("osmEditor.snapConflict");
   expect(calls.some(({ path }) => path.endsWith("/create"))).toBe(false);
 });
 
 test("rejects geometry in existing-way publish requests", () => {
   const moved: OsmCoordinate[] = [[1.9999, 48], ...ring.slice(1)];
-  expect(osmPublishSchema.safeParse({ base, ring: moved, name: "Changed" }).success).toBe(false);
+  expect(osmPublishSchema.safeParse({ base, ring: moved, tagChanges: rename }).success).toBe(false);
   expect(
-    osmPublishSchema.safeParse({ base, vertices: adjoiningCorners, name: "Changed" }).success,
+    osmPublishSchema.safeParse({ base, vertices: adjoiningCorners, tagChanges: rename }).success,
   ).toBe(false);
 });
 
@@ -520,7 +532,7 @@ test("a legacy tag edit ignores child revisions and writes only the current way"
   const calls = osmStub();
   const input = osmPublishSchema.parse({
     base: { ...base, nodeVersions: [1, 1, 1, 1] },
-    name: "Surveyed",
+    tagChanges: rename,
   });
   expect(await publishOsmFeature(input, "contributor")).toMatchObject({ status: "published" });
   const xml = String(calls.find(({ path }) => path.endsWith("/upload"))?.body);
@@ -534,8 +546,7 @@ test("refuses stale way versions before opening a changeset", async function sta
     publishOsmFeature(
       {
         base: { ...base, version: 6 },
-        name: "Changed",
-        comment: "Survey",
+        tagChanges: rename,
       },
       "contributor",
     ),
@@ -552,7 +563,11 @@ test("reads an upgraded grant from OSM and reports new way and changeset IDs", a
   expect(await readOsmScopes("contributor")).toEqual(["openid", "write_api"]);
   expect(
     await publishOsmFeature(
-      osmPublishSchema.parse({ base: null, ring, preset: "landuse/construction" }),
+      osmPublishSchema.parse({
+        base: null,
+        vertices,
+        tagChanges: [{ key: "landuse", value: "construction" }],
+      }),
       "contributor",
     ),
   ).toEqual({ status: "published", wayId: 83, changesetId: 77, wayVersion: 8 });
@@ -580,12 +595,14 @@ test.each([
     const calls = osmStub();
     const input = osmPublishSchema.parse({
       base: null,
-      ring,
-      preset,
-      construction,
-      description: "First & second phase",
-      opening_date: "2096-02",
-      website: "https://example.org/site",
+      vertices,
+      tagChanges: [
+        { key: preset.split("/")[0], value: "construction" },
+        { key: "construction", value: construction },
+        { key: "description", value: "First & second phase" },
+        { key: "opening_date", value: "2096-02" },
+        { key: "website", value: "https://example.org/site" },
+      ],
       source: "Survey & planning notice",
     });
     await publishOsmFeature(input, "contributor");
@@ -611,13 +628,11 @@ test("reads original values, clears explicit blanks and preserves other tags ver
     source: "Old survey",
   };
   const calls = osmStub({ tags });
-  expect(await loadOsmFeature(42)).toMatchObject({
-    construction: tags.construction,
-    website: tags.website,
-    description: tags.description,
-    opening_date: tags.opening_date,
-  });
-  await publishOsmFeature({ base, description: "", source: "New survey" }, "contributor");
+  expect(await loadOsmFeature(42)).toMatchObject({ tags });
+  await publishOsmFeature(
+    { base, tagChanges: [{ key: "description", value: null }], source: "New survey" },
+    "contributor",
+  );
   const upload = calls.find((call) => call.path.endsWith("/upload"))?.body;
   expect(upload).not.toContain('k="description"');
   for (const key of [
@@ -630,28 +645,28 @@ test("reads original values, clears explicit blanks and preserves other tags ver
     expect(upload).toContain(`<tag k="${key}" v="${tags[key]}"/>`);
 });
 
-test("records actual building completion and removes the obsolete construction use", async () => {
-  const calls = osmStub({ tags: { building: "construction", construction: "apartments" } });
-  await publishOsmFeature(
-    { base, preset: "building/apartments", construction_date: "2020" },
-    "contributor",
-  );
-  const upload = calls.find((call) => call.path.endsWith("/upload"))?.body;
-  expect(upload).toContain('<tag k="construction_date" v="2020"/>');
-  expect(upload).not.toContain('k="construction"');
-  expect(upload).not.toMatch(/k="(?:start_date|end_date|opening_date)"/);
-});
-
-test("preserves construction use when the same way also maps a construction site", async () => {
-  const calls = osmStub({
-    tags: { building: "construction", landuse: "construction", construction: "residential" },
-  });
-  expect(await loadOsmFeature(42)).toMatchObject({ otherConstruction: true });
-  await publishOsmFeature({ base, preset: "building/apartments" }, "contributor");
-  expect(calls.find((call) => call.path.endsWith("/upload"))?.body).toContain(
-    '<tag k="construction" v="residential"/>',
-  );
-});
+test.each([true, false])(
+  "preserves intended use only with another construction tag (%s)",
+  async (site) => {
+    const calls = osmStub({
+      tags: {
+        building: "construction",
+        ...(site && { landuse: "construction" }),
+        construction: "residential",
+      },
+    });
+    const feature = await loadOsmFeature(42);
+    const original = new Map(Object.entries(feature.tags));
+    const next = new Map(original);
+    applyOsmPreset(next, "building/apartments", "building/construction");
+    next.set("construction_date", "2020");
+    await publishOsmFeature({ base, tagChanges: diffOsmTags(original, next) }, "contributor");
+    const upload = calls.find((call) => call.path.endsWith("/upload"))?.body;
+    expect(upload).toContain('<tag k="construction_date" v="2020"/>');
+    expect(String(upload).includes('<tag k="construction" v="residential"/>')).toBe(site);
+    expect(upload).not.toMatch(/k="(?:start_date|end_date|opening_date)"/);
+  },
+);
 
 test("publishes the previewed additions, replacements and removals on the same way", async () => {
   const tags = {
@@ -714,7 +729,7 @@ test("creates a way from raw tag edits and rejects invalid tag edits before a ch
   await publishOsmFeature(
     osmPublishSchema.parse({
       base: null,
-      ring,
+      vertices,
       tagChanges: [
         { key: "building", value: "retail" },
         { key: "opening_hours", value: "Mo-Fr 09:00-17:00" },
@@ -729,31 +744,44 @@ test("creates a way from raw tag edits and rejects invalid tag edits before a ch
 
 test("rejects invalid edits before opening a changeset", async () => {
   const calls = osmStub();
-  for (const [changes, error] of [
-    [{ description: "🏠".repeat(256) }, "invalidText"],
-    [{ source: "x\u0000y" }, "invalidText"],
-    [{ website: "javascript:alert(1)" }, "invalidWebsite"],
-    [{ opening_date: "2099-02-29" }, "invalidDate"],
-    [{ opening_date: "2001" }, "openingInPast"],
-    [{ construction_date: "2099" }, "completionInFuture"],
-    [{ construction: "apartments" }, "unsupported"],
-  ] as const) {
+  for (const changes of [
+    { tagChanges: [{ key: "description", value: "🏠".repeat(256) }] },
+    { tagChanges: house, source: "x\u0000y" },
+  ]) {
     await expect(
-      publishOsmFeature(
-        {
-          base: null,
-          vertices: ring.map((position) => ({ position })),
-          preset: "landuse/construction",
-          ...changes,
-        },
-        "contributor",
-      ),
-    ).rejects.toThrow(`osmEditor.${error}`);
+      publishOsmFeature({ base: null, vertices, ...changes }, "contributor"),
+    ).rejects.toThrow("osmEditor.invalidText");
   }
-  await expect(publishOsmFeature({ base, source: "survey" }, "contributor")).rejects.toThrow(
-    "osmEditor.noChanges",
+  await expect(
+    publishOsmFeature({ base, tagChanges: [], source: "survey" }, "contributor"),
+  ).rejects.toThrow("osmEditor.noChanges");
+  expect(osmPublishSchema.safeParse({ base, name: "Lost", tagChanges: rename }).success).toBe(
+    false,
   );
+  expect(osmPublishSchema.safeParse({ base: null, ring, tagChanges: house }).success).toBe(false);
   expect(calls.some((call) => call.path.endsWith("/create"))).toBe(false);
+});
+
+test("OSM text limits count Unicode code points and allow XML whitespace", () => {
+  expect(isOsmText("🏠".repeat(255))).toBeTrue();
+  expect(isOsmText("🏠".repeat(255) + "\n")).toBeFalse();
+  expect(isOsmText("a\tb\r\nc")).toBeTrue();
+  expect(isOsmText("x\ud800")).toBeFalse();
+  expect(isOsmText("x\u0000")).toBeFalse();
+});
+
+test.each([
+  [400, "rejected"],
+  [403, "rejected"],
+  [502, "unknown"],
+  [200, "unknown"],
+] as const)("an upload with status %i and no receipt is %s", async (status, outcome) => {
+  const calls = osmStub({ upload: new Response("no receipt", { status }) });
+  const result = await publishOsmFeature({ base, tagChanges: rename }, "contributor");
+  expect(result).toMatchObject({ status: outcome, changesetId: 77 });
+  if (outcome === "rejected") expect(result).toMatchObject({ reason: "no receipt" });
+  expect(calls.filter(({ path }) => path.endsWith("/upload"))).toHaveLength(1);
+  expect(calls.at(-1)?.path).toEndWith("/close");
 });
 
 test("preserves the changeset link when an upload response is lost", async function lostResponse() {
@@ -763,8 +791,7 @@ test("preserves the changeset link when an upload response is lost", async funct
       {
         base: null,
         vertices: ring.map((position) => ({ position })),
-        preset: "building/yes",
-        comment: "Survey",
+        tagChanges: [{ key: "building", value: "yes" }],
       },
       "contributor",
     ),
@@ -778,7 +805,7 @@ test("preserves the changeset link when an upload response is lost", async funct
 
 test("links only to an existing way on the destination server when an edit response is lost", async function lostEditResponse() {
   osmStub({ upload: new Error("connection lost") });
-  expect(await publishOsmFeature({ base, name: "Changed" }, "contributor")).toEqual({
+  expect(await publishOsmFeature({ base, tagChanges: rename }, "contributor")).toEqual({
     status: "unknown",
     wayId: 42,
     changesetId: 77,
@@ -798,8 +825,7 @@ test("does not upload if the new polygon intersects itself", async function inva
       {
         base: null,
         vertices: crossing.map((position) => ({ position })),
-        preset: "building/yes",
-        comment: "Survey",
+        tagChanges: [{ key: "building", value: "yes" }],
       },
       "contributor",
     ),

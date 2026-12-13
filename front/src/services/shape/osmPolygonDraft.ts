@@ -2,11 +2,7 @@ import type { OsmDraftVertex } from "@shared/osmEditor";
 
 export type OsmPolygonGeometry = { vertices: OsmDraftVertex[]; closed: boolean };
 
-type Edit =
-  | { type: "place"; vertex: OsmDraftVertex }
-  | { type: "move"; index: number; before: OsmDraftVertex; after: OsmDraftVertex }
-  | { type: "finish" }
-  | { type: "clear"; vertices: OsmDraftVertex[] };
+type Edit = "close" | { index: number; before: OsmDraftVertex[]; after: OsmDraftVertex[] };
 
 export class OsmPolygonDraft {
   public current: OsmPolygonGeometry;
@@ -19,26 +15,15 @@ export class OsmPolygonDraft {
 
   private apply(edit: Edit, undo: boolean): void {
     const { vertices, closed } = this.current;
-    switch (edit.type) {
-      case "place":
-        this.current = {
-          vertices: undo ? vertices.slice(0, -1) : [...vertices, edit.vertex],
-          closed,
-        };
-        break;
-      case "move":
-        this.current = {
-          vertices: vertices.with(edit.index, undo ? edit.before : edit.after),
-          closed,
-        };
-        break;
-      case "finish":
-        this.current = { vertices, closed: !undo };
-        break;
-      case "clear":
-        this.current = { vertices: undo ? edit.vertices : [], closed };
-        break;
+    if (edit === "close") {
+      this.current = { vertices, closed: !undo };
+      return;
     }
+    const { index, before, after } = edit;
+    const next = [...vertices];
+    if (undo) next.splice(index, after.length, ...before);
+    else next.splice(index, before.length, ...after);
+    this.current = { vertices: next, closed };
   }
 
   private commit(edit: Edit): void {
@@ -57,28 +42,28 @@ export class OsmPolygonDraft {
       )
     )
       return;
-    this.commit({ type: "place", vertex });
+    this.commit({ index: vertices.length, before: [], after: [vertex] });
   }
 
   public finish(): void {
     const { vertices, closed } = this.current;
-    if (!closed && vertices.length >= 3) this.commit({ type: "finish" });
+    if (!closed && vertices.length >= 3) this.commit("close");
   }
 
   public cancel(): void {
     const { vertices, closed } = this.current;
-    if (!closed && vertices.length > 0) this.commit({ type: "clear", vertices });
+    if (!closed && vertices.length > 0) this.commit({ index: 0, before: vertices, after: [] });
   }
 
   public move(index: number, vertex: OsmDraftVertex): void {
     const before = this.current.vertices[index];
-    if (this.current.closed && before) this.commit({ type: "move", index, before, after: vertex });
+    if (this.current.closed && before) this.commit({ index, before: [before], after: [vertex] });
   }
 
   public step(direction: -1 | 1): boolean {
     const undo = direction === -1;
     const next = (undo ? this.past : this.future).pop();
-    if (!next) return false;
+    if (next === undefined) return false;
     (undo ? this.future : this.past).push(next);
     this.apply(next, undo);
     return true;

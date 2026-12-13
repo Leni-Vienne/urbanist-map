@@ -1,6 +1,7 @@
 <template>
   <Dialog
-    v-model:visible="visible"
+    :visible="true"
+    @update:visible="emit('back')"
     :header="t('ui.reviewChanges')"
     modal
     :closable="false"
@@ -15,16 +16,16 @@
     }"
   >
     <a
-      v-if="wayId"
-      :href="`${sandbox ? sandboxOsmWebsite : liveOsmWebsite}/way/${wayId}`"
+      v-if="input.base"
+      :href="`${sandbox ? sandboxOsmWebsite : liveOsmWebsite}/way/${input.base.id}`"
       target="_blank"
       rel="noopener"
       class="self-start text-sm text-primary-color underline-offset-2 hover:underline"
     >
-      {{ t(sandbox ? "ui.sandboxObject" : "ui.osmObject", { id: wayId }) }}
+      {{ t(sandbox ? "ui.sandboxObject" : "ui.osmObject", { id: input.base.id }) }}
     </a>
-    <div v-if="vertexCount" class="rounded-border border border-surface px-3 py-2 text-sm">
-      <p class="font-medium">{{ t("ui.newOutline", vertexCount) }}</p>
+    <div v-if="vertices.length" class="rounded-border border border-surface px-3 py-2 text-sm">
+      <p class="font-medium">{{ t("ui.newOutline", vertices.length) }}</p>
       <p v-if="connectedCorners" class="mt-1 text-xs text-muted-color">
         {{ t("ui.connectedCorners", connectedCorners) }}
       </p>
@@ -43,7 +44,7 @@
               {{ t("ui.tagKey") }}
             </th>
             <th
-              v-if="!vertexCount"
+              v-if="input.base"
               scope="col"
               class="wrap-anywhere px-2.5 py-2 text-start font-medium"
             >
@@ -56,7 +57,7 @@
         </thead>
         <tbody>
           <tr
-            v-for="{ key, previous, value } in changes"
+            v-for="{ key, previous, value } in input.tagChanges"
             :key="key"
             class="border-t border-surface align-top"
           >
@@ -64,7 +65,7 @@
               <code dir="auto">{{ key }}</code>
             </th>
             <td
-              v-if="!vertexCount"
+              v-if="input.base"
               class="wrap-anywhere whitespace-pre-wrap px-2.5 py-2 text-muted-color"
               dir="auto"
             >
@@ -110,13 +111,13 @@
         autofocus
         :label="t('ui.backToEditing')"
         :disabled="publishing"
-        @click="visible = false"
+        @click="emit('back')"
       />
       <Button
         type="button"
         :label="t(sandbox ? 'ui.publishSandbox' : 'ui.publish')"
         :loading="publishing"
-        :disabled="!canPublish"
+        :disabled="publishing || conflict || Boolean(sourceError)"
         @click="emit('publish')"
       />
     </template>
@@ -125,23 +126,34 @@
 
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { liveOsmWebsite, sandboxOsmWebsite, type diffOsmTags } from "@shared/osmEditor";
+import { computed } from "vue";
+import { liveOsmWebsite, sandboxOsmWebsite, osmFieldError } from "@shared/osmEditor";
+import type { ReviewInput } from "@/services/shape/osmDraft";
 
-defineProps<{
-  changes: ReturnType<typeof diffOsmTags>;
-  wayId?: number;
-  vertexCount: number;
-  connectedCorners: number;
-  connectedWalls: number;
+const props = defineProps<{
+  input: ReviewInput;
   sandbox: boolean;
   language: string;
   errorMessage: string;
-  sourceError: string;
   publishing: boolean;
-  canPublish: boolean;
+  conflict: boolean;
 }>();
-const emit = defineEmits<{ publish: [] }>();
-const visible = defineModel<boolean>("visible", { required: true });
+const emit = defineEmits<{ publish: []; back: [] }>();
 const source = defineModel<string>({ required: true });
 const { t } = useI18n({ useScope: "parent" });
+
+const sourceError = computed(() => {
+  const error = osmFieldError("source", source.value.trim());
+  return error && t(`ui.${error}`);
+});
+const vertices = computed(() => props.input.vertices ?? []);
+const connectedCorners = computed(
+  () => vertices.value.filter(({ snap }) => snap?.type === "node").length,
+);
+const connectedWalls = computed(() => {
+  const ids = vertices.value.flatMap(({ snap }) =>
+    snap?.type === "edge" ? snap.ways.map(({ id }) => id) : [],
+  );
+  return new Set(ids).size;
+});
 </script>

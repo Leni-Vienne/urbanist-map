@@ -9,7 +9,7 @@
         size="small"
         class="shrink-0"
         :aria-label="copy.back"
-        :disabled="publishing"
+        :disabled="view === 'publishing'"
         @click="goBack"
       />
       <h2 class="me-auto text-lg font-semibold">
@@ -20,17 +20,17 @@
       }}</span>
     </header>
     <div
-      ref="body"
       class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 [scrollbar-gutter:stable]"
     >
-      <Message v-if="errorMessage" severity="error" class="mb-3">{{ errorMessage }}</Message>
       <p v-if="view === 'loading'" role="status" class="text-sm">{{ copy.loading }}</p>
       <slot v-else />
     </div>
+    <Message v-if="errorMessage" severity="error" class="mx-4 mb-2">{{ errorMessage }}</Message>
     <footer
       v-if="view === 'edit' || view === 'draw'"
-      class="flex shrink-0 justify-end border-t border-surface px-4 py-2"
+      class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-surface px-4 py-2"
     >
+      <slot name="actions" />
       <Button
         type="button"
         size="small"
@@ -43,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, useTemplateRef, watch } from "vue";
+import { computed, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import editorCopy from "@/locales/osm-editor.json";
 import {
@@ -58,8 +58,16 @@ const props = withDefaults(
   defineProps<{
     target: OsmEditorTarget;
     copyLanguage?: OsmEditorCopyLocale;
-    view?: "loading" | "signIn" | "unknown" | "picker" | "choices" | "edit" | "draw";
-    publishing?: boolean;
+    view?:
+      | "loading"
+      | "signIn"
+      | "unknown"
+      | "picker"
+      | "choices"
+      | "edit"
+      | "draw"
+      | "review"
+      | "publishing";
     reviewDisabled?: boolean;
     errorMessage?: string;
     back?: () => void;
@@ -84,7 +92,6 @@ const language = computed(
     "en",
 );
 const copy = computed(() => editorCopy[language.value]);
-const body = useTemplateRef<HTMLElement>("body");
 
 function goBack(): void {
   if (props.back) {
@@ -97,12 +104,4 @@ function goBack(): void {
     });
   }
 }
-
-watch(
-  () => props.errorMessage,
-  (message) => {
-    if (message) body.value?.scrollTo({ top: 0 });
-  },
-  { flush: "post" },
-);
 </script>

@@ -48,7 +48,7 @@
           :id="`${id}-error-${index}`"
           class="mt-1 text-xs text-(--p-form-field-invalid-placeholder-color)"
         >
-          {{ errors.get(key) }}
+          {{ t(`ui.${errors.get(key)}`) }}
         </p>
       </div>
       <div class="flex items-start gap-2">
