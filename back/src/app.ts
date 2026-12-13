@@ -16,7 +16,6 @@ import { isAllowedCorsOrigin } from "./lib/corsConfig";
 import type { AppEnv } from "./lib/types";
 import { resolveSessionUser } from "./lib/currentUser";
 import { requestLogger } from "./middleware/requestLogger";
-import { logger } from "./services/logger";
 
 const app = new Hono<AppEnv>();
 
@@ -45,7 +44,6 @@ app.use("*", (c: Context<AppEnv, string>, next) => {
   return applySecureHeaders(c, next);
 });
 
-// Grafana alerts on missing successful heartbeats. Keep failures out of the request logger.
 app.get("/api/health", async (c) => {
   c.header("Cache-Control", "no-store");
   try {
@@ -53,18 +51,7 @@ app.get("/api/health", async (c) => {
   } catch {
     return c.json({ status: "unavailable" }, 503);
   }
-  const timestamp = new Date().toISOString();
-  logger.info(
-    {
-      method: "GET",
-      path: "/api/health",
-      status: 200,
-      timestamp,
-    },
-    "Health check",
-  );
-
-  return c.json({ status: "ok", timestamp });
+  return c.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
 // Request logging for everything past the health check, including the cookie-free tile and SEO

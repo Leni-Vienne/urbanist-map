@@ -3,13 +3,7 @@
 
 # Production API
 api.urbanistmap.org {
-    # Keep Grafana's heartbeat through short API replacements without ejecting the only upstream.
-    reverse_proxy 127.0.0.1:3000 {
-        health_uri /api/health
-        health_fails 3
-        health_interval 30s
-        health_timeout 10s
-    }
+    reverse_proxy 127.0.0.1:3000
 
     # A custom match list replaces Caddy's default Content-Type list, so the defaults are
     # re-listed here alongside the MVT tile type (which the defaults do not include).
@@ -35,12 +29,7 @@ api.urbanistmap.org {
 
 # Preview API
 preview-api.urbanistmap.org {
-    reverse_proxy 127.0.0.1:3001 {
-        health_uri /api/health
-        health_fails 3
-        health_interval 30s
-        health_timeout 10s
-    }
+    reverse_proxy 127.0.0.1:3001
 
     encode zstd gzip {
         match {

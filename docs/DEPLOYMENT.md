@@ -29,7 +29,8 @@ Rotate Grafana credentials in `/opt/urbanist-logging/.env.logging` on the VM, th
 Both APIs log client IPs to the host journal. Its retention limits apply across services,
 so Docker's per-container rotation settings no longer bound request log retention.
 
-The [Caddy workflow](../.github/workflows/deploy-caddy.yml) manages both APIs from `production`. Keep Caddy's health checks until the Grafana alert that relies on their logs has been replaced.
+The [Caddy workflow](../.github/workflows/deploy-caddy.yml) manages both APIs from `production`.
+If `/api/health` changes, update both the [VM readiness check](../scripts/urbanist-release.sh) and Grafana’s `Urbanist production API` synthetic check.
 
 ## Local dev against a deployed database
 
