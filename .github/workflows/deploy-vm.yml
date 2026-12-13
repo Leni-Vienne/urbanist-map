@@ -45,7 +45,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.URBANIST_DEPLOY_KEY }}
         run: |
           umask 077
-          printf '%s\n' "${DEPLOY_KEY:?}" > "$RUNNER_TEMP/key"
+          printf '%s\n' "${DEPLOY_KEY:?Missing GitHub environment secret URBANIST_DEPLOY_KEY}" > "$RUNNER_TEMP/key"
           printf '[%s]:54722 %s\n' "${HOST:?}" "${HOST_KEY:?}" > "$RUNNER_TEMP/known_hosts"
           send_file() {
             test -s "$1"

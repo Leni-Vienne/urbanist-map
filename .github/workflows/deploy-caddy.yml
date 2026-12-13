@@ -21,5 +21,6 @@ jobs:
       actions: read
       id-token: write
     uses: ./.github/workflows/deploy-vm.yml
+    secrets: inherit
     with:
       target: caddy
