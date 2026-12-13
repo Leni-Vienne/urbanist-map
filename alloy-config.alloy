@@ -104,12 +104,6 @@ prometheus.relabel "vm" {
   }
 
   rule {
-    source_labels = ["mode"]
-    regex         = "(idle|iowait)?"
-    action        = "keep"
-  }
-
-  rule {
     source_labels = ["__name__"]
     regex = "up|node_scrape_collector_success|node_cpu_seconds_total|" +
             "node_memory_(MemTotal|MemAvailable|Cached|SwapTotal|SwapFree)_bytes|" +
