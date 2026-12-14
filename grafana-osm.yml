@@ -3,11 +3,37 @@ kind: Dashboard
 metadata:
   name: levfnhb
 spec:
-  annotations: []
+  annotations:
+    - kind: AnnotationQuery
+      spec:
+        name: OSM step
+        enable: true
+        hide: false
+        iconColor: "#FF9830"
+        query:
+          kind: DataQuery
+          group: loki
+          version: v0
+          datasource:
+            name: grafanacloud-logs
+          spec:
+            queryType: range
+            expr: |-
+              {service="osm-update"} |= "event=" | logfmt
+              | component="update_daily" | dry_run="0" | event="step_started" | step=~"download|apply|refilter|derive|backfill|extraction|import"
+              | label_format step=`{{- if eq .step "download" -}}1. Download diffs
+                {{- else if eq .step "apply" -}}2. Apply diffs
+                {{- else if eq .step "refilter" -}}3. Re-filter subset
+                {{- else if eq .step "derive" -}}4. Derive sub-PBFs
+                {{- else if eq .step "backfill" -}}5. Backfill geometry
+                {{- else if eq .step "extraction" -}}6. Extract GeoJSON
+                {{- else if eq .step "import" -}}7. Import database
+                {{- end -}}`
+              | line_format `{{.step}}`
   cursorSync: "Off"
   description:
     Daily OSM updates from structured logfmt script events and systemd journal messages. Requires the grafanacloud-logs
-    Loki data source and the shared Alloy collector on the host running osm-update.service. Charts connect reported samples across runs. For continuous host metrics, zoom to a run and open Urbanist VM.
+    Loki data source and the shared Alloy collector on the host running osm-update.service. Charts connect reported samples across runs. The host CPU and RAM panels sample every 15 seconds and every panel marks each step start, so zoom to a run to attribute a spike to a phase; Urbanist VM adds disk, network and pressure for the same host.
   editable: true
   elements:
     panel-4:
@@ -737,8 +763,10 @@ spec:
             transformations: []
         description:
           Systemd cgroup memory/swap peaks. Values such as 5.2G are rounded human-readable accounting values,
-          interpreted as binary units. These describe the OSM service, unlike the host-wide memory panel. Requires the
-          osm_manager Alloy source.
+          interpreted as binary units. The memory peak counts every process of the unit plus page cache charged to
+          it, which is why it normally sits above the largest process peak; the "Service RAM by step" panel splits
+          the two. These describe the OSM service, unlike the host-wide memory panel. Requires the osm_manager
+          Alloy source.
         id: 13
         links: []
         title: Service peak memory and swap
@@ -1127,10 +1155,311 @@ spec:
               interval: 1h
             # Numbered step labels match the duration panel without joining time series.
             transformations: []
-        description: "Largest individual process peak resident memory among measured commands and their waited descendants. For parallel derivation/extraction this is the largest worker peak, not combined simultaneous RAM. It measures process RSS rather than host cache usage and excludes database/container processes outside the command tree. Values are not stacked."
+        description: 'Largest individual process peak resident memory among measured commands and their waited descendants. For parallel derivation/extraction this is the largest worker peak, not combined simultaneous RAM. Compare with the unit peak in "Service RAM by step": a unit total near twice this value ran two workers at once, and anything above that is page cache. It measures process RSS rather than host cache usage and excludes database/container processes outside the command tree. Values are not stacked.'
         id: 19
         links: []
         title: Peak process RAM by step
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                unit: bytes
+                min: 0
+                noValue: No matching logs
+                color:
+                  mode: palette-classic-by-name
+                custom:
+                  drawStyle: line
+                  lineWidth: 2
+                  pointSize: 6
+                  showPoints: always
+                  spanNulls: true
+                  axisCenteredZero: false
+                  axisPlacement: auto
+                  fillOpacity: 0
+              overrides: []
+            options:
+              legend:
+                calcs:
+                  - lastNotNull
+                displayMode: table
+                placement: right
+                showLegend: true
+              tooltip:
+                mode: multi
+                sort: none
+          version: 13.2.0-29316898481
+    panel-20:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  hidden: false
+                  query:
+                    datasource:
+                      name: grafanacloud-prom
+                    group: prometheus
+                    kind: DataQuery
+                    spec:
+                      expr: 100 * avg(sum by (cpu) (rate(node_cpu_seconds_total{job="integrations/unix",instance="urbanist-vm",mode=~"user|nice|system|irq|softirq"}[$__rate_interval])))
+                      instant: false
+                      interval: 15s
+                      legendFormat: Processing
+                      range: true
+                    version: v0
+                  refId: A
+              - kind: PanelQuery
+                spec:
+                  hidden: false
+                  query:
+                    datasource:
+                      name: grafanacloud-prom
+                    group: prometheus
+                    kind: DataQuery
+                    spec:
+                      expr: 100 * avg(rate(node_cpu_seconds_total{job="integrations/unix",instance="urbanist-vm",mode="iowait"}[$__rate_interval]))
+                      instant: false
+                      interval: 15s
+                      legendFormat: Waiting for I/O
+                      range: true
+                    version: v0
+                  refId: B
+            queryOptions:
+              interval: 15s
+            transformations: []
+        description:
+          Host-wide CPU sampled every 15 seconds by the Alloy unix exporter. Processing is the average busy share
+          across all virtual CPUs, with I/O wait separate. The live backend, Docker and the update share this view, so
+          it is not the updater's own CPU. The step markers show which phase was running; the per-step CPU panel
+          attributes CPU to phases without this host noise.
+        id: 20
+        links: []
+        title: Host CPU over time
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                unit: percent
+                min: 0
+                color:
+                  mode: palette-classic
+                custom:
+                  drawStyle: line
+                  lineWidth: 2
+                  pointSize: 0
+                  showPoints: never
+                  spanNulls: false
+                  axisCenteredZero: false
+                  axisPlacement: auto
+                  fillOpacity: 8
+              overrides: []
+            options:
+              legend:
+                calcs:
+                  - lastNotNull
+                  - max
+                displayMode: table
+                placement: right
+                showLegend: true
+              tooltip:
+                mode: multi
+                sort: desc
+          version: 13.2.0-29316898481
+    panel-21:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  hidden: false
+                  query:
+                    datasource:
+                      name: grafanacloud-prom
+                    group: prometheus
+                    kind: DataQuery
+                    spec:
+                      expr: node_memory_MemTotal_bytes{job="integrations/unix",instance="urbanist-vm"} - node_memory_MemAvailable_bytes{job="integrations/unix",instance="urbanist-vm"}
+                      instant: false
+                      interval: 15s
+                      legendFormat: Used
+                      range: true
+                    version: v0
+                  refId: A
+              - kind: PanelQuery
+                spec:
+                  hidden: false
+                  query:
+                    datasource:
+                      name: grafanacloud-prom
+                    group: prometheus
+                    kind: DataQuery
+                    spec:
+                      expr: node_memory_SwapTotal_bytes{job="integrations/unix",instance="urbanist-vm"} - node_memory_SwapFree_bytes{job="integrations/unix",instance="urbanist-vm"}
+                      instant: false
+                      interval: 15s
+                      legendFormat: Swap used
+                      range: true
+                    version: v0
+                  refId: B
+              - kind: PanelQuery
+                spec:
+                  hidden: false
+                  query:
+                    datasource:
+                      name: grafanacloud-prom
+                    group: prometheus
+                    kind: DataQuery
+                    spec:
+                      expr: node_memory_MemTotal_bytes{job="integrations/unix",instance="urbanist-vm"}
+                      instant: false
+                      interval: 15s
+                      legendFormat: Total RAM
+                      range: true
+                    version: v0
+                  refId: C
+            queryOptions:
+              interval: 15s
+            transformations: []
+        description:
+          Host-wide memory sampled every 15 seconds. Used is total RAM minus MemAvailable, so reclaimable cache
+          does not count as used; swap used is currently occupied swap, not paging activity. The live backend, Docker
+          and the update share this view. Step markers attribute a spike to a phase; the per-step RAM panel reports
+          the largest single process peak instead.
+        id: 21
+        links: []
+        title: Host RAM over time
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                unit: bytes
+                min: 0
+                color:
+                  mode: palette-classic
+                custom:
+                  drawStyle: line
+                  lineWidth: 2
+                  pointSize: 0
+                  showPoints: never
+                  spanNulls: false
+                  axisCenteredZero: false
+                  axisPlacement: auto
+                  fillOpacity: 8
+              overrides: []
+            options:
+              legend:
+                calcs:
+                  - lastNotNull
+                  - max
+                displayMode: table
+                placement: right
+                showLegend: true
+              tooltip:
+                mode: multi
+                sort: desc
+          version: 13.2.0-29316898481
+    panel-22:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  hidden: false
+                  query:
+                    datasource:
+                      name: grafanacloud-logs
+                    group: loki
+                    kind: DataQuery
+                    spec:
+                      direction: backward
+                      editorMode: code
+                      expr: |-
+                        last_over_time(
+                          {service="osm-update"}
+                          | logfmt
+                          | component="update_daily" | event="step_completed" | dry_run="0"
+                          | step=~"download|apply|refilter|derive|backfill|extraction|import"
+                          | label_format step=`{{- if eq .step "download" -}}1. Download diffs
+                            {{- else if eq .step "apply" -}}2. Apply diffs
+                            {{- else if eq .step "refilter" -}}3. Re-filter subset
+                            {{- else if eq .step "derive" -}}4. Derive sub-PBFs
+                            {{- else if eq .step "backfill" -}}5. Backfill geometry
+                            {{- else if eq .step "extraction" -}}6. Extract GeoJSON
+                            {{- else if eq .step "import" -}}7. Import database
+                            {{- end -}}`
+                          | max_cgroup_memory_bytes!=""
+                          | unwrap max_cgroup_memory_bytes
+                          | __error__="" [$__auto]
+                        ) by (step)
+                      instant: false
+                      legendFormat: "{{step}} / unit total"
+                      queryType: range
+                      range: true
+                    version: v0
+                  refId: A
+              - kind: PanelQuery
+                spec:
+                  hidden: false
+                  query:
+                    datasource:
+                      name: grafanacloud-logs
+                    group: loki
+                    kind: DataQuery
+                    spec:
+                      direction: backward
+                      editorMode: code
+                      expr: |-
+                        last_over_time(
+                          {service="osm-update"}
+                          | logfmt
+                          | component="update_daily" | event="step_completed" | dry_run="0"
+                          | step=~"download|apply|refilter|derive|backfill|extraction|import"
+                          | label_format step=`{{- if eq .step "download" -}}1. Download diffs
+                            {{- else if eq .step "apply" -}}2. Apply diffs
+                            {{- else if eq .step "refilter" -}}3. Re-filter subset
+                            {{- else if eq .step "derive" -}}4. Derive sub-PBFs
+                            {{- else if eq .step "backfill" -}}5. Backfill geometry
+                            {{- else if eq .step "extraction" -}}6. Extract GeoJSON
+                            {{- else if eq .step "import" -}}7. Import database
+                            {{- end -}}`
+                          | max_cgroup_anon_bytes!=""
+                          | unwrap max_cgroup_anon_bytes
+                          | __error__="" [$__auto]
+                        ) by (step)
+                      instant: false
+                      legendFormat: "{{step}} / processes"
+                      queryType: range
+                      range: true
+                    version: v0
+                  refId: B
+            queryOptions:
+              interval: 1h
+            transformations: []
+        description:
+          Unit cgroup memory sampled every two seconds while a step runs. Total is the quantity systemd reports
+          as the run's memory peak, counting every process of the unit plus page cache charged by reading and writing
+          the PBFs. Processes is anonymous memory, which adds up parallel workers but counts shared pages once. A total
+          far above processes is page cache. Processes near twice the largest process peak in the panel above means
+          two workers ran at once. Empty until a run reports the cgroup fields.
+        id: 22
+        links: []
+        title: Service RAM by step
         vizConfig:
           group: timeseries
           kind: VizConfig
@@ -1198,11 +1527,38 @@ spec:
           spec:
             element:
               kind: ElementReference
+              name: panel-22
+            height: 8
+            width: 24
+            x: 0
+            y: 18
+        - kind: GridLayoutItem
+          spec:
+            element:
+              kind: ElementReference
+              name: panel-20
+            height: 8
+            width: 12
+            x: 0
+            y: 26
+        - kind: GridLayoutItem
+          spec:
+            element:
+              kind: ElementReference
+              name: panel-21
+            height: 8
+            width: 12
+            x: 12
+            y: 26
+        - kind: GridLayoutItem
+          spec:
+            element:
+              kind: ElementReference
               name: panel-12
             height: 8
             width: 12
             x: 0
-            y: 18
+            y: 34
         - kind: GridLayoutItem
           spec:
             element:
@@ -1211,7 +1567,7 @@ spec:
             height: 8
             width: 12
             x: 12
-            y: 18
+            y: 34
         - kind: GridLayoutItem
           spec:
             element:
@@ -1220,7 +1576,7 @@ spec:
             height: 8
             width: 12
             x: 0
-            y: 26
+            y: 42
         - kind: GridLayoutItem
           spec:
             element:
@@ -1229,7 +1585,7 @@ spec:
             height: 8
             width: 12
             x: 12
-            y: 26
+            y: 42
         - kind: GridLayoutItem
           spec:
             element:
@@ -1238,7 +1594,7 @@ spec:
             height: 8
             width: 12
             x: 0
-            y: 34
+            y: 50
         - kind: GridLayoutItem
           spec:
             element:
@@ -1247,7 +1603,7 @@ spec:
             height: 8
             width: 12
             x: 12
-            y: 34
+            y: 50
         - kind: GridLayoutItem
           spec:
             element:
@@ -1256,7 +1612,7 @@ spec:
             height: 8
             width: 12
             x: 0
-            y: 42
+            y: 58
         - kind: GridLayoutItem
           spec:
             element:
@@ -1265,7 +1621,7 @@ spec:
             height: 8
             width: 12
             x: 12
-            y: 42
+            y: 58
         - kind: GridLayoutItem
           spec:
             element:
@@ -1274,7 +1630,7 @@ spec:
             height: 8
             width: 24
             x: 0
-            y: 50
+            y: 66
         - kind: GridLayoutItem
           spec:
             element:
@@ -1283,7 +1639,7 @@ spec:
             height: 9
             width: 24
             x: 0
-            y: 58
+            y: 74
 
   links:
     - {

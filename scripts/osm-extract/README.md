@@ -238,7 +238,8 @@ Timed phases emit `event=step_completed`, a stable `step`, and numeric
 `duration_seconds`. Measured Bash phases and Python phases use a monotonic clock.
 Bash commands run through the standard-library `osm_resources.py` helper; private
 temporary records are combined into the existing completion event, then removed.
-There is no sampling loop or periodic resource log stream. Python is needed for
+While a command runs the helper samples the unit cgroup every two seconds to keep
+its peak, so no periodic resource line reaches the journal. Python is needed for
 Bash resource fields; without it Bash keeps reporting elapsed whole seconds. Exceptions and nonzero shell
 exits produce structured error events; dry-run records carry `dry_run=1` and are
 excluded from dashboard timings. Backfill remains best-effort and reports
@@ -273,6 +274,16 @@ For optimization, each measured pipeline phase reports:
   network, locks, or CPU scheduling; it is not proof of an I/O bottleneck.
 - `max_process_rss_bytes`: the largest individual process peak resident memory.
   Parallel worker peaks are not added, and this is not total simultaneous RAM.
+- `max_cgroup_memory_bytes`: peak unit cgroup memory while commands ran. This is
+  the quantity systemd reports as the run's memory peak, sampled every two seconds
+  instead of at exit. It counts every process of the unit plus the page cache
+  charged to it, so it sits above the largest process peak.
+- `max_cgroup_anon_bytes`, `max_cgroup_file_bytes`: the process and page-cache
+  parts of it. Anonymous memory adds up parallel workers; page cache is PBF and
+  GeoJSON content the kernel retains after reads and writes.
+
+The cgroup fields need cgroup v2 with a readable `memory.current`; they are
+omitted where it is not available.
 
 Python substeps additionally report their own CPU delta, current
 `rss_start_bytes` / `rss_end_bytes` on Linux, and `process_peak_rss_bytes`.
