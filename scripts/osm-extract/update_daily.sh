@@ -153,8 +153,9 @@ fi
 if [[ "$DRY_RUN" -eq 0 ]]; then
     rm -f "${WORK_DIR}/daily_diff_"*.osc.gz
     rm -f "${WORK_DIR}/.osmium_filters_"*.txt
+    rm -f "${WORK_DIR}/.osmium_relations_"*.osm.pbf
     rm -f "${FILTERED_PBF%.osm.pbf}_seq"*.osm.pbf
-    rm -f "${FILTERED_PBF%.osm.pbf}_refiltered.osm.pbf"
+    rm -f "${FILTERED_PBF%.osm.pbf}_refiltered.osm.pbf"*
     rm -f "$FINAL_PBF"
 fi
 
@@ -465,13 +466,24 @@ if [[ ${#OSC_FILES[@]} -gt 0 ]]; then
     # apply-changes merges every changed object from the diffs, filtered or not.
     # Re-filter (same rules as filter_combined.sh step 1) so the PBF only keeps
     # matching objects and does not grow with unrelated planet data on every run.
+    #
+    # Split in two: route/site/public_transport relations reference most of the
+    # world's roads and their nodes, and nothing downstream reads that geometry
+    # from this file. Ways and areas keep reference completion (multipolygon
+    # members must survive); relations are filtered on a relations-only stream,
+    # which preserves their member-relation closure without that geometry.
     osm_step_start refilter "input=$FINAL_PBF"
     REFILTER_RULES="${WORK_DIR}/.osmium_filters_$$.txt"
+    REFILTER_AREA_RULES="${WORK_DIR}/.osmium_filters_areas_$$.txt"
+    REFILTER_RELATIONS="${WORK_DIR}/.osmium_relations_$$.osm.pbf"
+    REFILTER_RELATIONS_KEPT="${WORK_DIR}/.osmium_relations_kept_$$.osm.pbf"
     REFILTERED_PBF="${FILTERED_PBF%.osm.pbf}_refiltered.osm.pbf"
     if [[ "$DRY_RUN" -eq 1 ]]; then
         log_info "[dry-run] build_combined_filters.sh > $REFILTER_RULES"
+        log_info "[dry-run] build_combined_filters.sh --without-route-relations > $REFILTER_AREA_RULES"
     else
         "$SCRIPT_DIR/build_combined_filters.sh" > "$REFILTER_RULES"
+        "$SCRIPT_DIR/build_combined_filters.sh" --without-route-relations > "$REFILTER_AREA_RULES"
     fi
     osm_trim_before_write "$REFILTERED_PBF"
     run osmium tags-filter \
@@ -479,8 +491,28 @@ if [[ ${#OSC_FILES[@]} -gt 0 ]]; then
         --output-format=pbf,pbf_compression=lz4 \
         -o "$REFILTERED_PBF" \
         "$FINAL_PBF" \
+        -e "$REFILTER_AREA_RULES"
+    run osmium cat \
+        --overwrite \
+        --input-format=pbf \
+        --object-type=relation \
+        -o "$REFILTER_RELATIONS" \
+        "$FINAL_PBF"
+    run osmium tags-filter \
+        --overwrite \
+        --output-format=pbf,pbf_compression=lz4 \
+        -o "$REFILTER_RELATIONS_KEPT" \
+        "$REFILTER_RELATIONS" \
         -e "$REFILTER_RULES"
-    run rm -f "$REFILTER_RULES"
+    run osmium merge \
+        --overwrite \
+        --output-format=pbf,pbf_compression=lz4 \
+        -o "${REFILTERED_PBF}.merged" \
+        "$REFILTERED_PBF" \
+        "$REFILTER_RELATIONS_KEPT"
+    run rm -f "$REFILTER_RULES" "$REFILTER_AREA_RULES" \
+        "$REFILTER_RELATIONS" "$REFILTER_RELATIONS_KEPT" "$REFILTERED_PBF"
+    run mv -f "${REFILTERED_PBF}.merged" "$REFILTERED_PBF"
     run mv -f "$REFILTERED_PBF" "$FINAL_PBF"
     osm_step_end
 

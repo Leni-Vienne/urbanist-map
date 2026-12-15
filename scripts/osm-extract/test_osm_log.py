@@ -248,7 +248,8 @@ class PipelineLoggingTest(unittest.TestCase):
         result, _ = self.run_script('update_daily.sh', '--trim')
         self.assertEqual(0, result.returncode, result.stderr)
         calls = self.command_calls()
-        merges = [i for i, call in enumerate(calls) if call[:2] == ['osmium', 'merge']]
+        merges = [i for i, call in enumerate(calls) if call[:2] == ['osmium', 'merge']
+                  and call[call.index('-o') + 1].endswith('_backfilled.osm.pbf')]
         self.assertTrue(merges)
         for index in merges:
             self.assertEqual('fstrim', calls[index - 1][0])
@@ -260,11 +261,12 @@ class PipelineLoggingTest(unittest.TestCase):
         calls = self.command_calls()
         writes = [(i, call[1]) for i, call in enumerate(calls)
                   if call[0] == 'osmium' and '-o' in call]
-        self.assertEqual(['apply-changes', 'tags-filter'], [op for _, op in writes[:2]])
-        for index, _ in writes[:3]:
+        self.assertEqual(['apply-changes', 'tags-filter', 'cat', 'tags-filter', 'merge'],
+                         [op for _, op in writes[:5]])
+        for index, _ in [writes[0], writes[1], writes[5]]:
             self.assertEqual(['fstrim', '--verbose', '--', '/mock filesystem'], calls[index - 1])
         self.assertEqual(3, sum(call[0] == 'fstrim' for call in calls))
-        self.assertEqual(5, len(writes))
+        self.assertEqual(8, len(writes))
         for call in calls:
             if call[0] == 'findmnt':
                 self.assertEqual(str(self.work), call[-1])
