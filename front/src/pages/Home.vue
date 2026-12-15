@@ -156,19 +156,28 @@ onMounted(() => {
     now.value = new Date();
   }, 30_000);
 
-  void restoreSessionAndConsumeAuthParams();
+  void initializePage();
 });
 
-async function restoreSessionAndConsumeAuthParams() {
+async function initializePage() {
+  const { slug } = route.params;
+  const authReturn =
+    route.query["osm-edit"] !== undefined || route.query["auth-return"] || route.query.error;
+  const session = authStore.initialize();
+  if (!authReturn) {
+    if (typeof slug === "string" && slug) void handleProjectDeepLink(slug, viewController.signal);
+    return;
+  }
+
   const current = uiStore.beginNavigation();
-  await authStore.initialize();
+  await session;
   if (viewController.signal.aborted) return;
 
   if (current()) {
     restoreOsmEditor(route.query);
     if (route.query["auth-return"] === "contribute") uiStore.selectTab("contribute");
-    else if (typeof route.params.slug === "string" && route.params.slug)
-      void handleProjectDeepLink(route.params.slug, viewController.signal);
+    else if (typeof slug === "string" && slug)
+      void handleProjectDeepLink(slug, viewController.signal);
   }
   if (typeof route.query.error === "string") {
     if (route.query["auth-return"] === "dialog") uiStore.authModalVisible = true;
@@ -176,20 +185,18 @@ async function restoreSessionAndConsumeAuthParams() {
   }
 
   // Keep the live map hash when replacing the OAuth callback route.
-  if (route.query.error || route.query["osm-edit"] !== undefined || route.query["auth-return"]) {
-    const url = new URL(globalThis.location.href);
-    for (const key of [
-      "error",
-      "error_description",
-      "auth-return",
-      "osm-edit",
-      "osm-frame",
-      "osm-return",
-    ])
-      url.searchParams.delete(key);
-    const path = url.pathname.replace(/\/{2,}/g, "/");
-    void router.replace(path + url.search + url.hash);
-  }
+  const url = new URL(globalThis.location.href);
+  for (const key of [
+    "error",
+    "error_description",
+    "auth-return",
+    "osm-edit",
+    "osm-frame",
+    "osm-return",
+  ])
+    url.searchParams.delete(key);
+  const path = url.pathname.replace(/\/{2,}/g, "/");
+  void router.replace(path + url.search + url.hash);
 }
 
 function getErrorMessage(error: string): string {
@@ -208,7 +215,6 @@ function getErrorMessage(error: string): string {
 onUnmounted(() => {
   viewController.abort();
   uiStore.closeEditor();
-  document.getElementById("project-summary")?.remove();
   if (maintenanceTickInterval !== undefined) {
     globalThis.clearInterval(maintenanceTickInterval);
   }

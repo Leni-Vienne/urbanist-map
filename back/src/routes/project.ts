@@ -1,16 +1,11 @@
 import { publicProcedure, loggedInProcedure, router } from "../trpc";
 import * as z from "zod"; // Smaller bundle compared to 'import { z } from 'zod';
-import { projects, importSources, deletedProjects } from "../db/schema";
-import { eq, and, inArray, type SQL } from "drizzle-orm";
+import { projects } from "../db/schema";
+import { eq, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { db } from "../database";
-import {
-  buildProjectWithLocationQuery,
-  PROJECT_COLUMNS,
-  IMPORT_SOURCE_COLUMNS,
-  publicProjectCondition,
-} from "../db/helpers";
-import { boundaryPathSql } from "../db/projectLocation";
+import { buildProjectWithLocationQuery } from "../db/helpers";
+import { getProjectDetail, getProjectBySlug } from "../db/projectDetail";
 import { getContributionImages } from "../services/contributions";
 
 function requestLanguageCode(acceptLanguage: string | undefined): string {
@@ -18,27 +13,12 @@ function requestLanguageCode(acceptLanguage: string | undefined): string {
   return language && /^[a-z]{2,3}$/i.test(language) ? language.toLowerCase() : "en";
 }
 
-async function getProjectDetail(condition: SQL) {
-  const [project] = await db
-    .select({
-      ...PROJECT_COLUMNS,
-      boundaryPath: boundaryPathSql(),
-      slug: projects.slug,
-      importSource: IMPORT_SOURCE_COLUMNS,
-    })
-    .from(projects)
-    .innerJoin(importSources, eq(importSources.id, projects.importSourceId))
-    .where(and(condition, publicProjectCondition()))
-    .limit(1);
-
-  return project ?? null;
-}
-
 export const projectRouter = router({
   // Get a project by ID (used by vector tile click handler).
   getById: publicProcedure.input(z.object({ id: z.uuid() })).query(async ({ input }) => {
     try {
-      return await getProjectDetail(eq(projects.id, input.id));
+      const detail = await getProjectDetail(eq(projects.id, input.id));
+      return detail?.project ?? null;
     } catch (error) {
       console.error("Error fetching project by id:", error);
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to fetch project" });
@@ -48,34 +28,8 @@ export const projectRouter = router({
   // A removed project's slug still resolves to its last known map location.
   getBySlug: publicProcedure.input(z.object({ slug: z.string() })).query(async ({ input }) => {
     try {
-      const project = await getProjectDetail(eq(projects.slug, input.slug));
-      if (project) {
-        return {
-          found: true as const,
-          project,
-        };
-      }
-
-      const tombstones = await db
-        .select({
-          lat: deletedProjects.lat,
-          lng: deletedProjects.lng,
-        })
-        .from(deletedProjects)
-        .where(eq(deletedProjects.slug, input.slug))
-        .limit(1);
-
-      const tombstone = tombstones[0];
-      if (tombstone) {
-        return {
-          found: false as const,
-          gone: true as const,
-          lat: tombstone.lat,
-          lng: tombstone.lng,
-        };
-      }
-
-      return { found: false as const, gone: false as const };
+      const { result } = await getProjectBySlug(input.slug);
+      return result;
     } catch (error) {
       console.error("Error fetching project by slug:", error);
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to fetch project" });

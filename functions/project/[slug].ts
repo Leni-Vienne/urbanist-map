@@ -1,5 +1,6 @@
 import type { SeoLocation, SeoProject, SeoProjectResponse } from "../../shared/types/seo";
 import { formatProjectDate } from "../../shared/projectDates";
+import { replaceProjectHead } from "../../shared/projectHead";
 import english from "../../front/src/locales/messages/en.json";
 
 interface PagesContext {
@@ -37,19 +38,6 @@ function publicHttpUrl(value: string | null | undefined): string | undefined {
   return undefined;
 }
 
-// Strip the default SEO tags shipped in index.html so the per-project ones replace (not duplicate)
-// them. Matches the identifying attribute anywhere in the tag (attribute order independent) and both
-// self-closed (`/>`) and bare (`>`) forms, so a change in how the shell is serialized can't silently
-// leave duplicate tags behind.
-function stripDefaultSeoTags(html: string): string {
-  return html
-    .replace(/<title>[\s\S]*?<\/title>/i, "")
-    .replace(/<meta\b[^>]*\bname=["']description["'][^>]*>/gi, "")
-    .replace(/<meta\b[^>]*\bproperty=["']og:[^"']*["'][^>]*>/gi, "")
-    .replace(/<meta\b[^>]*\bname=["']twitter:[^"']*["'][^>]*>/gi, "");
-}
-
-// Plain message data is shared even though the Pages Function is bundled separately from Vue.
 const TIMELINE_STATUS_LABELS = new Map<string, string>(Object.entries(english.timelineStatus));
 const TAG_LABELS = new Map<string, string>(Object.entries(english.tags));
 
@@ -106,21 +94,6 @@ function buildJsonLd(
     .replaceAll("&", "\\u0026");
 }
 
-function buildProjectFacts(
-  locationLabel: string | null,
-  statusLabel: string | null,
-  dates: DateFact[],
-  tags: string[],
-): string {
-  const rows = [
-    locationLabel ? `<li>${english.project.location}: ${escapeHtml(locationLabel)}</li>` : "",
-    statusLabel ? `<li>${english.fields.timelineStatus}: ${escapeHtml(statusLabel)}</li>` : "",
-    ...dates.map(({ label, value }) => `<li>${escapeHtml(label)}: ${escapeHtml(value)}</li>`),
-    tags.length > 0 ? `<li>${english.fields.tags}: ${escapeHtml(tags.join(", "))}</li>` : "",
-  ].filter(Boolean);
-  return rows.length > 0 ? `<ul>${rows.join("")}</ul>` : "";
-}
-
 function indefiniteArticle(nextWord: string): "a" | "an" {
   return /^[aeiou]/i.test(nextWord) ? "an" : "a";
 }
@@ -155,12 +128,6 @@ function buildFallbackDescription(
   return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}${where}.`;
 }
 
-/** The two injection points a project page needs: <head> tags and the crawler-visible body block. */
-interface SeoTags {
-  head: string;
-  body: string;
-}
-
 function resolveSeoProjectName(
   name: string | null,
   category: string | null,
@@ -181,10 +148,10 @@ function buildMapViewTag(data: Partial<SeoProject>): string {
 }
 
 // Keep rendering fallbacks for incomplete metadata from older backend deployments.
-function buildLiveTags(data: Partial<SeoProject>): SeoTags {
+function buildLiveTags(data: SeoProject): string {
   const projectName = (data.name ?? "").trim() || null;
-  const locationLabel = data.location?.label ?? null;
-  const canonical = data.canonical ?? `${SITE_URL}/project/${encodeURIComponent(data.slug ?? "")}`;
+  const locationLabel = data.location.label;
+  const canonical = data.canonical;
   const projectImage = publicHttpUrl(data.image);
   const image = projectImage ?? DEFAULT_OG_IMAGE;
   const robots = data.indexable ? "index,follow" : "noindex";
@@ -192,7 +159,7 @@ function buildLiveTags(data: Partial<SeoProject>): SeoTags {
   const statusLabel = data.timelineStatus
     ? (TIMELINE_STATUS_LABELS.get(data.timelineStatus) ?? null)
     : null;
-  const dates = (data.dates ?? []).map(({ key, value }) => ({
+  const dates = data.dates.map(({ key, value }) => ({
     label: english.project.dates[key],
     value: formatProjectDate(value, "en-US"),
   }));
@@ -226,7 +193,7 @@ function buildLiveTags(data: Partial<SeoProject>): SeoTags {
   const c = escapeHtml(canonical);
   const img = escapeHtml(image);
 
-  const head = [
+  return [
     buildMapViewTag(data),
     `<title>${t}</title>`,
     `<meta name="robots" content="${robots}" />`,
@@ -248,19 +215,6 @@ function buildLiveTags(data: Partial<SeoProject>): SeoTags {
   ]
     .filter(Boolean)
     .join("\n    ");
-
-  const source = publicHttpUrl(data.sourceUrl);
-  const body = [
-    `<article id="project-summary" lang="en">`,
-    `<h1>${escapeHtml(name)}</h1>`,
-    `<p>${escapeHtml(description)}</p>`,
-    buildProjectFacts(locationLabel, statusLabel, dates, tags),
-    source ? `<p><a href="${escapeHtml(source)}">${english.project.sourceUrl}</a></p>` : "",
-    `<p><a href="/">Urbanist Map</a></p>`,
-    `</article>`,
-  ].join("\n");
-
-  return { head, body };
 }
 
 function buildGoneOrMissingTags(title: string, description: string): string {
@@ -273,16 +227,6 @@ function buildGoneOrMissingTags(title: string, description: string): string {
   ].join("\n    ");
 }
 
-function injectIntoHead(html: string, tags: string): string {
-  const stripped = stripDefaultSeoTags(html);
-  return stripped.replace(/<\/head>/i, () => `    ${tags}\n  </head>`);
-}
-
-function injectLiveContent(html: string, parts: SeoTags): string {
-  const withHead = injectIntoHead(html, parts.head);
-  return withHead.replace(/<body\b[^>]*>/i, (match) => `${match}\n    ${parts.body}`);
-}
-
 async function fetchSeoProject(backend: string, slug: string): Promise<SeoProjectResponse | null> {
   try {
     const response = await fetch(`${backend}/seo/project/${encodeURIComponent(slug)}`, {
@@ -292,7 +236,7 @@ async function fetchSeoProject(backend: string, slug: string): Promise<SeoProjec
     if (!contentType.includes("application/json")) return null;
     // oxlint-disable-next-line no-unsafe-type-assertion
     const data = (await response.json()) as SeoProjectResponse | null;
-    if (response.status === 200 && data?.status === "ok") return data;
+    if (response.status === 200 && data?.status === "ok" && data.slug === slug) return data;
     if (response.status === 410 && data?.status === "gone") return data;
     if (response.status === 404 && data?.status === "not_found") return data;
     return null;
@@ -312,43 +256,40 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     fetchSeoProject(backend, slug),
   ]);
   if (!shellResponse.ok) return temporaryFailure(null);
-  let html = await shellResponse.text();
+  const shell = await shellResponse.text();
 
-  if (!data) return temporaryFailure(html);
+  if (!data || data.status === "error") return temporaryFailure(shell);
+  let tags: string;
   let status = 200;
-  let cacheControl = "public, max-age=300";
 
   if (data.status === "ok") {
-    html = injectLiveContent(html, buildLiveTags(data));
-  } else if (data.status === "gone") {
-    html = injectIntoHead(
-      html,
-      buildGoneOrMissingTags(
-        "Project unavailable | Urbanist Map",
-        "This project has been completed or removed.",
-      ),
-    );
-    status = 410;
-    cacheControl = "no-cache";
-  } else if (data.status === "not_found") {
-    html = injectIntoHead(
-      html,
-      buildGoneOrMissingTags(
-        "Project not found | Urbanist Map",
-        "This project could not be found.",
-      ),
-    );
-    status = 404;
-    cacheControl = "no-cache";
+    tags = buildLiveTags(data);
   } else {
-    return temporaryFailure(html);
+    const gone = data.status === "gone";
+    status = gone ? 410 : 404;
+    tags = gone
+      ? buildGoneOrMissingTags(
+          "Project unavailable | Urbanist Map",
+          "This project has been completed or removed.",
+        )
+      : buildGoneOrMissingTags(
+          "Project not found | Urbanist Map",
+          "This project could not be found.",
+        );
   }
+
+  if (data.initialData) {
+    const payload = data.initialData.replaceAll("<", "\\u003c");
+    tags += `\n    <script id="initial-project" type="application/json" data-slug="${escapeHtml(slug)}">${payload}</script>`;
+  }
+  const html = replaceProjectHead(shell, tags);
+  if (!html) return temporaryFailure(shell);
 
   return new Response(html, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": cacheControl,
+      "Cache-Control": "no-cache",
     },
   });
 }

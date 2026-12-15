@@ -1,9 +1,9 @@
 import { Hono, type TypedResponse } from "hono";
 import { eq, and, sql, desc } from "drizzle-orm";
 import { db } from "../database";
-import { projects, overlays, deletedProjects } from "../db/schema";
-import { PROJECT_BOUNDS, PROJECT_COORDINATES, publicProjectCondition } from "../db/helpers";
-import { boundaryPathSql } from "../db/projectLocation";
+import { projects, overlays } from "../db/schema";
+import { getProjectBySlug } from "../db/projectDetail";
+import superjson from "superjson";
 import { config } from "../config";
 import type { JsonObject } from "@shared/json";
 import { readProjectDates } from "@shared/projectDates";
@@ -31,10 +31,6 @@ function locationLabel(path: BoundaryPathEntry[]): SeoLocation {
   return { city, state, country, label };
 }
 
-// Absolute, auth-free image URL for og:image and JSON-LD. Mirrors the sidepanel priority:
-// an approved overlay (render preferred over a map overlay), else the external OSM image tag.
-// Wikidata P18 media is intentionally not resolved here (would need a Commons API round-trip); it
-// remains a known small gap for v1.
 async function resolvePrimaryImageUrl(
   projectId: string,
   externalProperties: JsonObject | null,
@@ -74,26 +70,10 @@ seoApp.get("/seo/project/:slug", async (c): Promise<TypedResponse<SeoProjectResp
   const slug = c.req.param("slug");
 
   try {
-    const rows = await db
-      .select({
-        name: projects.name,
-        slug: projects.slug,
-        timelineStatus: projects.timelineStatus,
-        tags: projects.tags,
-        externalLastModified: projects.externalLastModified,
-        ...PROJECT_COORDINATES,
-        indexable: projects.indexable,
-        boundaryPath: boundaryPathSql(),
-        externalProperties: projects.externalProperties,
-        id: projects.id,
-        bounds: PROJECT_BOUNDS,
-      })
-      .from(projects)
-      .where(and(eq(projects.slug, slug), publicProjectCondition()))
-      .limit(1);
-
-    const project = rows[0];
-    if (project) {
+    const lookup = await getProjectBySlug(slug);
+    const initialData = superjson.stringify(lookup.result);
+    if (lookup.status === "ok") {
+      const { project } = lookup.result;
       const location = locationLabel(project.boundaryPath);
       const image = await resolvePrimaryImageUrl(project.id, project.externalProperties);
 
@@ -110,39 +90,29 @@ seoApp.get("/seo/project/:slug", async (c): Promise<TypedResponse<SeoProjectResp
         lat: project.lat,
         lng: project.lng,
         bounds: project.bounds,
-        indexable: project.indexable,
+        indexable: lookup.indexable,
+        initialData,
         location,
         image,
         canonical: `${siteOrigin}/project/${encodeURIComponent(project.slug ?? slug)}`,
       });
     }
 
-    // No live project: check for a tombstone so an indexed URL de-indexes cleanly (410).
-    const tombstones = await db
-      .select({
-        lat: deletedProjects.lat,
-        lng: deletedProjects.lng,
-        status: deletedProjects.status,
-      })
-      .from(deletedProjects)
-      .where(eq(deletedProjects.slug, slug))
-      .limit(1);
-
-    const tombstone = tombstones[0];
-    if (tombstone) {
+    if (lookup.status === "gone") {
       return c.json(
         {
           status: "gone" as const,
           slug,
-          lat: tombstone.lat,
-          lng: tombstone.lng,
-          projectStatus: tombstone.status,
+          lat: lookup.result.lat,
+          lng: lookup.result.lng,
+          projectStatus: lookup.projectStatus,
+          initialData,
         },
         410,
       );
     }
 
-    return c.json({ status: "not_found" as const, slug }, 404);
+    return c.json({ status: "not_found" as const, slug, initialData }, 404);
   } catch (error) {
     console.error("Error resolving SEO project:", error);
     return c.json({ status: "error" as const }, 500);

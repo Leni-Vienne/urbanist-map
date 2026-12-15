@@ -38,6 +38,26 @@ function response(data: unknown): Response {
 }
 
 describe("project detail loading", () => {
+  test("opens the embedded public project without fetching or losing dates", async () => {
+    const fetch = spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected lookup"));
+    const detail = project("maryland");
+    const payload = superjson.stringify({ found: true, project: detail });
+    await handleProjectDeepLink("maryland", new AbortController().signal, payload);
+    expect(useUiStore().selectedProjectId).toBe(detail.id);
+    expect(useProjectStore().getProjectById(detail.id)?.updatedAt).toEqual(detail.updatedAt);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test("a mismatched embedded slug falls back to the requested project", async () => {
+    const fetch = spyOn(globalThis, "fetch").mockResolvedValue(
+      response({ found: true, project: project("requested") }),
+    );
+    const payload = superjson.stringify({ found: true, project: project("different") });
+    await handleProjectDeepLink("requested", new AbortController().signal, payload);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(useUiStore().selectedProjectId).toBe("requested");
+  });
+
   test("a public detail read survives initial session discovery", async () => {
     const store = useProjectStore();
     const id = crypto.randomUUID();

@@ -1,4 +1,5 @@
-import { trpc } from "@/client";
+import superjson from "superjson";
+import { trpc, type RouterOutput } from "@/client";
 import { t } from "@/locales";
 import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -32,14 +33,41 @@ export function useProjectPath() {
   });
 }
 
-export async function handleProjectDeepLink(slug: string, signal: AbortSignal) {
+type SlugResult = RouterOutput["project"]["getBySlug"];
+
+function takeInitialProject(slug: string): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  const script = document.getElementById("initial-project");
+  if (!script) return undefined;
+  script.remove();
+  return script.dataset.slug === slug ? script.textContent : undefined;
+}
+
+function readInitialProject(slug: string, payload: string): SlugResult | undefined {
+  try {
+    const result = superjson.parse<SlugResult>(payload);
+    if (!result.found || result.project.slug === slug) return result;
+  } catch {
+    // An incompatible cached shell can still use the public lookup.
+  }
+  return undefined;
+}
+
+export async function handleProjectDeepLink(
+  slug: string,
+  signal: AbortSignal,
+  payload = takeInitialProject(slug),
+) {
   const projects = useProjectStore();
   const ui = useUiStore();
   const current = ui.beginNavigation(signal);
   const read = projects.beginRead();
-  const result = await loadOrNull(() => trpc.project.getBySlug.query({ slug }, { signal }), {
-    signal,
-  });
+  const initial = payload ? readInitialProject(slug, payload) : undefined;
+  const result =
+    initial ??
+    (await loadOrNull(() => trpc.project.getBySlug.query({ slug }, { signal }), {
+      signal,
+    }));
   if (!result || !current()) return;
 
   if (result.found) {

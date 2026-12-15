@@ -279,7 +279,7 @@ import ProjectSourceRow from "@/components/layout/ProjectSourceRow.vue";
 import ImageLightbox from "@/components/common/ImageLightbox.vue";
 import TagChip from "@/components/common/TagChip.vue";
 
-import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { useDetailProject } from "@/composables/project/useDetailProject";
@@ -325,15 +325,6 @@ const displayedProject = computed(() => {
   return loadStatus.value === "ready" ? project.value : undefined;
 });
 
-// Remove the server-rendered SEO summary once this panel can show the same project. CSS hides
-// it as soon as the app runs, so this is only DOM cleanup.
-function replaceProjectSummary(): void {
-  if (detailPanel.value && displayedProject.value) {
-    document.getElementById("project-summary")?.remove();
-  }
-}
-
-watchPostEffect(replaceProjectSummary);
 const osmEditTarget = computed(() => {
   const current = displayedProject.value;
   return current ? getOsmEditTarget(current, authStore.osmSandbox) : null;

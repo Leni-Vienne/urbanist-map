@@ -27,7 +27,7 @@ export interface SeoProject {
   canonical: string;
 }
 
-export type SeoProjectResponse =
+type ProjectPage =
   | SeoProject
   | {
       status: "gone";
@@ -36,5 +36,6 @@ export type SeoProjectResponse =
       lng: number | null;
       projectStatus: string;
     }
-  | { status: "not_found"; slug: string }
-  | { status: "error" };
+  | { status: "not_found"; slug: string };
+
+export type SeoProjectResponse = (ProjectPage & { initialData: string }) | { status: "error" };

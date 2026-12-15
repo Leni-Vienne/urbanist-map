@@ -1,18 +1,6 @@
-// Local preview for the /project/:slug Cloudflare Pages Function without building or deploying.
-// Calls the Function's onRequest with a mocked Pages context (an ASSETS binding that serves the
-// real index.html shell, plus BACKEND_API_URL) and prints the resulting HTML so you can inspect the
-// injected head and project summary.
-//
-// Usage:
-//   bun run scripts/preview-seo.ts <slug> [backendUrl]
-//   BACKEND_API_URL=http://localhost:3000 bun run scripts/preview-seo.ts my-project-slug
-//
-// Defaults: backend = https://api.urbanistmap.org (prod, read-only GET), shell = front/dist if built
-// else front/index.html. Writes a script-free HTML preview to the working directory.
-
+// Usage: bun run scripts/preview-seo.ts <slug> [backendUrl]
 import { onRequest } from "../functions/project/[slug]";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 
 function ts(): string {
   return new Date().toISOString().slice(11, 23);
@@ -55,26 +43,9 @@ async function main(): Promise<void> {
   log(`Function returned HTTP ${response.status}`);
 
   const headMatch = html.match(/<head>([\s\S]*?)<\/head>/i);
-  const summaryMatch = html.match(/<article id="project-summary"[\s\S]*?<\/article>/i);
-  console.log("\n----- injected <head> -----");
-  console.log(headMatch ? headMatch[1].trim() : "(no <head> found)");
-  console.log("\n----- project summary -----");
-  console.log(summaryMatch ? summaryMatch[0] : "(no project summary)");
-
-  const outPath = join(process.cwd(), `preview-seo-${slug.replace(/[^a-z0-9-]/gi, "_")}.html`);
-  writeFileSync(outPath, toViewableHtml(html), "utf8");
-  log(`Viewable HTML written to ${outPath} (open in browser)`);
-}
-
-function toViewableHtml(html: string): string {
-  return (
-    html
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-      .replace(/<script\b[^>]*\/?>/gi, "")
-      .replace(/<link\b[^>]*rel="(?:modulepreload|stylesheet)"[^>]*>/gi, "")
-      // Collapse the blank-line residue left where the strip passes above removed tags.
-      .replace(/(?:[ \t]*\r?\n){2,}/g, "\n")
-  );
+  const head = headMatch?.[1] ?? "";
+  log(`Initial project payload: ${head.includes('id="initial-project"') ? "present" : "absent"}`);
+  console.log(head.split('<script id="initial-project"')[0].trim().slice(-3000));
 }
 
 main().catch((error) => {

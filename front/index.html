@@ -7,6 +7,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
+    <!--project-head:start-->
     <meta
       name="description"
       content="Explore 400,000+ urban projects on a collaborative world map. Discover ongoing construction, project proposals and developments from cities worldwide"
@@ -29,6 +30,7 @@
       content="Preview of the website, showing a sidemenu and a map filled with project markers"
     />
     <meta name="twitter:card" content="summary_large_image" />
+    <!--project-head:end-->
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -49,49 +51,7 @@
       * {
         unicode-bidi: plaintext;
       }
-
-      /* Server-rendered SEO summary: a no-JS fallback that must not paint once the app runs. */
-      html.js #project-summary {
-        display: none;
-      }
-
-      html:not(.js) body:has(> #project-summary) {
-        overflow: auto;
-      }
-
-      #project-summary {
-        max-width: 44rem;
-        margin: 0 auto;
-        padding: 1.5rem;
-        color: var(--p-text-color, CanvasText);
-        background: var(--p-content-background, Canvas);
-        overflow-wrap: anywhere;
-      }
-
-      #project-summary h1 {
-        font-size: 1.5rem;
-        font-weight: 600;
-      }
-
-      #project-summary p,
-      #project-summary ul {
-        margin-block: 0.75rem;
-      }
-
-      #project-summary p {
-        white-space: pre-line;
-      }
-
-      #project-summary a {
-        color: var(--p-primary-color, LinkText);
-        text-decoration: underline;
-      }
     </style>
-
-    <script>
-      // Mark a JS-capable client before <body> parses so the SEO fallback never flashes.
-      document.documentElement.classList.add("js");
-    </script>
   </head>
 
   <body>

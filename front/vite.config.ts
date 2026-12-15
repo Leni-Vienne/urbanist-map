@@ -6,6 +6,7 @@ import {
   type PluginOption,
   type UserConfig,
 } from "vite";
+import { replaceProjectHead } from "../shared/projectHead";
 import vue from "@vitejs/plugin-vue";
 import Components from "unplugin-vue-components/vite";
 import { PrimeVueResolver } from "@primevue/auto-import-resolver";
@@ -67,6 +68,17 @@ async function createViteConfig({ command, isPreview, mode }: ConfigEnv): Promis
       },
     },
     plugins: [
+      {
+        name: "check-project-head",
+        apply: "build",
+        transformIndexHtml: {
+          order: "post",
+          handler(html) {
+            if (!replaceProjectHead(html, ""))
+              throw new Error("Missing or duplicate project metadata markers");
+          },
+        },
+      },
       {
         name: "bundle-report-clean",
         apply: "build",
