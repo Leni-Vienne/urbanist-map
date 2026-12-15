@@ -47,6 +47,7 @@ import {
   osmSnapshotCanPrune,
 } from "./osmImportFreshness";
 import { logOsmEvent } from "./osmLog";
+import { readGeoJsonFeatures } from "./osmGeoJson";
 import { liveOsmSourceSlug, osmProjectSource } from "../lib/osmServer";
 
 // Manual imports use the repository's worldwide extract from any working directory.
@@ -75,6 +76,10 @@ const GEOJSON_PATHS = [
 
 // Batch rows to limit both commits and the size of each JSON recordset.
 const UPSERT_BATCH_SIZE = 1000;
+
+// Progress interval for the streamed FeatureCollection, whose length is not
+// known upfront. Kept independent of the batch size so logs stay readable.
+const FILE_PROGRESS_EVERY = 50_000;
 
 // Set --full (or OSM_FULL_REIMPORT=1) to bypass the unchanged-row skip and re-derive every feature.
 // Use it after changing importer-only derivation logic (date parsing, source-url rules, etc.) when the
@@ -308,54 +313,40 @@ async function main() {
   for (const geojsonPath of GEOJSON_PATHS) {
     const fileStarted = performance.now();
     const file = path.basename(geojsonPath);
-    const geojson = JSON.parse(fs.readFileSync(geojsonPath, "utf8")) as GeoJSON.FeatureCollection;
-    if (geojson.type !== "FeatureCollection" || !Array.isArray(geojson.features)) {
-      throw new Error(`Expected a GeoJSON FeatureCollection: ${geojsonPath}`);
-    }
-    if (geojson.features.length === 0) {
-      pruneAllowed = false;
-      log("prune_disabled", { reason: "empty_input", file }, "warning");
-    }
-    log("file_started", { file, features: geojson.features.length });
+    log("file_started", { file });
 
     const allStatuses = new Map<string, number>();
     let noName = 0;
     let noTags = 0;
-    const externalIds = geojson.features.map((feature) => String(feature.id ?? "").trim());
-    const revisions = geojson.features.map(computeOsmFeatureRevision);
-    const unchangedFeatures = externalIds.map((externalId, index) => {
-      return Boolean(
-        externalId &&
-        shouldSkipOsmFeature(
-          existingRevisionByExternalId.get(externalId),
-          revisions[index]!,
-          FULL_REIMPORT,
-        ),
-      );
-    });
-
+    let processed = 0;
     let inserted = 0;
     let skipped = 0;
     let unchanged = 0;
-    const reportEvery = Math.max(UPSERT_BATCH_SIZE, Math.ceil(geojson.features.length / 16));
-    let nextReport = reportEvery;
+    let nextReport = FILE_PROGRESS_EVERY;
     const pendingRows: OsmProjectImportRow[] = [];
 
-    for (let i = 0; i < geojson.features.length; i++) {
-      if (i >= nextReport) {
-        log("file_progress", { file, processed: i, features: geojson.features.length });
-        nextReport += reportEvery;
+    // One feature at a time: the collections hold 600k+ features and parsing
+    // them whole costs several GB for a handful of changed rows.
+    for await (const feature of readGeoJsonFeatures(geojsonPath)) {
+      processed++;
+      if (processed >= nextReport) {
+        log("file_progress", { file, processed });
+        nextReport += FILE_PROGRESS_EVERY;
       }
-      const feature = geojson.features[i]!;
       const featureProps = feature.properties ?? {};
-      const externalId = externalIds[i]!;
+      const externalId = String(feature.id ?? "").trim();
+      const revision = computeOsmFeatureRevision(feature);
       const encounteredInRun = encounteredExternalIds.has(externalId);
       if (externalId) {
         if (encounteredInRun) duplicateExternalIds.add(externalId);
         encounteredExternalIds.add(externalId);
       } else {
         pruneAllowed = false;
-        log("row_skipped", { file, feature_index: i, reason: "missing_external_id" }, "warning");
+        log(
+          "row_skipped",
+          { file, feature_index: processed, reason: "missing_external_id" },
+          "warning",
+        );
         skipped++;
         continue;
       }
@@ -369,7 +360,9 @@ async function main() {
       if (!fields.name) noName++;
       if (!fields.tags) noTags++;
 
-      if (unchangedFeatures[i]) {
+      if (
+        shouldSkipOsmFeature(existingRevisionByExternalId.get(externalId), revision, FULL_REIMPORT)
+      ) {
         unchanged++;
         continue;
       }
@@ -403,14 +396,14 @@ async function main() {
           importSourceId: importSource.id,
           externalId,
           externalLastModified: osmLastModified,
-          externalRevision: revisions[i]!,
+          externalRevision: revision,
           lastImportedAt: syncStartTime,
           geometry,
         });
       } catch (rowErr) {
         log(
           "row_build_failed",
-          { file, feature_index: i, external_id: externalId, error: rowErr },
+          { file, feature_index: processed, external_id: externalId, error: rowErr },
           "error",
         );
         skipped++;
@@ -422,6 +415,11 @@ async function main() {
         skipped += batchSkipped;
         pendingRows.length = 0;
       }
+    }
+
+    if (processed === 0) {
+      pruneAllowed = false;
+      log("prune_disabled", { reason: "empty_input", file }, "warning");
     }
 
     // Flush remaining rows
@@ -437,7 +435,7 @@ async function main() {
     globalUnchanged += unchanged;
     log("file_completed", {
       file,
-      features: geojson.features.length,
+      features: processed,
       upserted: inserted,
       unchanged,
       skipped,
@@ -507,17 +505,13 @@ async function main() {
     try {
       const seenExternalIds = [...encounteredExternalIds];
       await db.execute(sql`CREATE TEMP TABLE seen_external_ids (external_id text PRIMARY KEY)`);
-      const SEEN_INSERT_CHUNK = 5000;
-      for (let off = 0; off < seenExternalIds.length; off += SEEN_INSERT_CHUNK) {
-        const chunk = seenExternalIds.slice(off, off + SEEN_INSERT_CHUNK);
-        const values = sql.join(
-          chunk.map((id) => sql`(${id})`),
-          sql`, `,
-        );
-        await db.execute(
-          sql`INSERT INTO seen_external_ids (external_id) VALUES ${values} ON CONFLICT DO NOTHING`,
-        );
-      }
+      // One statement instead of hundreds: the ids only exist to make the prune
+      // anti-join cheap. The text cast is required: bun binds a JS string cast
+      // straight to jsonb as a jsonb string, not as the array it contains.
+      await db.execute(sql`
+        INSERT INTO seen_external_ids (external_id)
+        SELECT DISTINCT value FROM jsonb_array_elements_text((${JSON.stringify(seenExternalIds)}::text)::jsonb)
+      `);
       pruneSafe = true;
       log("seen_ids_loaded", { features: seenExternalIds.length, prune_enabled: pruneSafe });
     } catch (err) {
