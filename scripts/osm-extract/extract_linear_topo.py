@@ -14,6 +14,7 @@ import math
 import re
 import argparse
 import osmium
+from array import array
 from collections import defaultdict
 from itertools import combinations
 from shapely.affinity import scale
@@ -106,6 +107,39 @@ class UnionFind:
 def snap_coord(coord, precision=6):
     """Snap coordinate to grid (precision decimals ≈ 0.1m at precision=6)."""
     return (round(coord[0], precision), round(coord[1], precision))
+
+
+class Coords:
+    """Flat coordinate storage for one way.
+
+    A list of (lon, lat) tuples costs a tuple, two float objects and a list slot
+    per point, over 100 bytes. Two doubles per point in an array is 16 bytes,
+    and the ways dict is most of the extractor's resident memory.
+    """
+
+    __slots__ = ('data',)
+
+    def __init__(self):
+        self.data = array('d')
+
+    def append(self, lon, lat):
+        self.data.append(lon)
+        self.data.append(lat)
+
+    def __len__(self):
+        return len(self.data) // 2
+
+    def __getitem__(self, index):
+        length = len(self)
+        if index < 0:
+            index += length
+        if not 0 <= index < length:
+            raise IndexError(index)
+        return (self.data[2 * index], self.data[2 * index + 1])
+
+    def __iter__(self):
+        data = self.data
+        return ((data[i], data[i + 1]) for i in range(0, len(data), 2))
 
 
 def compute_bearing(coords):
@@ -253,7 +287,10 @@ class WayGeometryHandler(osmium.SimpleHandler):
         if not is_transport_way(tags):
             return
         try:
-            coords = [(n.location.lon, n.location.lat) for n in w.nodes if n.location.valid()]
+            coords = Coords()
+            for node in w.nodes:
+                if node.location.valid():
+                    coords.append(node.location.lon, node.location.lat)
             if len(coords) >= 2:
                 self.ways[w.id] = {
                     'coords': coords,

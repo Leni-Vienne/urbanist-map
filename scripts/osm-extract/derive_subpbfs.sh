@@ -5,7 +5,8 @@
 #   *_proposed_areal.osm.pbf     , building/area features (areal)
 #   *_proposed_relations.osm.pbf , relations only (linear Pass 2)
 #
-# All three read the source independently, so they run in parallel. osmium
+# All three read the source independently and run one after another to keep the
+# step's memory peak at a single worker (see the note at the run site).
 # tags-filter keeps nodes referenced by matching ways by default, so geometry
 # already baked into the source (e.g. by backfill_geometry.sh) flows into the
 # sub-PBFs without re-fetching.
@@ -64,31 +65,23 @@ WAYS_PBF="${BASE_PREFIX}_proposed_ways.osm.pbf"
 AREAL_PBF="${BASE_PREFIX}_proposed_areal.osm.pbf"
 RELATIONS_PBF="${BASE_PREFIX}_proposed_relations.osm.pbf"
 
-# libosmium's PBF parser uses a pool per process: OSMIUM_POOL_THREADS, default
-# nproc-2 (4 on the 6-core host). Four per worker benchmarked faster than
-# 1/2/3/6/8 for these three concurrent workers. `num_threads` is not an osmium
-# option; it is silently ignored, so do not pass it.
-osm_step_start derive "input=$SOURCE" "workers=3" "pool=${OSMIUM_POOL_THREADS:-auto}"
+# All three read the source independently. They run one after another on purpose:
+# each worker holds about 2.4 GB of reference-completion ID maps, so overlapping
+# them made the step peak at 4.66 GiB anon versus 2.44 GB sequential, for only a
+# few seconds less wall time. Pool threads do not change that memory (measured
+# 2.43-2.44 GB at 1, 2 or 4 threads) but 4 is much faster, so keep the default.
+osm_step_start derive "input=$SOURCE" "workers=sequential" "pool=${OSMIUM_POOL_THREADS:-auto}"
 # All three outputs share a directory; finish one trim before any worker writes.
 osm_trim_before_write "$WAYS_PBF"
 run osmium tags-filter --overwrite --input-format=pbf \
-    -o "$WAYS_PBF" "$SOURCE" -e "$LINEAR_FILTERS" &
-PID_WAYS=$!
+    -o "$WAYS_PBF" "$SOURCE" -e "$LINEAR_FILTERS" \
+    || { rc=$?; log_error "Derivation failed" "worker=ways" "exit_code=$rc"; exit 1; }
 run osmium tags-filter --overwrite --input-format=pbf \
-    -o "$AREAL_PBF" "$SOURCE" -e "$AREAL_FILTERS" &
-PID_AREAL=$!
+    -o "$AREAL_PBF" "$SOURCE" -e "$AREAL_FILTERS" \
+    || { rc=$?; log_error "Derivation failed" "worker=areal" "exit_code=$rc"; exit 1; }
 run osmium cat --overwrite --input-format=pbf \
-    --object-type=relation -o "$RELATIONS_PBF" "$SOURCE" &
-PID_REL=$!
-# Collect all statuses before failing, so one job failing does not leave the
-# others running as orphans that race a subsequent retry.
-RC_WAYS=0; RC_AREAL=0; RC_REL=0
-wait $PID_WAYS  || RC_WAYS=$?
-wait $PID_AREAL || RC_AREAL=$?
-wait $PID_REL   || RC_REL=$?
-[[ "$RC_WAYS"  -eq 0 ]] || { log_error "Derivation failed" "worker=ways" "exit_code=$RC_WAYS"; exit 1; }
-[[ "$RC_AREAL" -eq 0 ]] || { log_error "Derivation failed" "worker=areal" "exit_code=$RC_AREAL"; exit 1; }
-[[ "$RC_REL"   -eq 0 ]] || { log_error "Derivation failed" "worker=relations" "exit_code=$RC_REL"; exit 1; }
+    --object-type=relation -o "$RELATIONS_PBF" "$SOURCE" \
+    || { rc=$?; log_error "Derivation failed" "worker=relations" "exit_code=$rc"; exit 1; }
 
 osm_step_end
 if [[ "$DRY_RUN" -eq 0 ]]; then

@@ -1155,7 +1155,7 @@ spec:
               interval: 1h
             # Numbered step labels match the duration panel without joining time series.
             transformations: []
-        description: 'Largest individual process peak resident memory among measured commands and their waited descendants. For parallel derivation/extraction this is the largest worker peak, not combined simultaneous RAM. Compare with the unit peak in "Service RAM by step": a unit total near twice this value ran two workers at once, and anything above that is page cache. It measures process RSS rather than host cache usage and excludes database/container processes outside the command tree. Values are not stacked.'
+        description: 'Largest individual process peak resident memory among measured commands and their waited descendants. For parallel extraction this is the largest worker peak, not combined simultaneous RAM. Compare with the unit peak in "Service RAM by step": a unit total near twice this value ran two workers at once, and anything above that is page cache. It measures process RSS rather than host cache usage and excludes database/container processes outside the command tree. Values are not stacked.'
         id: 19
         links: []
         title: Peak process RAM by step

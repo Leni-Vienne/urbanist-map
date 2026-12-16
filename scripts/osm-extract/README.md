@@ -118,8 +118,8 @@ Trimming is disabled by default. Pass `--trim` to any Bash pipeline entry point
 their child scripts. The supplied `osm-update.service` opts in with `--trim`.
 When enabled, before large PBF writes (filtering, diff application, re-filtering,
 boundary filtering, and each backfill merge), the scripts run `fstrim` on the destination
-filesystem resolved by `findmnt`. The three parallel sub-PBF derivations share
-one trim before any worker starts. Small fetched-geometry batch sorts are excluded.
+filesystem resolved by `findmnt`. The three sub-PBF derivations share one trim
+before the first one starts. Small fetched-geometry batch sorts are excluded.
 `fstrim` and `findmnt` are provided by util-linux; trimming needs sufficient
 privileges and filesystem/device support. Missing tools or failed trims produce
 a warning and processing continues. Dry runs only log the intended trim.
