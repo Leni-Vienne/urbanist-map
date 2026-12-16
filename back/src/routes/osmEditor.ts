@@ -136,10 +136,25 @@ export const osmEditorRouter = router({
       throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "osmEditor.rateLimited" });
     }
     publishing.add(userId);
+    const startedAt = Date.now();
     try {
       const token = await osmWriteToken(userId, ctx.hono);
       if (!token) throw needsAuthorization();
       const result = await publishOsmFeature(input, token);
+      logger.info(
+        {
+          event: "osm_publish",
+          action: input.base ? "edit" : "create",
+          outcome: result.status,
+          wayId: result.wayId ?? "",
+          changesetId: result.changesetId,
+          userId,
+          username: ctx.user.username ?? "",
+          duration: Date.now() - startedAt,
+          ...(result.status === "rejected" ? { reason: result.reason } : {}),
+        },
+        "OSM edit publish finished",
+      );
       if (result.status !== "rejected") invalidateOsmSnappingTiles();
       if (result.status !== "published") return result;
       const { changesetId, wayId, wayVersion } = result;
@@ -154,6 +169,19 @@ export const osmEditorRouter = router({
         return { ...receipt, urbanistSync: "deferred" as const, projectId: null };
       }
     } catch (error) {
+      logger.warn(
+        {
+          event: "osm_publish",
+          action: input.base ? "edit" : "create",
+          outcome: "error",
+          code: error instanceof TRPCError ? error.code : "INTERNAL_SERVER_ERROR",
+          reason: error instanceof Error ? error.message : String(error),
+          userId,
+          username: ctx.user.username ?? "",
+          duration: Date.now() - startedAt,
+        },
+        "OSM edit publish failed",
+      );
       if (error instanceof TRPCError && error.message === "osmEditor.snapConflict")
         invalidateOsmSnappingTiles();
       throw error;

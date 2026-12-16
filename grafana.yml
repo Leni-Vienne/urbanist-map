@@ -1031,6 +1031,59 @@ spec:
                 mode: single
                 sort: none
           version: 13.2.0-29316898481
+    panel-21:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  hidden: false
+                  query:
+                    datasource:
+                      name: grafanacloud-logs
+                    group: loki
+                    kind: DataQuery
+                    spec:
+                      direction: backward
+                      editorMode: code
+                      expr: |-
+                        {container=~".*${backend:regex}"}
+                        | json event="event", action="action", outcome="outcome", wayId="wayId", changesetId="changesetId", userId="userId", username="username", code="code", reason="reason"
+                        | event="osm_publish"
+                        | line_format `{{.action}} way {{if .wayId}}{{.wayId}}{{else}}-{{end}} {{.outcome}} by {{if .username}}{{.username}}{{else}}{{.userId}}{{end}}{{if .changesetId}} changeset {{.changesetId}}{{end}}{{if .code}} {{.code}}{{end}}{{if .reason}} {{.reason}}{{end}}`
+                      instant: false
+                      legendFormat: ""
+                      queryType: range
+                      range: true
+                      maxLines: 500
+                    version: v0
+                  refId: A
+            queryOptions: {}
+            transformations: []
+        description: One line per OSM edit, newest first (action, way id, outcome, contributor, changeset). The contributor is the Urbanist username, or the internal user id when no username is set. Open a changeset at openstreetmap.org/changeset/{changesetId}.
+        id: 21
+        links: []
+        title: OSM edits
+        vizConfig:
+          group: logs
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults: {}
+              overrides: []
+            options:
+              dedupStrategy: none
+              enableLogDetails: true
+              prettifyLogMessage: false
+              showCommonLabels: false
+              showLabels: false
+              showTime: true
+              sortOrder: Descending
+              wrapLogMessage: true
+          version: 13.2.0-29316898481
   layout:
     kind: GridLayout
     spec:
@@ -1116,6 +1169,15 @@ spec:
             width: 24
             x: 0
             "y": 56
+        - kind: GridLayoutItem
+          spec:
+            element:
+              kind: ElementReference
+              name: panel-21
+            height: 12
+            width: 24
+            x: 0
+            "y": 65
   links: []
   liveNow: false
   preferences:
