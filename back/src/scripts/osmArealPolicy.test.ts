@@ -56,6 +56,18 @@ test("excludes administrative, utility, and linear features before applying area
   expect(project({ building: "construction", highway: "cycleway" })).toBeNull();
 });
 
+test("treats future amenity targets as development areas", () => {
+  expect(project({ "proposed:amenity": "prison", name: "Prison" })).toMatchObject({
+    transport_type: "building",
+    project_status: "proposed",
+  });
+  expect(project({ "construction:amenity": "school", name: "School" })).toMatchObject({
+    transport_type: "building",
+    project_status: "under_construction",
+  });
+  expect(project({ "proposed:amenity": "no", name: "Nothing" })).toBeNull();
+});
+
 test("applies the 400 square metre floor area gate to generic developments", () => {
   const tags = { building: "construction", "building:levels": "2" };
   expect(project(tags, 199)).toBeNull();

@@ -43,7 +43,7 @@ def might_be_areal_project(tags):
         or any(tags.get(key) in STAGES for key in ('building', 'leisure', 'amenity'))
         or any(tags.get(stage) for stage in STAGES)
         or any(tags.get(f'{stage}:{key}') not in (None, '', 'no')
-               for stage in STAGES for key in ('building', 'landuse', 'leisure'))
+               for stage in STAGES for key in ('building', 'landuse', 'leisure', 'amenity'))
     )
 
 

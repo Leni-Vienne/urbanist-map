@@ -37,6 +37,12 @@ class LifecycleLanduseTest(unittest.TestCase):
                     self.assertEqual('building', props['transport_type'])
                     self.assertEqual(value, props[key])
 
+    def test_amenity_future_use_is_a_project(self):
+        features = self.extract({'proposed:amenity': 'prison', 'name': 'Prison'})
+        self.assertEqual(1, len(features))
+        self.assertEqual('building', features[0]['properties']['transport_type'])
+        self.assertEqual('proposed', features[0]['properties']['project_status'])
+
     def test_recreation_landuses_and_leisure_use_park_category(self):
         for state, status in [('proposed', 'proposed'), ('planned', 'planned'),
                               ('construction', 'under_construction')]:

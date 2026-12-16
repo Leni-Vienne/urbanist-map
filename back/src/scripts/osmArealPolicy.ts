@@ -199,6 +199,7 @@ function classifyArealTags(tags: OsmTags): ArealKind | null {
   const futureBuildings = areaTargets(tags, "building");
   const futureLanduses = areaTargets(tags, "landuse");
   const futureLeisure = areaTargets(tags, "leisure");
+  const futureAmenities = areaTargets(tags, "amenity");
   if (
     [tags.boundary, ...areaTargets(tags, "boundary"), ...lifecycleValues].includes("administrative")
   )
@@ -228,7 +229,7 @@ function classifyArealTags(tags: OsmTags): ArealKind | null {
     landuse === "construction" ||
     building !== "" ||
     [leisure, amenity].some((value) => LIFECYCLE_STATES.includes(value)) ||
-    [...futureBuildings, ...futureLanduses].some(Boolean) ||
+    [...futureBuildings, ...futureLanduses, ...futureAmenities].some(Boolean) ||
     futureLeisure.some((value) => PARK_TYPES.has(value));
   if (
     areaContext
@@ -250,6 +251,7 @@ function classifyArealTags(tags: OsmTags): ArealKind | null {
     landuse === "construction" ||
     lifecycleValues.some((value) => NONHOUSE_TYPES.has(value)) ||
     futureBuildings.some(active) ||
+    futureAmenities.some(active) ||
     futureLanduses.some((value) => DEVELOPMENT_LANDUSES.has(value)) ||
     (!futureLanduses.some(active) &&
       (construction === "yes" || active(tags.proposed) || active(tags.planned)))
@@ -267,6 +269,7 @@ export function arealStatus(tags: OsmTags, fallback = "under_construction"): str
       [tags.building, tags.leisure, tags.amenity].includes(stage) ||
       (stage === "construction" && tags.landuse === stage) ||
       active(tags[`${stage}:building`]) ||
+      active(tags[`${stage}:amenity`]) ||
       PROJECT_LANDUSES.has(tags[`${stage}:landuse`] ?? "") ||
       PARK_TYPES.has(tags[`${stage}:leisure`] ?? "")
     ) {
