@@ -13,7 +13,6 @@ import { useOverlayStore } from "./overlayStore";
 import { useProjectStore } from "./projectStore";
 import { getMapOverlayPlacements } from "@/services/map/viewportRenderLoop";
 import { polygonFromCorners } from "@shared/geometry";
-import { useLatestContributionsStore } from "./latestContributionsStore";
 import { useModerationStore } from "./moderationStore";
 import { useContributionStore } from "./contributionStore";
 import { useAuthStore } from "./authStore";
@@ -918,11 +917,9 @@ test.each<{ query: LocationQuery; wayId: number | null; locateOnOpen: boolean }>
   { query: { "osm-edit": null }, wayId: null, locateOnOpen: false },
 ])("restores an OSM editor in Contribute from $query", ({ query, wayId, locateOnOpen }) => {
   const ui = useUiStore();
-  const feed = useLatestContributionsStore();
   restoreOsmEditor(query);
   expect(ui.activeTab).toBe("contribute");
   expect(ui.editor).toEqual({ type: "osm", wayId, locateOnOpen });
-  expect(feed.isOsmIncluded).toBe(false);
 });
 
 test("edits a selected overlay's OSM project in Contribute and returns to the selection", function osmEditorTab() {

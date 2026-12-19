@@ -9,7 +9,7 @@ export type PendingChangeRequest =
   RouterOutput["moderation"]["getPendingSubmissions"]["changeRequests"][number];
 export type PositionChangeRequest = Extract<PendingChangeRequest, { fieldName: "corners" }>;
 
-export type LatestContribution = RouterOutput["feed"]["getLatestContributions"]["items"][number];
+export type ExploreItem = RouterOutput["project"]["list"]["items"][number];
 
 // API shapes are the source for server data; frontend models normalize tags and add local state.
 export type ProjectDetailWire = NonNullable<RouterOutput["project"]["getById"]>;

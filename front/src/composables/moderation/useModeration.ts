@@ -5,7 +5,6 @@ import { useProjectStore } from "@/stores/projectStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { useAuthStore } from "@/stores/authStore";
 import { removeOverlayFromState } from "@/services/entity/entityRemoval";
-import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
 import { usePublishedStore } from "@/stores/publishedStore";
 import { refreshProjectTiles } from "@/services/map/tiles/layers";
 
@@ -24,10 +23,9 @@ export function useModeration() {
   ) {
     const contributions = useContributionStore();
     const projects = useProjectStore();
-    useLatestContributionsStore().invalidateLatestContributions();
     refreshProjectTiles();
     await Promise.all([
-      usePublishedStore().refresh(retired),
+      usePublishedStore().refreshAfterChange(retired),
       fetchPendingSubmissions(),
       (contributions.loaded || contributions.loading || contributions.entries.length > 0) &&
         contributions.refresh(),

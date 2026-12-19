@@ -41,18 +41,18 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { activeFilterCount } from "@/services/core/filters";
+import { activeFilterCount, mapArea } from "@/services/core/filters";
 import { filtersSeen } from "@/services/core/settings";
 import type { PanelTab } from "@/types";
 import { useOpenExploreView } from "@/services/project/placeNavigation";
 import { useUiStore } from "@/stores/uiStore";
-import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
+import { useExploreStore } from "@/stores/exploreStore";
 
 const uiStore = useUiStore();
 const openExploreView = useOpenExploreView();
-const feedStore = useLatestContributionsStore();
+const explore = useExploreStore();
 const showFilterDot = computed(
-  () => activeFilterCount.value > 0 || feedStore.mapArea !== null || !filtersSeen.value,
+  () => activeFilterCount.value > 0 || mapArea.value !== null || !filtersSeen.value,
 );
 
 const props = defineProps<{
@@ -79,13 +79,15 @@ const tabs = computed(() => {
 
 const selected = computed(() => {
   if (props.activeTab !== "explore") return props.activeTab;
-  return feedStore.exploreView === "images" ? "images" : "osm";
+  return explore.exploreView === "images" ? "images" : "osm";
 });
 
 function selectTab(tab: Tab): void {
+  const view = explore.exploreView;
+  const osm = view === "all" || mapArea.value ? "all" : "location";
   const opened =
     tab === "osm" || tab === "images"
-      ? openExploreView(tab === "osm" ? feedStore.osmTabTarget : "images")
+      ? openExploreView(tab === "images" ? "images" : osm)
       : uiStore.selectTab(tab);
   if (opened) emit("select");
 }

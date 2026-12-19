@@ -5,11 +5,11 @@ import type { ProjectMapState } from "../db/projectMapState";
 process.env.DATABASE_URL ??= "postgres://test:test@localhost:1/test";
 process.env.CORS_ORIGIN ??= "http://localhost";
 process.env.COOKIE_SECRET ??= "project-effects-test-secret-32-characters";
-const [database, indexable, tiles, feed, effects] = await Promise.all([
+const [database, indexable, tiles, explore, effects] = await Promise.all([
   import("../database"),
   import("../db/indexable"),
   import("../routes/tiles"),
-  import("../routes/feed"),
+  import("./explore"),
   import("./projectEffects"),
 ]);
 
@@ -25,7 +25,7 @@ function stubEffects() {
     execute: spyOn(database.db, "execute").mockResolvedValue([newBounds]),
     indexable: spyOn(indexable, "refreshProjectIndexable").mockResolvedValue(undefined),
     tiles: spyOn(tiles, "invalidateTileBounds").mockImplementation(() => undefined),
-    feed: spyOn(feed, "invalidateLatestContributionsCache").mockImplementation(() => undefined),
+    explore: spyOn(explore, "invalidateExploreCache").mockImplementation(() => undefined),
   };
 }
 
@@ -35,7 +35,7 @@ describe("project post-commit effects", () => {
     await effects.reconcileProjectChanges(before);
     expect(calls.indexable).toHaveBeenCalledWith(projectId);
     expect(calls.tiles).toHaveBeenCalledWith([oldBounds, newBounds]);
-    expect(calls.feed).toHaveBeenCalledTimes(1);
+    expect(calls.explore).toHaveBeenCalledTimes(1);
   });
 
   test("a deleted project's old extent is retained without a global cache clear", async () => {
@@ -45,22 +45,22 @@ describe("project post-commit effects", () => {
     expect(calls.tiles).toHaveBeenCalledWith([oldBounds]);
   });
 
-  test("failed SEO refresh still invalidates map and feed caches", async () => {
+  test("failed SEO refresh still invalidates map and Explore caches", async () => {
     const calls = stubEffects();
     spyOn(console, "error").mockImplementation(() => undefined);
     calls.indexable.mockRejectedValue(new Error("SEO refresh unavailable"));
     await effects.reconcileProjectChanges(before);
     expect(calls.indexable).toHaveBeenCalledWith(projectId);
     expect(calls.tiles).toHaveBeenCalledWith([oldBounds, newBounds]);
-    expect(calls.feed).toHaveBeenCalledTimes(1);
+    expect(calls.explore).toHaveBeenCalledTimes(1);
   });
 
-  test("a failed bounds read clears tile caches and still invalidates the feed", async () => {
+  test("a failed bounds read clears tile caches and still invalidates Explore", async () => {
     const calls = stubEffects();
     spyOn(console, "error").mockImplementation(() => undefined);
     calls.execute.mockRejectedValue(new Error("Database unavailable"));
     await effects.reconcileProjectChanges(before);
     expect(calls.tiles).toHaveBeenCalledWith(null);
-    expect(calls.feed).toHaveBeenCalledTimes(1);
+    expect(calls.explore).toHaveBeenCalledTimes(1);
   });
 });

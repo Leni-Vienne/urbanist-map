@@ -1,45 +1,28 @@
 import { computed, nextTick, onScopeDispose, watch } from "vue";
 import { onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { LngLatBounds } from "maplibre-gl";
-import {
-  countryCode,
-  matchesPlacePage,
-  parsePlacePage,
-  placePath,
-  type PlacesPage,
-} from "@shared/places";
+import { countryCode, matchesPlacePage, placePath, type PlacesPage } from "@shared/places";
 import { trpc } from "@/client";
 import type { LatLng } from "@/types";
+import { projectKey, mapHash } from "./projectDeepLink";
+import { useExploreStore, type ExploreView } from "@/stores/exploreStore";
 import { usePlaceStore } from "@/stores/placeStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useLatestContributionsStore, type ExploreView } from "@/stores/latestContributionsStore";
-import { feedFilterInput, activeFilterCount } from "@/services/core/filters";
+import { projectFilterInput, activeFilterCount } from "@/services/core/filters";
 import { getMapOrNull, onMapReady } from "@/services/core/map";
 import { mobileAwareFlyToBounds, MOBILE_CONTENT_TOP_INSET } from "@/services/core/mapNavigation";
 
 export function useOpenExploreView() {
   const router = useRouter();
+  const route = useRoute();
   const ui = useUiStore();
-  const place = usePlaceStore();
-  const feed = useLatestContributionsStore();
+  const paths = { images: "/", all: "/projects", location: "/places" };
   return (view: ExploreView) => {
-    if (!ui.selectTab("explore")) return false;
-    const byLocation = view === "location";
-    if (!byLocation) feed.isOsmIncluded = view === "all";
-    if (byLocation === Boolean(place.path)) return true;
-
-    const selected = ui.selectedProjectId;
-    if (selected && router.currentRoute.value.name === "ProjectBySlug") {
-      // The project owns the URL until its card closes.
-      place.path = byLocation ? "/places" : null;
-      place.page = 1;
-      if (byLocation) feed.clearMapArea();
-    } else {
-      void router.push({
-        path: byLocation ? "/places" : "/",
-        hash: byLocation ? undefined : location.hash,
-        state: selected ? { pendingSelection: selected } : undefined,
-      });
+    if (ui.activeTab !== "explore" && !ui.selectTab("explore")) return false;
+    if (view === "location" && route.name === "Places") return true;
+    const path = paths[view];
+    if (path !== route.path) {
+      void router.push({ path, query: { project: projectKey(route) }, hash: mapHash(route) });
     }
     return true;
   };
@@ -51,7 +34,7 @@ export function useOpenCity() {
   const ui = useUiStore();
   return (slug: string | null, center?: LatLng) => {
     if (!slug) {
-      if (store.path) void router.push("/");
+      if (store.path) void router.push("/projects");
       else ui.select(null);
       return;
     }
@@ -94,47 +77,28 @@ export function usePlaceNavigation() {
   const route = useRoute();
   const router = useRouter();
   const store = usePlaceStore();
+  const explore = useExploreStore();
   const ui = useUiStore();
-  const feed = useLatestContributionsStore();
   let frame: (() => void) | undefined;
   let needsFit = false;
   let first = true;
 
   onBeforeRouteUpdate((to) => {
-    if (to.name === "Places" && ui.editor && !ui.closeEditor()) return false;
+    if (to.name === "Places" && to.path !== route.path && ui.editor && !ui.closeEditor())
+      return false;
     return true;
   });
 
-  watch(
-    [() => route.path, () => route.query.page],
-    () => {
-      if (route.name === "ProjectBySlug") return;
-      if (route.name !== "Places") {
-        store.path = null;
-        return;
-      }
-      const changingPlace = store.path !== route.path;
-      if (changingPlace) {
-        store.path = route.path;
-        feed.clearMapArea();
-        ui.expandDrawer();
-        needsFit = !first || !location.hash.startsWith("#map=");
-      }
-      if (changingPlace || ui.selectedProjectId) ui.selectTab("explore");
-      if (router.options.history.state.pendingSelection !== ui.selectedProjectId) ui.select(null);
-      store.page = parsePlacePage(route.query.page) ?? 0;
-    },
-    { immediate: true },
-  );
-
-  const slug = computed(() => store.path?.split("/")[2] || undefined);
+  const slug = computed(() => {
+    const value = route.params.place;
+    return typeof value === "string" && value ? value : undefined;
+  });
   const filters = computed(() =>
-    slug.value && !countryCode(slug.value) ? feedFilterInput.value : undefined,
+    slug.value && !countryCode(slug.value) ? projectFilterInput.value : undefined,
   );
   watch(filters, (next, previous) => {
     if (!store.path || store.page <= 1 || !next || !previous) return;
-    store.page = 1;
-    if (route.name === "Places") void router.replace(store.path);
+    void router.replace({ query: { ...route.query, page: undefined }, hash: mapHash(route) });
   });
 
   watch(
@@ -144,6 +108,12 @@ export function usePlaceNavigation() {
       if (changing) {
         frame?.();
         store.data = null;
+        if (path) {
+          explore.clearMapArea();
+          if (ui.activeTab !== "explore") ui.selectTab("explore");
+          ui.expandDrawer();
+          needsFit = !projectKey(route) && (!first || !mapHash(route).startsWith("#map="));
+        }
       }
       store.failed = false;
       store.loading = path !== null && page > 0;
@@ -214,7 +184,6 @@ export function usePlaceNavigation() {
   first = false;
   onScopeDispose(() => {
     frame?.();
-    store.path = null;
     store.data = null;
   });
 }

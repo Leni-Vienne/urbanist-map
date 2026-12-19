@@ -1,6 +1,7 @@
 // Project filter state (timeline status, tags, name, size, date, has-images), shared by every
 // surface that narrows the project set.
 
+import type { RouterInput } from "@/client";
 import { ref, computed } from "vue";
 import { TIMELINE_STATUS_VALUES, type TimelineStatus } from "@shared/types/project";
 
@@ -19,13 +20,9 @@ export const UNTAGGED_PROJECT_FILTER = "__untagged__";
 
 export const selectedNameFilter = ref<"named" | "unnamed" | null>(null);
 
-// The initial Images feed previews contributions before the user chooses a project scope.
-export const selectedProjectFeed = ref<"community" | "all" | "images-only" | null>(null);
-export const showOnlyWithImages = computed(() => selectedProjectFeed.value === "images-only");
-
-export function setOnlyWithImages(enabled: boolean): void {
-  selectedProjectFeed.value = enabled ? "images-only" : "all";
-}
+export const showOnlyWithImages = ref(false);
+export type MapArea = NonNullable<RouterInput["project"]["list"]["mapArea"]>;
+export const mapArea = ref<MapArea | null>(null);
 
 export function toggleNameFilter(value: "named" | "unnamed"): void {
   selectedNameFilter.value = selectedNameFilter.value === value ? null : value;
@@ -252,12 +249,15 @@ export function clearActiveFilter(filter: ActiveFilter): void {
       return;
     case "date":
       resetDateFilter();
+      return;
+    default:
+      throw new Error(`Unknown filter ${JSON.stringify(filter satisfies never)}`);
   }
 }
 
 // The filter state in the shape the feed query takes. Infinity bounds are dropped rather than
 // serialized, so an absent bound means "unbounded" on the wire.
-type FeedFilterInput = {
+type ProjectFilterInput = {
   tags?: string[];
   includeUntagged?: boolean;
   statuses?: TimelineStatus[];
@@ -269,7 +269,7 @@ type FeedFilterInput = {
   onlyWithImages?: boolean;
 };
 
-export const feedFilterInput = computed<FeedFilterInput>(() => {
+export const projectFilterInput = computed<ProjectFilterInput>(() => {
   const { includeUntagged, knownTags } = splitTagSelection();
   const [minSize, maxSize] = sizeFilterRange.value;
   const [minDate, maxDate] = lastModifiedDateRange.value;

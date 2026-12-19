@@ -4,6 +4,7 @@ import { trpc } from "@/client";
 import type { PublishedImage } from "@/types";
 
 export const usePublishedStore = defineStore("published", () => {
+  const revision = shallowRef(0);
   const snapshot = shallowRef<readonly PublishedImage[]>();
   const failed = shallowRef(false);
   const byId = computed(() => new Map(snapshot.value?.map((image) => [image.id, image])));
@@ -49,6 +50,11 @@ export const usePublishedStore = defineStore("published", () => {
     return pending;
   }
 
+  function refreshAfterChange(retired?: readonly string[]) {
+    revision.value++;
+    return refresh(retired);
+  }
+
   function ensureLoaded() {
     return pending ?? (snapshot.value && !failed.value ? Promise.resolve() : refresh());
   }
@@ -62,5 +68,7 @@ export const usePublishedStore = defineStore("published", () => {
     failed,
     ensureLoaded,
     refresh,
+    refreshAfterChange,
+    revision,
   };
 });

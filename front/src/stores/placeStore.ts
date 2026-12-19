@@ -1,12 +1,14 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
-import { placePageSize, type PlaceProject, type PlacesPage } from "@shared/places";
+import { useRoute } from "vue-router";
+import { parsePlacePage, placePageSize, type PlaceProject, type PlacesPage } from "@shared/places";
 import { trpc } from "@/client";
-import { feedFilterInput } from "@/services/core/filters";
+import { projectFilterInput } from "@/services/core/filters";
 
 export const usePlaceStore = defineStore("places", () => {
-  const path = ref<string | null>(null);
-  const page = ref(1);
+  const route = useRoute();
+  const path = computed(() => (route.name === "Places" ? route.path : null));
+  const page = computed(() => parsePlacePage(route.query.page) ?? 0);
   const data = shallowRef<PlacesPage | null>(null);
   const city = computed(() => (data.value?.kind === "city" ? data.value : null));
   const revision = ref(0);
@@ -35,7 +37,7 @@ export const usePlaceStore = defineStore("places", () => {
   }
 
   watch(
-    [city, loading, feedFilterInput],
+    [city, loading, projectFilterInput],
     ([current], [previous]) => {
       cancelMore();
       if (current !== previous) appended.value = [];
@@ -57,7 +59,7 @@ export const usePlaceStore = defineStore("places", () => {
         {
           slug: current.place.slug,
           page: next,
-          ...feedFilterInput.value,
+          ...projectFilterInput.value,
         },
         { signal },
       );

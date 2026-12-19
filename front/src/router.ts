@@ -11,6 +11,11 @@ const routes: RouteRecordRaw[] = [
     component: Home,
   },
   {
+    path: "/projects",
+    name: "Projects",
+    component: Home,
+  },
+  {
     path: "/places/:place?",
     name: "Places",
     component: Home,

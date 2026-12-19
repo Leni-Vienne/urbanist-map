@@ -34,10 +34,10 @@
       class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-surface px-2 py-2"
     >
       <button
-        v-if="place.city && showOnlyWithImages"
+        v-if="showOnlyWithImages"
         type="button"
         :class="filterChipClass"
-        @click="setOnlyWithImages(false)"
+        @click="showOnlyWithImages = false"
       >
         {{ t("map.controls.onlyWithImages") }}
         <i class="pi pi-times text-[0.6rem] text-muted-color"></i>
@@ -65,7 +65,7 @@
         class="relative flex min-h-0 flex-1 flex-col"
         tabindex="-1"
         role="region"
-        :aria-label="t('contribution.projects')"
+        :aria-label="listLabel"
       >
         <div
           v-if="hasLoadError"
@@ -100,7 +100,7 @@
           option-label="title"
           option-value="contribution.id"
           data-key="contribution.id"
-          :ariaLabel="t('contribution.projects')"
+          :ariaLabel="listLabel"
           :select-on-focus="false"
           :meta-key-selection="true"
           :auto-option-focus="true"
@@ -131,24 +131,27 @@
               :filename="row.contribution.filename"
               :title="row.title"
               :placeholder="row.isPlaceholder"
-              :tag="row.contribution.tags[0]"
+              :tag="row.contribution.tag"
               :subtitle="row.subtitle"
               compact
             />
           </template>
         </Listbox>
         <PanelEmptyState
-          v-else-if="!isFeedStale && hasNarrowedQuery"
+          v-else-if="!isFeedStale && hasFeedFilters"
           icon="filter-slash"
           :message="t('contribution.noMatchingContributions')"
-          :sub-message="t('contribution.tryWideningFilters')"
+          :sub-message="t('contribution.tryChangingFilters')"
         />
 
         <PanelEmptyState
           v-else-if="!isFeedStale"
-          icon="image"
-          :message="t('contribution.noContributionsFound')"
-          :sub-message="t('contribution.beFirstToAdd')"
+          :icon="exploreView === 'images' ? 'image' : 'map'"
+          :message="
+            exploreView === 'images'
+              ? t('contribution.noImagesFound')
+              : t('contribution.noProjectsFound')
+          "
         />
 
         <div
@@ -156,7 +159,7 @@
           class="flex flex-col items-center justify-center p-12 text-center text-(--p-text-color-secondary)"
         >
           <i class="pi pi-spin pi-spinner text-2xl mb-4"></i>
-          <p>{{ t("contribution.loadingContributions") }}</p>
+          <p>{{ t("contribution.loadingResults") }}</p>
         </div>
       </div>
 
@@ -214,12 +217,12 @@ import { useI18n } from "vue-i18n";
 import Listbox, { type ListboxChangeEvent } from "primevue/listbox";
 import type { VirtualScrollerLazyEvent } from "primevue/virtualscroller";
 import { storeToRefs } from "pinia";
-import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
+import { useExploreStore } from "@/stores/exploreStore";
 import {
   activeFilters,
   activeFilterCount,
+  mapArea,
   showOnlyWithImages,
-  setOnlyWithImages,
   clearActiveFilter,
   formatSizeM,
   type ActiveFilter,
@@ -234,10 +237,9 @@ import { useUiStore, type FocusTarget } from "@/stores/uiStore";
 import { isMobile } from "@/services/core/viewport";
 
 import { useScrollAnchor } from "@/composables/ui/useScrollAnchor";
-import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
-import type { LatestContribution } from "@/types/index";
+import { frameProject } from "@/services/project/projectDeepLink";
+import type { ExploreItem } from "@/types/index";
 import { showOverlayOnMap } from "@/services/overlay/navigation";
-import { LngLatBounds } from "maplibre-gl";
 
 const place = usePlaceStore();
 const openExploreView = useOpenExploreView();
@@ -245,9 +247,9 @@ const projectViews = [
   { key: "location", label: "places.byLocation", icon: "pi pi-map-marker" },
   { key: "all", label: "places.all", icon: "pi pi-list" },
 ] as const;
-const feedStore = useLatestContributionsStore();
+const explore = useExploreStore();
 const {
-  contributions,
+  items,
   isLoading,
   isLoadingMore,
   hasLoadError,
@@ -256,28 +258,24 @@ const {
   isFeedActive,
   hasMore,
   exploreView,
-  mapArea,
-} = storeToRefs(feedStore);
-const { activateLatestContributions, loadMoreLatestContributions, clearMapArea } = feedStore;
+} = storeToRefs(explore);
+const { loadFirstPage, loadMore, clearMapArea } = explore;
 
 const { t, te, locale } = useI18n();
+const listLabel = computed(() =>
+  t(exploreView.value === "images" ? "project.images" : "contribution.projects"),
+);
 const uiStore = useUiStore();
 const { detailVisible } = storeToRefs(uiStore);
 const explorePanel = useTemplateRef<HTMLElement>("explorePanel");
 
-const hasFeedFilters = computed(() => activeFilters.value.length > 0 || mapArea.value !== null);
-// Drives the empty-state copy: an empty list means something different when the query was narrowed.
-// Leaving OSM out is itself a narrowing, so the default community-only view counts.
-const hasNarrowedQuery = computed(() => hasFeedFilters.value || exploreView.value === "images");
+const hasFeedFilters = computed(() => activeFilterCount.value > 0 || mapArea.value !== null);
 
 // Applied-filter pill, shared by the map-area chip and the per-filter chips.
 const filterChipClass =
   "inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-full text-xs font-medium bg-(--p-content-hover-background) text-color border border-surface cursor-pointer transition-colors duration-150 hover:bg-black/5 dark:hover:bg-white/10";
 
-// A nameless contribution is identified by where it is: the deepest known place becomes its title
-// and the rest of the breadcrumb its subtitle. Only one that is nameless and placeless falls back
-// to a placeholder.
-function getHeadings(contribution: LatestContribution, target: FocusTarget) {
+function getHeadings(contribution: ExploreItem, target: FocusTarget) {
   if (contribution.name) {
     const location = formatBoundaryLocation(contribution, locale.value);
     return {
@@ -299,7 +297,7 @@ function getHeadings(contribution: LatestContribution, target: FocusTarget) {
 }
 
 const rows = computed(() =>
-  contributions.value.map((contribution) => {
+  items.value.map((contribution) => {
     const target = targetOf(contribution);
     const { title, isPlaceholder, subtitle } = getHeadings(contribution, target);
     return { contribution, target, title, isPlaceholder, subtitle };
@@ -334,9 +332,9 @@ function filterLabel(filter: ActiveFilter): string {
   }
 }
 
-function targetOf(contribution: LatestContribution): FocusTarget {
+function targetOf(contribution: ExploreItem): FocusTarget {
   const { projectId } = contribution;
-  if (contribution.type !== "overlay") return { kind: "project", projectId };
+  if (!contribution.kind) return { kind: "project", projectId };
   return contribution.kind === "map"
     ? { kind: "overlay", overlayId: contribution.id, projectId }
     : { kind: "render", projectId };
@@ -357,7 +355,8 @@ const selectedRowId = computed(() => {
   const row = rows.value.find(({ target }) =>
     target.kind === "overlay"
       ? target.overlayId === selectedOverlayId
-      : target.projectId === selectedProjectId,
+      : target.projectId === selectedProjectId &&
+        (target.kind !== "render" || uiStore.selection?.kind === "render"),
   );
   return row?.contribution.id ?? null;
 });
@@ -386,13 +385,12 @@ function handleRowChange(event: ListboxChangeEvent): void {
     return;
   }
   uiStore.select(target);
-  if (contribution.bounds)
-    mobileAwareFlyToBounds(new LngLatBounds(contribution.bounds), { maxZoom: 18 });
+  frameProject(contribution);
 }
 
 function loadMoreForRange(range: VirtualScrollerLazyEvent): void {
   if (!hasLoadMoreError.value && range.last >= rows.value.length - 4) {
-    void loadMoreLatestContributions();
+    void loadMore();
   }
 }
 
@@ -404,9 +402,9 @@ function focusProjectList(): void {
 async function retryFeed(): Promise<void> {
   const restoreFocus = Boolean(document.activeElement?.closest(".feed-load-error"));
   if (hasLoadError.value) {
-    await activateLatestContributions();
+    await loadFirstPage();
   } else {
-    await loadMoreLatestContributions();
+    await loadMore();
   }
   await nextTick();
   if (
@@ -445,7 +443,7 @@ watch(detailVisible, (visible) => {
 watch(
   isFeedActive,
   (active) => {
-    if (active) void activateLatestContributions();
+    if (active) void loadFirstPage();
     else clearAnchor();
   },
   { immediate: true },

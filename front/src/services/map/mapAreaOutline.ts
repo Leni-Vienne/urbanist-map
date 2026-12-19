@@ -2,7 +2,7 @@ import type { GeoJSONSource, Map as MaplibreMap } from "maplibre-gl";
 import type { MultiPolygon, Position } from "geojson";
 import { computed, watch } from "vue";
 import { getMapOrNull, onStyleSwitch, type StyleSwitchPhase } from "@/services/core/map";
-import { useLatestContributionsStore, type MapArea } from "@/stores/latestContributionsStore";
+import { mapArea, type MapArea } from "@/services/core/filters";
 import { projectDataLayersBottomId } from "@/services/map/layerOrder";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -86,7 +86,7 @@ function syncMapAreaOutline(): void {
   const mlMap = getMapOrNull();
   if (!mlMap?.getSource("project-sources")) return;
 
-  const area = isAreaFilterOnScreen.value ? useLatestContributionsStore().mapArea : null;
+  const area = isAreaFilterOnScreen.value ? mapArea.value : null;
   if (!area) {
     removeAreaLayers(mlMap);
     return;
@@ -111,11 +111,9 @@ function reattachAfterStyleSwitch(phase: StyleSwitchPhase): void {
 
 /** Keep the drawn bounds in step with the filter and with the tab that owns it. */
 export function watchMapAreaOutline(): () => void {
-  const stopAreaWatch = watch(
-    [() => useLatestContributionsStore().mapArea, isAreaFilterOnScreen],
-    syncMapAreaOutline,
-    { immediate: true },
-  );
+  const stopAreaWatch = watch([mapArea, isAreaFilterOnScreen], syncMapAreaOutline, {
+    immediate: true,
+  });
   const stopStyleSwitchWatch = onStyleSwitch(reattachAfterStyleSwitch);
 
   return function stopMapAreaOutline(): void {

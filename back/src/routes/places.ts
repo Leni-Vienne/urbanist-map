@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNotNull, or, sql } from "drizzle-orm";
+import { and, count, eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   countryCode,
@@ -11,11 +11,17 @@ import {
 import { readDate } from "@shared/projectDates";
 import { publicProcedure, router } from "../trpc";
 import { db } from "../database";
-import { adminBoundaries, overlays, placeDirectory as places, projects } from "../db/schema";
-import { PROJECT_COORDINATES, textArray } from "../db/helpers";
+import { adminBoundaries, placeDirectory as places, projects } from "../db/schema";
+import { PROJECT_BOUNDS, textArray } from "../db/helpers";
 import { jsonObjectSql } from "../db/jsonObject";
 import { matchPlaceLabel, placeLabel } from "../db/placeLabel";
-import { projectFilterConditions, projectFilters, projectModifiedAt } from "../db/projectFilters";
+import {
+  indexedProjectConditions,
+  previewImageId,
+  projectListFields,
+  projectFilters,
+  projectModifiedAt,
+} from "../db/projectFilters";
 
 export const slugSchema = z
   .string()
@@ -141,40 +147,23 @@ async function cityMetadata(slug: string): Promise<CityMetadata | null> {
 }
 
 function matchingProjects(input: z.output<typeof resultsSchema>) {
-  const image = db
-    .selectDistinctOn([overlays.projectId], {
-      projectId: overlays.projectId,
-      filename: overlays.filename,
-    })
-    .from(overlays)
-    .where(eq(overlays.status, "approved"))
-    .orderBy(overlays.projectId, desc(overlays.updatedAt), desc(overlays.id))
-    .as("image");
-
   return db.$with("matches").as(
     db
       .select({
         id: projects.id,
-        slug: projects.slug,
-        name: sql<string | null>`nullif(trim(${projects.name}), '')`.as("name"),
-        status: sql`${projects.timelineStatus}`.as("status"),
-        tag: sql<string | null>`${projects.tags}[1]`.as("tag"),
+        ...projectListFields,
         size: projects.geometrySizeM,
         modified: projectModifiedAt.as("modified"),
-        ...PROJECT_COORDINATES,
-        filename: image.filename,
       })
       .from(places)
       .innerJoin(adminBoundaries, eq(places.osmId, adminBoundaries.osmId))
-      .innerJoin(projects, sql`ST_Covers(${adminBoundaries.geom}, ${projects.centerCoordinate})`)
-      .leftJoin(image, eq(projects.id, image.projectId))
+      .innerJoin(
+        projects,
+        sql`${projects.centerCoordinate} && ${adminBoundaries.geom}
+        AND ST_Covers(${adminBoundaries.geom}, ${projects.centerCoordinate})`,
+      )
       .where(
-        and(
-          eq(places.slug, input.slug),
-          projects.inProjectIndex,
-          input.onlyWithImages ? isNotNull(image.filename) : undefined,
-          ...projectFilterConditions({ ...input, statuses: [] }),
-        ),
+        and(eq(places.slug, input.slug), ...indexedProjectConditions({ ...input, statuses: [] })),
       ),
   );
 }
@@ -209,9 +198,11 @@ async function cityResults(input: z.output<typeof resultsSchema>): Promise<CityR
       SELECT status, count(*) AS count FROM matches GROUP BY status ORDER BY count DESC, status
     ) s), '[]'::json)`,
       projects: sql<CityResults["projects"]>`COALESCE((SELECT json_agg(item) FROM (
-      SELECT p.id, p.slug, p.name, p.tag, p.status, p.filename, p.lat, p.lng,
-        (SELECT ${properties}->>'opening_date' FROM projects WHERE projects.id = p.id) AS opening
+      SELECT p.id, p.slug, p.name, p.tag, p.status, preview.filename, p.lat, p.lng,
+        ${PROJECT_BOUNDS.sql} AS bounds, ${properties}->>'opening_date' AS opening
       FROM (${page}) p
+      JOIN projects ON projects.id = p.id
+      LEFT JOIN overlays preview ON preview.id = ${previewImageId(sql`p.id`)}
     ) item), '[]'::json)`,
     })
     .from(matches)

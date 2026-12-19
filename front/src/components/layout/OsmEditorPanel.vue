@@ -254,14 +254,13 @@ import OsmEditorFrame from "./OsmEditorFrame.vue";
 import OsmPublishReview from "./OsmPublishReview.vue";
 
 import { computed, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from "vue";
-import { onBeforeRouteLeave } from "vue-router";
+import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { LngLatBounds, type Map as MaplibreMap } from "maplibre-gl";
 
 import { TRPCClientError } from "@trpc/client";
 import { trpc, type RouterOutput } from "@/client";
 import { useAuthStore } from "@/stores/authStore";
-import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore, type OsmEditorTarget } from "@/stores/uiStore";
 import { getProjectTagColor } from "@/constants/projectTags";
@@ -341,6 +340,7 @@ const presetProjectTags: Record<(typeof osmPresets)[number], string> = {
 };
 const auth = useAuthStore();
 const ui = useUiStore();
+const router = useRouter();
 const props = defineProps<{ target: OsmEditorTarget }>();
 const { locale, t: tApp } = useI18n({ useScope: "global" });
 const language = ref(loadOsmEditorLocale());
@@ -632,17 +632,22 @@ async function publish() {
 
 async function finishPublication(result: Extract<PublishResult, { status: "published" }>) {
   const { projectId, urbanistSync: sync } = result;
-  const feed = useLatestContributionsStore();
   if (projectId || sync === "removed") {
-    feed.invalidateLatestContributions();
     refreshProjectTiles();
-    void usePublishedStore().refresh();
+    void usePublishedStore().refreshAfterChange();
   }
   if (projectId) await useProjectStore().loadProjectDetail(projectId, true);
   if (requestOptions.signal.aborted) return;
   screen.value = { kind: "picker" };
   if (projectId) {
-    feed.isOsmIncluded = true;
+    if (router.currentRoute.value.name === "Home") {
+      await router.replace({
+        path: "/projects",
+        query: router.currentRoute.value.query,
+        hash: location.hash,
+      });
+      if (requestOptions.signal.aborted) return;
+    }
     ui.selectTab("explore");
     ui.select({ kind: "project", projectId });
   } else {
@@ -838,7 +843,7 @@ watchEffect(() => {
 const unguard = ui.registerOsmEditorGuard({ mayClose, hasUnsavedWork: unsaved });
 onBeforeRouteLeave((to) => {
   // Project selection changes the route while the same editor stays mounted.
-  if (to.name === "Home" || to.name === "ProjectBySlug") return true;
+  if (to.name === "Home" || to.name === "Projects" || to.name === "ProjectBySlug") return true;
   if (to.name === "Places") return ui.closeEditor();
   return mayClose();
 });

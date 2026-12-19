@@ -1,10 +1,10 @@
 import superjson from "superjson";
 import { trpc, type RouterOutput } from "@/client";
 import { t } from "@/locales";
+import type { Project } from "@/types";
 import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
-import { useRoute, useRouter } from "vue-router";
-import { usePlaceStore } from "@/stores/placeStore";
+import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from "vue-router";
 import { nextTick, watch } from "vue";
 import * as camera from "@/services/core/mapNavigation";
 import { LngLatBounds } from "maplibre-gl";
@@ -12,21 +12,58 @@ import * as map from "@/services/core/map";
 import { loadOrNull } from "@/services/core/errorHandling";
 import { toastInfo } from "@/services/core/toast";
 
-export function projectCloseTarget(path: string | null, page: number, back: unknown, hash: string) {
-  if (!path) return `/${hash}`;
-  const target = page > 1 ? `${path}?page=${page}` : path;
-  // Going back to an old #map hash would make MapLibre jump to that camera.
-  return back === target ? null : target + hash;
+export function projectReference(id: string, slug?: string | null) {
+  return slug || `id:${id}`;
+}
+
+export function projectKey(route: RouteLocationNormalizedLoaded) {
+  const value = route.name === "ProjectBySlug" ? route.params.slug : route.query.project;
+  return typeof value === "string" && value ? value : undefined;
+}
+
+// MapLibre updates the hash independently of Vue Router.
+export function mapHash(route: RouteLocationNormalizedLoaded) {
+  return typeof location === "undefined" ? route.hash : location.hash;
+}
+
+export function frameProject(project: Pick<Project, "bounds" | "lat" | "lng">, instant = false) {
+  const { bounds, lat, lng } = project;
+  if (bounds) {
+    camera.mobileAwareFlyToBounds(new LngLatBounds(bounds), {
+      maxZoom: map.DEEPLINK_FIT_MAX_ZOOM,
+      mobileTopInset: camera.MOBILE_CONTENT_TOP_INSET,
+      instant,
+    });
+  } else {
+    camera.mobileAwareFlyTo({ lat, lng }, 16);
+  }
 }
 
 export function useProjectPath(signal: AbortSignal) {
   const route = useRoute();
   const router = useRouter();
-  const place = usePlaceStore();
   const ui = useUiStore();
   const projects = useProjectStore();
   const id = () => ui.selectedProjectId;
-  const slug = () => ui.selectedProjectId && projects.getProjectById(ui.selectedProjectId)?.slug;
+  const reference = () => {
+    const selected = id();
+    return selected
+      ? projectReference(selected, projects.getProjectById(selected)?.slug)
+      : undefined;
+  };
+
+  function openLink(key: string, initialLoad = false) {
+    void handleProjectDeepLink(key, signal, {
+      initialLoad,
+      onMissing() {
+        if (route.name === "ProjectBySlug" || projectKey(route) !== key) return;
+        void router.replace({
+          query: { ...route.query, project: undefined },
+          hash: mapHash(route),
+        });
+      },
+    });
+  }
 
   watch(
     id,
@@ -37,49 +74,28 @@ export function useProjectPath(signal: AbortSignal) {
   );
 
   watch(
-    () => route.path,
-    () => {
-      const target = route.params.slug;
-      if (route.name === "ProjectBySlug" && typeof target === "string" && target !== slug()) {
-        void handleProjectDeepLink(target, signal);
-      } else if (
-        route.name === "Home" &&
-        !ui.editor &&
-        router.options.history.state.pendingSelection !== id()
-      ) {
-        ui.select(null);
+    () => projectKey(route),
+    (target) => {
+      if (!target) {
+        if (!ui.editor && ui.mapMode !== "moderation") ui.select(null);
+      } else if (target !== reference() && (!id() || target !== `id:${id()}`)) {
+        openLink(target);
       }
     },
   );
 
-  watch([id, slug, () => ui.osmEditorOpen], ([selected, value, editing]) => {
-    if (editing && place.path) return;
-    if (route.name !== "Home" && route.name !== "ProjectBySlug" && route.name !== "Places") return;
-    if (selected && !value) {
-      if (route.name === "ProjectBySlug" && !place.path)
-        void router.replace({
-          path: "/",
-          hash: location.hash,
-          state: { pendingSelection: selected },
-        });
-      return;
-    }
-    if (value) {
-      if (value === route.params.slug) return;
-      const path = `/project/${encodeURIComponent(value)}`;
-      if (route.name === "Places") void router.push(path);
-      else void router.replace({ path, query: route.query, hash: location.hash });
-    } else if (route.name === "ProjectBySlug") {
-      const target = projectCloseTarget(
-        place.path,
-        place.page,
-        router.options.history.state.back,
-        location.hash,
-      );
-      if (target === null) router.back();
-      else void router.replace(target);
-    }
+  watch([reference, () => ui.osmEditorOpen, () => ui.mapMode], ([value, editing, mode]) => {
+    if (editing) return;
+    if (!["Home", "Projects", "Places", "ProjectBySlug"].includes(String(route.name))) return;
+    const project = mode === "moderation" ? undefined : value;
+    if (project === projectKey(route)) return;
+    void router.replace({
+      path: route.name === "ProjectBySlug" ? "/projects" : route.path,
+      query: { ...route.query, project },
+      hash: mapHash(route),
+    });
   });
+  return openLink;
 }
 
 type SlugResult = RouterOutput["project"]["getBySlug"];
@@ -92,7 +108,11 @@ function takeInitialProject(slug: string): string | undefined {
   return script.dataset.slug === slug ? script.textContent : undefined;
 }
 
-function readInitialProject(slug: string, payload: string): SlugResult | undefined {
+function readInitialProject(
+  slug: string,
+  payload = takeInitialProject(slug),
+): SlugResult | undefined {
+  if (!payload) return undefined;
   try {
     const result = superjson.parse<SlugResult>(payload);
     if (!result.found || result.project.slug === slug) return result;
@@ -105,39 +125,46 @@ function readInitialProject(slug: string, payload: string): SlugResult | undefin
 export async function handleProjectDeepLink(
   slug: string,
   signal: AbortSignal,
-  options: { initialLoad?: boolean; payload?: string } = {},
+  options: { initialLoad?: boolean; payload?: string; onMissing?: () => void } = {},
 ) {
   const projects = useProjectStore();
   const ui = useUiStore();
   const current = ui.beginNavigation(signal);
+  if (slug.startsWith("id:")) {
+    const id = slug.slice(3);
+    if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) {
+      options.onMissing?.();
+      return;
+    }
+    const project = await projects.loadProjectDetail(id);
+    if (!current()) return;
+    if (project) open(project);
+    else if (projects.details.get(id)?.status === "unavailable") options.onMissing?.();
+    return;
+  }
   const read = projects.beginRead();
-  const payload = options.initialLoad ? (options.payload ?? takeInitialProject(slug)) : undefined;
-  const initial = payload ? readInitialProject(slug, payload) : undefined;
+  const initial = options.initialLoad ? readInitialProject(slug, options.payload) : undefined;
   const result =
     initial ??
-    (await loadOrNull(() => trpc.project.getBySlug.query({ slug }, { signal }), {
-      signal,
-    }));
+    (await loadOrNull(() => trpc.project.getBySlug.query({ slug }, { signal }), { signal }));
   if (!result || !current()) return;
-
   if (result.found) {
     const project = projects.ingestProjectDetail(result.project, read);
-    if (!project) return;
-    ui.select({ kind: "project", projectId: project.id });
-    if (!project.bounds || ui.osmEditorOpen) return;
-    const bounds = new LngLatBounds(project.bounds);
-    frame(() =>
-      camera.mobileAwareFlyToBounds(bounds, {
-        maxZoom: map.DEEPLINK_FIT_MAX_ZOOM,
-        mobileTopInset: camera.MOBILE_CONTENT_TOP_INSET,
-        instant: options.initialLoad && map.bootedFromDeeplinkView.value,
-      }),
-    );
-  } else if (result.gone) {
+    if (project) open(project);
+    return;
+  }
+  options.onMissing?.();
+  if (result.gone) {
     toastInfo(t("project.deepLink.goneTitle"), t("project.deepLink.goneDetail"));
     const { lat, lng } = result;
     if (lat !== null && lng !== null)
       frame(() => camera.mobileAwareFlyTo({ lat, lng }, Math.max(map.getMap().getZoom(), 14)));
+  }
+
+  function open(project: Project) {
+    ui.select({ kind: "project", projectId: project.id });
+    if (!ui.osmEditorOpen)
+      frame(() => frameProject(project, options.initialLoad && map.bootedFromDeeplinkView.value));
   }
 
   function frame(move: () => void) {

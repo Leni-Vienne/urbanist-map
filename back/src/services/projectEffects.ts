@@ -1,7 +1,7 @@
 import { db } from "../database";
 import { refreshProjectIndexable } from "../db/indexable";
 import { captureProjectMapState, type ProjectMapState } from "../db/projectMapState";
-import { invalidateLatestContributionsCache } from "../routes/feed";
+import { invalidateExploreCache } from "./explore";
 import { invalidateTileBounds } from "../routes/tiles";
 
 // Refresh SEO and invalidate caches independently so a post-commit failure cannot invite a retry.
@@ -22,5 +22,5 @@ export async function reconcileProjectChanges(before: ProjectMapState): Promise<
     invalidateTileBounds(null);
   }
 
-  invalidateLatestContributionsCache();
+  invalidateExploreCache();
 }

@@ -74,6 +74,7 @@ export interface PlaceProject {
   opening: string | null;
   lat: number;
   lng: number;
+  bounds: [number, number, number, number] | null;
   filename: string | null;
 }
 

@@ -1,3 +1,4 @@
+import * as explore from "../services/explore";
 import { publicProcedure, loggedInProcedure, router, TRPCError } from "../trpc";
 import * as z from "zod";
 import { overlays, projects } from "../db/schema";
@@ -9,6 +10,9 @@ import { deleteLocalImages } from "../lib/imageCleanup";
 import { deleteUnclaimedImage } from "../services/cleanupService";
 
 export const overlayRouter = router({
+  list: publicProcedure
+    .input(explore.pageSchema)
+    .query(({ input }) => explore.getPage("images", input)),
   published: publicProcedure.query(async () => {
     const rows = await db
       .select({

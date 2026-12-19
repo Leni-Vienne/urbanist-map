@@ -327,7 +327,7 @@ async function confirmBan() {
       reason: dialog.reason.trim(),
       deleteContent: dialog.deleteContent,
     });
-    if (dialog.deleteContent) void usePublishedStore().refresh();
+    if (dialog.deleteContent) void usePublishedStore().refreshAfterChange();
     if (lifetime.signal.aborted || banDialog.value !== dialog) return;
 
     toastSuccess(

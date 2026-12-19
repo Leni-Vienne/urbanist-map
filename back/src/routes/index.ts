@@ -7,7 +7,6 @@ import { changesRouter } from "./changes";
 import { accountRouter } from "./account";
 import { adminRouter } from "./admin";
 import { placesRouter } from "./places";
-import { feedRouter } from "./feed";
 import { submissionRouter } from "./submission";
 import { osmEditorRouter } from "./osmEditor";
 
@@ -19,7 +18,6 @@ export const appRouter = router({
   overlay: overlayRouter,
   changes: changesRouter,
   admin: adminRouter,
-  feed: feedRouter,
   places: placesRouter,
   submission: submissionRouter,
   osmEditor: osmEditorRouter,

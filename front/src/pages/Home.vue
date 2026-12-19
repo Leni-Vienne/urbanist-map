@@ -78,7 +78,7 @@ import { placeName } from "@shared/places";
 import { usePlaceStore } from "@/stores/placeStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { usePlaceNavigation } from "@/services/project/placeNavigation";
-import { useProjectPath, handleProjectDeepLink } from "@/services/project/projectDeepLink";
+import { useProjectPath, projectKey, projectReference } from "@/services/project/projectDeepLink";
 import { restoreOsmEditor } from "@/services/core/osmEditorNavigation";
 import { isMobile } from "@/services/core/viewport";
 
@@ -121,14 +121,17 @@ const projects = useProjectStore();
 
 watch(
   () => {
-    if (route.name === "Home") return t("app.title");
-    if (route.name === "ProjectBySlug" && uiStore.selectedProjectId) {
+    const key = projectKey(route);
+    if (route.name !== "Places" && key && uiStore.selectedProjectId) {
       const project = projects.getProjectById(uiStore.selectedProjectId);
-      if (project?.name && project.slug === route.params.slug)
+      if (project?.name && projectReference(project.id, project.slug) === key)
         return `${project.name} | ${t("app.title")}`;
     }
-    if (route.name !== "Places" || !places.data) return;
-    if (places.data.kind === "directory") return `${t("places.directory")} | ${t("app.title")}`;
+    if (route.name === "Home") return t("app.title");
+    if (route.name === "Projects") return `${t("contribution.projects")} | ${t("app.title")}`;
+    if (route.name !== "Places") return;
+    if (!places.data || places.data.kind === "directory")
+      return `${t("places.directory")} | ${t("app.title")}`;
     if (places.data.kind === "country") {
       const { country } = places.data;
       const label = placeName(country, locale.value);
@@ -141,6 +144,7 @@ watch(
   (title) => {
     if (title) document.title = title;
   },
+  { immediate: true },
 );
 
 function loadOsmEditorPanel() {
@@ -180,7 +184,7 @@ const maintenanceBannerText = computed(() => {
 
 const viewController = new AbortController();
 usePlaceNavigation();
-useProjectPath(viewController.signal);
+const openProject = useProjectPath(viewController.signal);
 
 onMounted(() => {
   maintenanceTickInterval = globalThis.setInterval(() => {
@@ -191,13 +195,12 @@ onMounted(() => {
 });
 
 async function initializePage() {
-  const { slug } = route.params;
+  const slug = projectKey(route);
   const authReturn =
     route.query["osm-edit"] !== undefined || route.query["auth-return"] || route.query.error;
   const session = authStore.initialize();
   if (!authReturn) {
-    if (typeof slug === "string" && slug)
-      void handleProjectDeepLink(slug, viewController.signal, { initialLoad: true });
+    if (slug) openProject(slug, true);
     return;
   }
 
@@ -208,8 +211,7 @@ async function initializePage() {
   if (current()) {
     restoreOsmEditor(route.query);
     if (route.query["auth-return"] === "contribute") uiStore.selectTab("contribute");
-    else if (typeof slug === "string" && slug)
-      void handleProjectDeepLink(slug, viewController.signal, { initialLoad: true });
+    else if (slug) openProject(slug, true);
   }
   if (typeof route.query.error === "string") {
     if (route.query["auth-return"] === "dialog") uiStore.authModalVisible = true;

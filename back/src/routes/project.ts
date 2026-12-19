@@ -1,3 +1,4 @@
+import * as explore from "../services/explore";
 import { publicProcedure, loggedInProcedure, router } from "../trpc";
 import * as z from "zod"; // Smaller bundle compared to 'import { z } from 'zod';
 import { projects } from "../db/schema";
@@ -14,6 +15,10 @@ function requestLanguageCode(acceptLanguage: string | undefined): string {
 }
 
 export const projectRouter = router({
+  list: publicProcedure
+    .input(explore.pageSchema)
+    .query(({ input }) => explore.getPage("projects", input)),
+  count: publicProcedure.input(explore.filters).query(({ input }) => explore.countProjects(input)),
   // Get a project by ID (used by vector tile click handler).
   getById: publicProcedure.input(z.object({ id: z.uuid() })).query(async ({ input }) => {
     try {

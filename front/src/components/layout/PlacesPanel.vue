@@ -171,13 +171,13 @@
         >
           <li v-for="row in batch" :key="row.id" class="border-t border-content-border-color/50">
             <component
-              :is="row.slug ? RouterLink : 'button'"
+              :is="row.slug ? 'a' : 'button'"
               v-bind="
-                row.slug ? { to: '/project/' + encodeURIComponent(row.slug) } : { type: 'button' }
+                row.slug ? { href: '/project/' + encodeURIComponent(row.slug) } : { type: 'button' }
               "
               class="block w-full cursor-pointer"
               :aria-current="ui.selectedProjectId === row.id ? 'true' : undefined"
-              @click="!row.slug && selectProject(row)"
+              @click="selectProject($event, row)"
             >
               <ExploreRow
                 class="project-row"
@@ -237,7 +237,8 @@
 
 <script setup lang="ts">
 import { computed, shallowRef, ref, useTemplateRef, watch } from "vue";
-import { RouterLink, useRouter } from "vue-router";
+import { useRouter } from "vue-router";
+import { frameProject } from "@/services/project/projectDeepLink";
 import { useI18n } from "vue-i18n";
 import { storeToRefs } from "pinia";
 import { formatProjectDate } from "@shared/projectDates";
@@ -247,14 +248,12 @@ import { usePlaceStore } from "@/stores/placeStore";
 import { useUiStore } from "@/stores/uiStore";
 import { trpc, type RouterOutput } from "@/client";
 import { frameCity } from "@/services/project/placeNavigation";
-import { mobileAwareFlyTo } from "@/services/core/mapNavigation";
 import {
   activeFilters,
   activeFilterCount,
   clearActiveFilter,
   selectedStatusFilters,
   showOnlyWithImages,
-  setOnlyWithImages,
   toggleFilter,
 } from "@/services/core/filters";
 import ExploreRow from "./ExploreRow.vue";
@@ -398,12 +397,15 @@ function openFirst(event: KeyboardEvent) {
 
 function resetFilters() {
   for (const filter of activeFilters.value) clearActiveFilter(filter);
-  if (showOnlyWithImages.value) setOnlyWithImages(false);
+  showOnlyWithImages.value = false;
 }
 
-function selectProject(project: PlaceProject) {
+function selectProject(event: MouseEvent, project: PlaceProject) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+    return;
+  event.preventDefault();
   ui.select({ kind: "project", projectId: project.id });
-  mobileAwareFlyTo({ lat: project.lat, lng: project.lng }, 16);
+  frameProject(project);
 }
 
 watch(

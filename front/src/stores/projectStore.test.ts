@@ -11,7 +11,7 @@ import { useAuthStore } from "./authStore";
 import { projectFixture } from "@/testUtils/projectFixture";
 import type { ProjectDetailWire } from "@/types/index";
 import { useDetailProject } from "@/composables/project/useDetailProject";
-import { handleProjectDeepLink, projectCloseTarget } from "@/services/project/projectDeepLink";
+import { frameProject, handleProjectDeepLink } from "@/services/project/projectDeepLink";
 
 const originalFetch = globalThis.fetch;
 
@@ -39,17 +39,6 @@ function project(id: string): ProjectDetailWire {
 function response(data: unknown): Response {
   return Response.json([{ result: { data: superjson.serialize(data) } }]);
 }
-
-test("closing a project keeps the live map instead of revisiting an old place camera", () => {
-  const path = "/places/antwerp-belgium";
-  const hash = "#map=16/51.22/4.44";
-  const page = path + "?page=2";
-  expect(projectCloseTarget(path, 2, page + "#map=12/51.20/4.41", hash)).toBe(page + hash);
-  expect(projectCloseTarget(path, 2, "/project/another", hash)).toBe(page + hash);
-  expect(projectCloseTarget(path, 2, page, hash)).toBeNull();
-  expect(projectCloseTarget(path, 1, path, hash)).toBeNull();
-  expect(projectCloseTarget(null, 1, path, hash)).toBe("/" + hash);
-});
 
 describe("project detail loading", () => {
   test("only the initial deep link jumps, a later project at zoom 17 flies", async () => {
@@ -83,6 +72,10 @@ describe("project detail loading", () => {
       await handleProjectDeepLink("second", signal);
       await nextTick();
       expect(moves).toEqual(["jump", "fly"]);
+      const point = { lat: 51.2, lng: 4.5, bounds: null };
+      frameProject(point);
+      frameProject(point);
+      expect(moves).toEqual(["jump", "fly", "fly", "fly"]);
     } finally {
       map.bootedFromDeeplinkView.value = booted;
       ready.mockRestore();

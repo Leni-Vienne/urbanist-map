@@ -29,11 +29,7 @@
       {{ $t("map.controls.zoomInToFilterArea") }}
     </p>
     <label class="flex items-center gap-2 cursor-pointer text-sm text-color">
-      <Checkbox
-        :model-value="showOnlyWithImages"
-        :binary="true"
-        @update:model-value="setOnlyWithImages"
-      />
+      <Checkbox v-model="showOnlyWithImages" :binary="true" />
       {{ $t("map.controls.onlyWithImages") }}
     </label>
   </div>
@@ -195,7 +191,7 @@ import { useI18n } from "vue-i18n";
 import { onMapReady } from "@/services/core/map";
 import { canFilterVisibleArea, getVisibleMapArea } from "@/services/map/visibleMapArea";
 import { storeToRefs } from "pinia";
-import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
+import { useExploreStore } from "@/stores/exploreStore";
 import {
   selectedStatusFilters,
   selectedProjectTags,
@@ -207,7 +203,7 @@ import {
   selectedNameFilter,
   toggleNameFilter,
   showOnlyWithImages,
-  setOnlyWithImages,
+  mapArea,
   formatSizeM,
   sizeSliderPositions,
   dateSliderPositions,
@@ -223,11 +219,12 @@ import ProjectTagIcon from "@/components/common/ProjectTagIcon.vue";
 
 import { usePlaceStore } from "@/stores/placeStore";
 import { useRouter } from "vue-router";
+import { projectKey } from "@/services/project/projectDeepLink";
 const router = useRouter();
 const place = usePlaceStore();
-const feedStore = useLatestContributionsStore();
-const { mapArea, projectCount, hasCountError } = storeToRefs(feedStore);
-const { clearMapArea, setMapArea } = feedStore;
+const explore = useExploreStore();
+const { projectCount, hasCountError } = storeToRefs(explore);
+const { clearMapArea, setMapArea } = explore;
 
 withDefaults(defineProps<{ showHeading?: boolean }>(), { showHeading: true });
 
@@ -235,7 +232,7 @@ markFiltersSeen();
 
 const { t, n } = useI18n();
 const projectCountLabel = computed(formatProjectCount);
-feedStore.observeContributionCount();
+explore.observeProjectCount();
 
 function formatProjectCount(): string {
   if (place.path) {
@@ -246,7 +243,12 @@ function formatProjectCount(): string {
   }
   if (hasCountError.value) return t("contribution.projectCountUnavailable");
   const count = projectCount.value;
-  return count === null ? "" : t("contribution.matchingProjectCount", { count: n(count) }, count);
+  if (count === null) return "";
+  const key =
+    explore.exploreView === "images"
+      ? "contribution.mapProjectCount"
+      : "contribution.matchingProjectCount";
+  return t(key, { count: n(count) }, count);
 }
 
 // The area is captured when the box is ticked and then held, so panning away never rewrites it.
@@ -283,7 +285,8 @@ function toggleMapAreaFilter(checked: boolean): void {
   const area = getVisibleMapArea();
   if (!area) return;
   if (place.path) {
-    void router.push({ path: "/", hash: location.hash }).then((failure) => {
+    const query = { project: projectKey(router.currentRoute.value) };
+    void router.push({ path: "/projects", query, hash: location.hash }).then((failure) => {
       if (!failure) setMapArea(area);
     });
   } else setMapArea(area);
