@@ -41,7 +41,7 @@ services:
   # Backend web server, running directly on the official Bun Alpine image.
   # Image processing uses Bun.Image (no native deps needed).
   backend:
-    image: oven/bun:1.4.5-alpine
+    image: oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645
     container_name: ${COMPOSE_PROJECT_NAME}-backend
     restart: unless-stopped
     depends_on:
@@ -72,14 +72,14 @@ services:
     user: bun
     volumes:
       - type: bind
-        source: ./server.bundle.js
-        target: /home/bun/app/server.bundle.js
+        source: ./server.aot
+        target: /home/bun/app/server.aot
         read_only: true
         bind:
           create_host_path: false
       - ./uploads:/home/bun/app/uploads
     working_dir: /home/bun/app
-    command: ["bun", "./server.bundle.js"]
+    command: ["bun", "--aot-program-file", "./server.aot"]
     ports:
       # Expose backend to the host loopback for Caddy reverse proxy access
       - "127.0.0.1:${BACKEND_PORT:-3000}:3000"

@@ -11,7 +11,8 @@ on:
       - package.json
       - bun.lock
       - tsconfig.json
-      - .github/workflows/deploy-and-migrate.yml
+      - docker-compose.yml
+      - .github/workflows/deploy.yml
   workflow_dispatch:
     inputs:
       target:
@@ -65,12 +66,14 @@ jobs:
           backend=true
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             # A failed or superseded run may have changed the other component.
-            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-and-migrate.yml/runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs"
+            base=$(gh api "$runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty')
             if [[ -n "$base" ]] && git merge-base --is-ancestor "$base" HEAD; then
               # Include reverts of a failed deployment even when the net diff is empty.
-              common=(shared package.json bun.lock tsconfig.json .github/workflows/deploy-and-migrate.yml)
+              common=(shared package.json bun.lock tsconfig.json .github/workflows/deploy.yml)
               if [[ -z $(git log -1 --format=%H "$base..HEAD" -- front functions "${common[@]}") ]]; then frontend=false; fi
-              if [[ -z $(git log -1 --format=%H "$base..HEAD" -- back "${common[@]}") ]]; then backend=false; fi
+              if [[ -z $(git log -1 --format=%H "$base..HEAD" -- back docker-compose.yml "${common[@]}") ]]; then backend=false; fi
             fi
           elif [[ "$TARGET" == frontend ]]; then
             backend=false
@@ -82,7 +85,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
         env:
           HUSKY: "0"
@@ -103,27 +106,31 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Build and verify backend
+      - name: Build and test backend
         if: steps.changes.outputs.backend == 'true'
-        env:
-          NODE_ENV: production
         run: |
-          echo "[$(date -Iseconds)] Building API"
-          bun run build-back
-          test -s server.bundle.js
-          echo "[$(date -Iseconds)] Testing bundled tile routes outside the checkout"
-          test_dir=$(mktemp -d)
-          bun --no-env-file build back/src/routes/tiles.test.ts --target=bun --outfile "$test_dir/tiles.test.js"
-          (cd "$test_dir" && bun --no-env-file test tiles.test.js)
+          image=$(bun -p 'Bun.YAML.parse(await Bun.file("docker-compose.yml").text()).services.backend.image')
+          echo "[$(date -Iseconds)] Compiling API with $image"
+          docker run --rm -i --network none --user "$(id -u):$(id -g)" \
+            -v "$PWD:/src" -w /src -e NODE_ENV=production "$image" sh -e <<'SH'
+            bun run build-back
+            echo "[$(date -Iseconds)] Testing API and tile routes with AOT"
+            bun --no-env-file test --aot ./back/src/app.test.ts ./back/src/routes/tiles.test.ts
+          SH
+
+          echo "[$(date -Iseconds)] Packaging API"
+          gzip -n server.aot
           migrations=(back/drizzle/*/migration.sql)
-          sha256sum "${migrations[-1]}" > schema.sha256
+          printf '%s\n' "$image" > backend.header
+          sha256sum "${migrations[-1]}" | cut -d' ' -f1 >> backend.header
       - uses: actions/upload-artifact@v7
         if: steps.changes.outputs.backend == 'true'
         with:
           name: backend
           path: |
-            server.bundle.js
-            schema.sha256
+            server.aot.gz
+            backend.header
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
@@ -137,7 +144,7 @@ jobs:
     uses: ./.github/workflows/deploy-vm.yml
     secrets: inherit
     with:
-      target: api
+      target: api-aot
 
   frontend:
     needs: [build, backend]
@@ -159,7 +166,7 @@ jobs:
           node-version: "24"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}

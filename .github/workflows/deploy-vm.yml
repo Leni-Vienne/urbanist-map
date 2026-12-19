@@ -16,13 +16,13 @@ jobs:
   release:
     if: >-
       github.ref == 'refs/heads/production' ||
-      (github.ref == 'refs/heads/preview' && (inputs.target == 'api' || inputs.target == 'check'))
+      (github.ref == 'refs/heads/preview' && (inputs.target == 'api-aot' || inputs.target == 'check'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: ${{ (inputs.target == 'alloy' || inputs.target == 'caddy') && 'deploy-infra' || format('deploy-{0}', github.ref_name) }}
     steps:
       - uses: actions/download-artifact@v8
-        if: inputs.target == 'api'
+        if: inputs.target == 'api-aot'
         with:
           name: backend
       - uses: actions/checkout@v6
@@ -77,7 +77,7 @@ jobs:
           {
             echo "$TARGET"
             case "$TARGET" in
-              api) cut -d' ' -f1 schema.sha256; send_file server.bundle.js ;;
+              api-aot) cat backend.header; send_file server.aot.gz ;;
               caddy) send_file Caddyfile.host ;;
               alloy)
                 send_file docker-compose.logging.yml

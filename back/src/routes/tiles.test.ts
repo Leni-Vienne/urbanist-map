@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test, type Mock } from "bun:test";
 
-// SQL.file is stubbed below; no connection is opened.
 process.env.DATABASE_URL ??= "postgres://test:test@localhost:1/test";
 process.env.CORS_ORIGIN ??= "http://localhost";
 process.env.COOKIE_SECRET ??= "tile-cache-test-secret-32-characters";

@@ -39,24 +39,30 @@ fi
 exec 9>"/run/urbanist-release-$1.lock"
 flock -w 30 9
 tmp=$(mktemp -d /opt/.urbanist-release.XXXXXXXX)
-trap 'rm -f -- "$tmp/bundle" "$tmp/Caddyfile" "$tmp/docker-compose.logging.yml" "$tmp/alloy-config.alloy" "$tmp/alloy.env"; rmdir "$tmp"' EXIT
+trap 'rm -f -- "$tmp/server.aot.gz" "$tmp/server.aot" "$tmp/Caddyfile" "$tmp/docker-compose.logging.yml" "$tmp/alloy-config.alloy" "$tmp/alloy.env"; rmdir "$tmp"' EXIT
 
 case "$1/$target" in
-  production/api|preview/api)
+  production/api-aot|preview/api-aot)
+    read -r -n 160 image
+    [[ $image =~ ^oven/bun:[a-zA-Z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || fail "Invalid Bun image"
     read -r -n 80 expected
     [[ $expected =~ ^[0-9a-f]{64}$ ]] || fail "Invalid migration checksum"
-    receive "$tmp/bundle"
+    receive "$tmp/server.aot.gz"
+    dir="/opt/$project"
+    compose=(docker compose --env-file "$dir/.env" -f "$dir/docker-compose.yml")
+    "${compose[@]}" config --images backend | grep -Fx -- "$image" >/dev/null || fail "Bun image mismatch, update $dir/docker-compose.yml"
+    log "Unpacking API"
+    max_bytes=$((32 * 1024 * 1024))
+    gzip -dc "$tmp/server.aot.gz" | head -c "$((max_bytes + 1))" > "$tmp/server.aot" || fail "Invalid or oversized API archive"
+    [[ -s $tmp/server.aot && $(stat -c %s "$tmp/server.aot") -le $max_bytes ]] || fail "Invalid API size"
     log "Checking $db schema"
     actual=$(docker exec "$project-db" psql -XAt -w -U postgres -d "$db" -v ON_ERROR_STOP=1 \
       -c 'SELECT hash FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 1')
     [[ $actual == "$expected" ]] || fail "Database migration does not match this release"
-    dir="/opt/$project"
-    compose=(docker compose --env-file "$dir/.env" -f "$dir/docker-compose.yml")
-    "${compose[@]}" config --quiet
     "${compose[@]}" pull --policy missing backend
     log "Replacing $project-backend"
-    chmod 644 "$tmp/bundle"
-    mv -fT "$tmp/bundle" "$dir/server.bundle.js"
+    chmod 644 "$tmp/server.aot"
+    mv -fT "$tmp/server.aot" "$dir/server.aot"
     "${compose[@]}" up -d --no-deps --force-recreate backend
     log "Checking API readiness"
     curl -fsS --retry 10 --retry-all-errors --retry-delay 1 --max-time 4 \
