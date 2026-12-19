@@ -3,8 +3,13 @@
     id="project-detail-panel"
     ref="detailPanel"
     tabindex="-1"
+    :aria-busy="loadStatus === 'loading'"
     class="flex flex-col flex-1 min-h-0 bg-project-card"
+    :class="{ 'cursor-progress': switching }"
   >
+    <span v-if="loadStatus === 'loading'" role="status" class="sr-only">
+      {{ $t("common.loading") }}
+    </span>
     <div
       ref="scrollArea"
       class="detail-scroll-area min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -36,6 +41,7 @@
         >
           <button
             v-if="cover"
+            :inert="switching"
             id="project-cover-button"
             type="button"
             :aria-label="$t('overlay.viewFullImage')"
@@ -86,6 +92,7 @@
           >
             <div
               v-if="displayedProject"
+              :inert="switching"
               class="min-w-0 flex-1"
               :class="coverAsBanner && (canEditOsm && !canContribute ? 'pr-17' : 'pr-8')"
             >
@@ -139,6 +146,7 @@
             >
               <button
                 v-if="displayedProject && !canContribute"
+                :inert="switching"
                 type="button"
                 :aria-label="$t('project.images')"
                 :title="$t('project.images')"
@@ -149,6 +157,7 @@
               </button>
               <button
                 v-if="canEditOsm"
+                :inert="switching"
                 type="button"
                 :aria-label="$t('project.editOsmData')"
                 :title="$t('project.editOsmData')"
@@ -187,15 +196,16 @@
         </div>
       </header>
 
-      <div :key="displayedProject?.id" class="px-4 pt-1 pb-2">
-        <div v-if="!displayedProject && loadStatus === 'loading'" role="status">
-          <span class="sr-only">{{ $t("common.loading") }}</span>
-          <div class="flex flex-col gap-3" aria-hidden="true">
-            <div class="h-3 w-3/4 rounded bg-(--p-content-hover-background)"></div>
-            <div class="h-3 w-full rounded bg-(--p-content-hover-background)"></div>
-            <div class="h-3 w-1/2 rounded bg-(--p-content-hover-background)"></div>
-            <div class="h-32 w-full rounded-lg bg-(--p-content-hover-background)"></div>
-          </div>
+      <div :key="displayedProject?.id" :inert="switching" class="px-4 pt-1 pb-2">
+        <div
+          v-if="!displayedProject && loadStatus === 'loading'"
+          class="flex flex-col gap-3"
+          aria-hidden="true"
+        >
+          <div class="h-3 w-3/4 rounded bg-(--p-content-hover-background)"></div>
+          <div class="h-3 w-full rounded bg-(--p-content-hover-background)"></div>
+          <div class="h-3 w-1/2 rounded bg-(--p-content-hover-background)"></div>
+          <div class="h-32 w-full rounded-lg bg-(--p-content-hover-background)"></div>
         </div>
         <div
           v-else-if="loadStatus === 'error' || !displayedProject"
@@ -264,6 +274,7 @@
 
     <footer
       v-if="displayedProject && canContribute"
+      :inert="switching"
       class="project-actions grid shrink-0 grid-flow-col auto-cols-fr gap-2 px-4 pb-2"
     >
       <AddProjectImageButton :project="displayedProject" class="min-w-0" />
@@ -328,10 +339,7 @@ const lightbox = useTemplateRef<InstanceType<typeof ImageLightbox>>("lightbox");
 const authStore = useAuthStore();
 const uiStore = useUiStore();
 const canContribute = computed(() => uiStore.activeTab === "contribute");
-const { project, loadStatus, retry } = useDetailProject();
-const displayedProject = computed(() => {
-  return loadStatus.value === "ready" ? project.value : undefined;
-});
+const { displayedProject, switching, loadStatus, retry } = useDetailProject();
 
 const osmEditTarget = computed(() => {
   const current = displayedProject.value;
@@ -343,11 +351,13 @@ const hasImageChanges = computed(() =>
 );
 
 const { entity: wikidataEntity } = useWikidataEntity(
-  computed(() => project.value?.externalProperties ?? null),
+  computed(() => displayedProject.value?.externalProperties ?? null),
 );
 const projectRender = useProjectRender(displayedProject, canContribute);
 const { imageErrors, handleImageError } = useImageErrors();
-const showSelectedRender = computed(() => uiStore.selection?.kind === "render");
+const showSelectedRender = computed<boolean>((previous) =>
+  switching.value ? Boolean(previous) : uiStore.selection?.kind === "render",
+);
 const squareLogoUrl = ref<string | null>(null);
 watch(
   () => wikidataEntity.value?.logoUrl,
@@ -533,7 +543,7 @@ const details = computed<DetailEntry[]>(() => {
 });
 
 function resetDetailScroll(): void {
-  scrollArea.value?.scrollTo({ top: 0 });
+  if (!switching.value) scrollArea.value?.scrollTo({ top: 0 });
 }
 
 watch(

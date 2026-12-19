@@ -4,7 +4,7 @@ import { LngLatBounds } from "maplibre-gl";
 import { countryCode, matchesPlacePage, placePath, type PlacesPage } from "@shared/places";
 import { trpc } from "@/client";
 import type { LatLng } from "@/types";
-import { projectKey, mapHash } from "./projectDeepLink";
+import { projectKey, projectReference, mapHash } from "./projectDeepLink";
 import { useExploreStore, type ExploreView } from "@/stores/exploreStore";
 import { usePlaceStore } from "@/stores/placeStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -12,18 +12,28 @@ import { projectFilterInput, activeFilterCount } from "@/services/core/filters";
 import { getMapOrNull, onMapReady } from "@/services/core/map";
 import { mobileAwareFlyToBounds, MOBILE_CONTENT_TOP_INSET } from "@/services/core/mapNavigation";
 
-export function useOpenExploreView() {
+const explorePaths = { images: "/", all: "/projects", location: "/places" };
+
+export function usePushExploreList() {
   const router = useRouter();
   const route = useRoute();
   const ui = useUiStore();
-  const paths = { images: "/", all: "/projects", location: "/places" };
+  return (view: ExploreView) => {
+    const id = ui.detailVisible ? ui.selectedProjectId : null;
+    // The first selection can still be loading when the user changes lists.
+    const project = projectKey(route) ?? (id ? projectReference(id) : undefined);
+    return router.push({ path: explorePaths[view], query: { project }, hash: mapHash(route) });
+  };
+}
+
+export function useOpenExploreView() {
+  const route = useRoute();
+  const ui = useUiStore();
+  const pushList = usePushExploreList();
   return (view: ExploreView) => {
     if (ui.activeTab !== "explore" && !ui.selectTab("explore")) return false;
     if (view === "location" && route.name === "Places") return true;
-    const path = paths[view];
-    if (path !== route.path) {
-      void router.push({ path, query: { project: projectKey(route) }, hash: mapHash(route) });
-    }
+    if (explorePaths[view] !== route.path) void pushList(view);
     return true;
   };
 }

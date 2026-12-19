@@ -47,9 +47,10 @@ export function useProjectPath(signal: AbortSignal) {
   const id = () => ui.selectedProjectId;
   const reference = () => {
     const selected = id();
-    return selected
-      ? projectReference(selected, projects.getProjectById(selected)?.slug)
-      : undefined;
+    const detail = selected ? projects.details.get(selected) : undefined;
+    // Wait for the slug before falling back to an ID in the URL.
+    if (selected && (!detail || detail.status === "loading")) return null;
+    return selected ? projectReference(selected, detail?.project?.slug) : undefined;
   };
 
   function openLink(key: string, initialLoad = false) {
@@ -73,22 +74,21 @@ export function useProjectPath(signal: AbortSignal) {
     { immediate: true },
   );
 
-  watch(
-    () => projectKey(route),
-    (target) => {
-      if (!target) {
-        if (!ui.editor && ui.mapMode !== "moderation") ui.select(null);
-      } else if (target !== reference() && (!id() || target !== `id:${id()}`)) {
-        openLink(target);
-      }
-    },
-  );
+  watch([() => projectKey(route), () => route.path], ([target], [previous]) => {
+    const selected = id();
+    if (!target) {
+      if ((previous || selected) && !ui.editor && ui.mapMode !== "moderation") ui.select(null);
+      return;
+    }
+    if (target === previous || target === reference()) return;
+    if (!selected || target !== projectReference(selected)) openLink(target);
+  });
 
   watch([reference, () => ui.osmEditorOpen, () => ui.mapMode], ([value, editing, mode]) => {
     if (editing) return;
     if (!["Home", "Projects", "Places", "ProjectBySlug"].includes(String(route.name))) return;
     const project = mode === "moderation" ? undefined : value;
-    if (project === projectKey(route)) return;
+    if (project === null || project === projectKey(route)) return;
     void router.replace({
       path: route.name === "ProjectBySlug" ? "/projects" : route.path,
       query: { ...route.query, project },

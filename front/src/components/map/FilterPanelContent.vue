@@ -218,9 +218,8 @@ import LinePreview from "@/components/common/LinePreview.vue";
 import ProjectTagIcon from "@/components/common/ProjectTagIcon.vue";
 
 import { usePlaceStore } from "@/stores/placeStore";
-import { useRouter } from "vue-router";
-import { projectKey } from "@/services/project/projectDeepLink";
-const router = useRouter();
+import { usePushExploreList } from "@/services/project/placeNavigation";
+const pushList = usePushExploreList();
 const place = usePlaceStore();
 const explore = useExploreStore();
 const { projectCount, hasCountError } = storeToRefs(explore);
@@ -285,8 +284,7 @@ function toggleMapAreaFilter(checked: boolean): void {
   const area = getVisibleMapArea();
   if (!area) return;
   if (place.path) {
-    const query = { project: projectKey(router.currentRoute.value) };
-    void router.push({ path: "/projects", query, hash: location.hash }).then((failure) => {
+    void pushList("all").then((failure) => {
       if (!failure) setMapArea(area);
     });
   } else setMapArea(area);

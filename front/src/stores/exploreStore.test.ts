@@ -14,8 +14,9 @@ import {
 } from "@/services/core/filters";
 import { useUiStore } from "@/stores/uiStore";
 import { usePlaceStore } from "@/stores/placeStore";
-import { useOpenExploreView } from "@/services/project/placeNavigation";
+import { useOpenCity, useOpenExploreView } from "@/services/project/placeNavigation";
 import { useProjectPath } from "@/services/project/projectDeepLink";
+import { useDetailProject } from "@/composables/project/useDetailProject";
 import { useProjectStore } from "./projectStore";
 import { projectFixture } from "@/testUtils/projectFixture";
 import type { ExploreItem } from "@/types/index";
@@ -109,6 +110,87 @@ function navigated() {
 }
 
 describe("Explore", () => {
+  test.each(["museum", null])(
+    "switches the card and URL directly to the loaded project (%s)",
+    async (slug) => {
+      const list = "/places/paris-france?page=2";
+      const hash = "#map=16/48.85/2.35";
+      await router.push(list + "&project=station" + hash);
+      const ui = useUiStore();
+      const projects = useProjectStore();
+      usePublishedStore().snapshot = [];
+      const station = projectFixture({ slug: "station" });
+      const next = projectFixture({ slug });
+      projects.ingestProjectDetail(station);
+      ui.select({ kind: "project", projectId: station.id });
+      const scope = effectScope();
+      scope.run(() => app.runWithContext(() => useProjectPath(new AbortController().signal)));
+      const detail = useDetailProject();
+      const replace = spyOn(router, "replace");
+      const pending = Promise.withResolvers<Response>();
+      respondToPages(() => pending.promise);
+      try {
+        expect(detail.displayedProject.value?.id).toBe(station.id);
+        ui.select({ kind: "project", projectId: next.id });
+        await nextTick();
+        expect(ui.selectedProjectId).toBe(next.id);
+        expect(detail.switching.value).toBeTrue();
+        expect(detail.displayedProject.value?.id).toBe(station.id);
+        expect(replace).not.toHaveBeenCalled();
+
+        const done = navigated();
+        pending.resolve(Response.json([{ result: { data: superjson.serialize(next) } }]));
+        await done;
+        expect(detail.switching.value).toBeFalse();
+        expect(detail.displayedProject.value?.id).toBe(next.id);
+        expect(replace).toHaveBeenCalledTimes(1);
+        expect(router.currentRoute.value.fullPath).toBe(
+          list + "&project=" + (slug ?? "id:" + next.id) + hash,
+        );
+      } finally {
+        scope.stop();
+      }
+    },
+  );
+
+  test.each([
+    ["city", "/places/paris-france"],
+    ["back", "/"],
+    ["list", "/?project=station"],
+  ])("navigating via %s while the first project is loading", async (destination, expectedPath) => {
+    await router.push("/projects");
+    const ui = useUiStore();
+    const projects = useProjectStore();
+    const station = projectFixture({ slug: "station" });
+    const pending = Promise.withResolvers<Response>();
+    respondToPages(() => pending.promise);
+    const scope = effectScope();
+    scope.run(() => app.runWithContext(() => useProjectPath(new AbortController().signal)));
+    try {
+      ui.select({ kind: "project", projectId: station.id });
+      await nextTick();
+      const request = projects.loadProjectDetail(station.id);
+      expect(router.currentRoute.value.fullPath).toBe("/projects");
+
+      const done = navigated();
+      if (destination === "city") app.runWithContext(useOpenCity)("paris-france");
+      else if (destination === "back") router.back();
+      else app.runWithContext(useOpenExploreView)("images");
+      await done;
+
+      const keep = destination === "list";
+      expect(ui.selectedProjectId).toBe(keep ? station.id : null);
+      const resolved = keep ? navigated() : null;
+      pending.resolve(Response.json([{ result: { data: superjson.serialize(station) } }]));
+      await request;
+      await resolved;
+      expect(ui.selectedProjectId).toBe(keep ? station.id : null);
+      expect(router.currentRoute.value.fullPath).toBe(expectedPath);
+    } finally {
+      scope.stop();
+    }
+  });
+
   test.each(["central-station", null])(
     "list switches keep the project and image (%s)",
     async (slug) => {

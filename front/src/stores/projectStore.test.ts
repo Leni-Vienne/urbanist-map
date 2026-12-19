@@ -199,14 +199,46 @@ describe("project detail loading", () => {
     expect(store.details.get(id)?.status).toBe("unavailable");
   });
 
+  test("a superseded project never replaces the card or reopens it after dismissal", async () => {
+    const store = useProjectStore();
+    const detail = useDetailProject();
+    store.ingestProjectDetail(project("first"));
+    store.ingestProjectDetail(project("last"));
+    select("first");
+    expect(detail.displayedProject.value?.id).toBe("first");
+
+    const pending = Promise.withResolvers<Response>();
+    spyOn(globalThis, "fetch").mockReturnValueOnce(pending.promise);
+    const id = crypto.randomUUID();
+    select(id);
+    const request = store.loadProjectDetail(id);
+    expect(detail.displayedProject.value?.id).toBe("first");
+    select("last");
+    expect(detail.displayedProject.value?.id).toBe("last");
+    select(id);
+    expect(detail.displayedProject.value?.id).toBe("last");
+    useUiStore().select(null);
+    expect(detail.displayedProject.value).toBeUndefined();
+    pending.resolve(response(project(id)));
+    await request;
+    expect(detail.displayedProject.value).toBeUndefined();
+  });
+
   test("distinguishes an unavailable project from a pending request", async () => {
+    const store = useProjectStore();
+    const detail = useDetailProject();
+    store.ingestProjectDetail(project("previous"));
+    select("previous");
+    expect(detail.displayedProject.value?.id).toBe("previous");
     const id = crypto.randomUUID();
     spyOn(globalThis, "fetch").mockResolvedValue(response(null));
     select(id);
-    const request = useProjectStore().loadProjectDetail(id);
-    expect(useDetailProject().loadStatus.value).toBe("loading");
+    const request = store.loadProjectDetail(id);
+    expect(detail.loadStatus.value).toBe("loading");
+    expect(detail.displayedProject.value?.id).toBe("previous");
     await request;
-    expect(useDetailProject().loadStatus.value).toBe("unavailable");
+    expect(detail.loadStatus.value).toBe("unavailable");
+    expect(detail.displayedProject.value).toBeUndefined();
   });
 
   test.each(["uncached", "cached"])(
