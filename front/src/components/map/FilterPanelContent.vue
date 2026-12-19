@@ -23,7 +23,7 @@
         :disabled="!canPickArea"
         @update:model-value="toggleMapAreaFilter"
       />
-      {{ $t("map.controls.onlyVisibleArea") }}
+      {{ $t(place.path ? "places.useMapArea" : "map.controls.onlyVisibleArea") }}
     </label>
     <p v-if="!canPickArea" class="m-0 -mt-1 ps-7 text-xs text-muted-color">
       {{ $t("map.controls.zoomInToFilterArea") }}
@@ -221,6 +221,10 @@ import { markFiltersSeen } from "@/services/core/settings";
 import LinePreview from "@/components/common/LinePreview.vue";
 import ProjectTagIcon from "@/components/common/ProjectTagIcon.vue";
 
+import { usePlaceStore } from "@/stores/placeStore";
+import { useRouter } from "vue-router";
+const router = useRouter();
+const place = usePlaceStore();
 const feedStore = useLatestContributionsStore();
 const { mapArea, projectCount, hasCountError } = storeToRefs(feedStore);
 const { clearMapArea, setMapArea } = feedStore;
@@ -234,6 +238,12 @@ const projectCountLabel = computed(formatProjectCount);
 feedStore.observeContributionCount();
 
 function formatProjectCount(): string {
+  if (place.path) {
+    const count = place.city?.count;
+    return count === undefined || place.loading
+      ? ""
+      : t("contribution.matchingProjectCount", { count: n(count) }, count);
+  }
   if (hasCountError.value) return t("contribution.projectCountUnavailable");
   const count = projectCount.value;
   return count === null ? "" : t("contribution.matchingProjectCount", { count: n(count) }, count);
@@ -271,7 +281,12 @@ function toggleMapAreaFilter(checked: boolean): void {
     return;
   }
   const area = getVisibleMapArea();
-  if (area) setMapArea(area);
+  if (!area) return;
+  if (place.path) {
+    void router.push({ path: "/", hash: location.hash }).then((failure) => {
+      if (!failure) setMapArea(area);
+    });
+  } else setMapArea(area);
 }
 
 function formatDateSlider(pos: number): string {

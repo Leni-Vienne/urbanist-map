@@ -117,7 +117,14 @@
                 :class="coverAsBanner ? 'text-sm text-white/90' : 'text-xs text-muted-color'"
                 :title="projectLocation"
               >
-                {{ projectLocation }}
+                <RouterLink
+                  v-if="projectPlace"
+                  :to="placePath(projectPlace)"
+                  class="pointer-events-auto underline underline-offset-2 hover:no-underline"
+                >
+                  {{ projectLocation }}
+                </RouterLink>
+                <template v-else>{{ projectLocation }}</template>
               </p>
             </div>
             <div
@@ -288,7 +295,7 @@ import { useWikidataEntity } from "@/composables/project/useWikidataEntity";
 import { useImageErrors } from "@/composables/ui/useImageErrors";
 
 import { useAuthStore } from "@/stores/authStore";
-import { DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT, useUiStore } from "@/stores/uiStore";
+import { useUiStore } from "@/stores/uiStore";
 
 import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import { mapLabelLanguageRef, pickBoundaryName } from "@/services/map/mapLabelLanguage";
@@ -297,6 +304,7 @@ import { getOsmEditTarget } from "@/services/project/osmEditTarget";
 
 import { formatProjectDate, readProjectDates } from "@shared/projectDates";
 import { deriveSourceUrl, projectDescription } from "@shared/projectProperties";
+import { placePath } from "@shared/places";
 import { selectBoundaryLevels } from "@shared/types/boundary";
 import { LngLatBounds } from "maplibre-gl";
 import { getProjectDisplayTitle } from "@/utils/projectDisplayName";
@@ -402,6 +410,10 @@ const headerButtonClass = computed(() => [
     ? "pointer-events-auto rounded-full bg-content-background text-color hover:text-primary-color"
     : "rounded-md bg-transparent text-muted-color hover:text-color hover:bg-(--p-content-hover-background)",
 ]);
+
+const projectPlace = computed(
+  () => displayedProject.value?.boundaryPath.find((boundary) => boundary.placeSlug)?.placeSlug,
+);
 
 const projectLocation = computed(() => {
   const current = displayedProject.value;
@@ -557,12 +569,7 @@ function openGalleryImage(image: ProjectImage): void {
 
 async function showImages(): Promise<void> {
   if (!uiStore.selectTab("contribute")) return;
-  if (mobile) {
-    uiStore.mobileDrawerHeightPercent = Math.max(
-      uiStore.mobileDrawerHeightPercent,
-      DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT,
-    );
-  }
+  if (mobile) uiStore.expandDrawer();
   await nextTick();
   const action = detailPanel.value?.querySelector<HTMLButtonElement>(
     "#project-add-image:not(:disabled)",

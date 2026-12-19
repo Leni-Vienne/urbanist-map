@@ -67,13 +67,17 @@ import { storeToRefs } from "pinia";
 import { useSubmissionStore } from "@/stores/submissionStore";
 import { toastError } from "@/services/core/toast";
 
-import { onMounted, ref, onUnmounted, computed, defineAsyncComponent } from "vue";
+import { onMounted, ref, onUnmounted, computed, defineAsyncComponent, watch } from "vue";
 
 import { useAuthStore } from "@/stores/authStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
+import { placeName } from "@shared/places";
+import { usePlaceStore } from "@/stores/placeStore";
+import { useProjectStore } from "@/stores/projectStore";
+import { usePlaceNavigation } from "@/services/project/placeNavigation";
 import { useProjectPath, handleProjectDeepLink } from "@/services/project/projectDeepLink";
 import { restoreOsmEditor } from "@/services/core/osmEditorNavigation";
 import { isMobile } from "@/services/core/viewport";
@@ -111,7 +115,33 @@ const { editor } = storeToRefs(uiStore);
 
 const route = useRoute();
 const router = useRouter();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const places = usePlaceStore();
+const projects = useProjectStore();
+
+watch(
+  () => {
+    if (route.name === "Home") return t("app.title");
+    if (route.name === "ProjectBySlug" && uiStore.selectedProjectId) {
+      const project = projects.getProjectById(uiStore.selectedProjectId);
+      if (project?.name && project.slug === route.params.slug)
+        return `${project.name} | ${t("app.title")}`;
+    }
+    if (route.name !== "Places" || !places.data) return;
+    if (places.data.kind === "directory") return `${t("places.directory")} | ${t("app.title")}`;
+    if (places.data.kind === "country") {
+      const { country } = places.data;
+      const label = placeName(country, locale.value);
+      return `${label} | ${t("places.directory")} | ${t("app.title")}`;
+    }
+    const { place, page } = places.data;
+    const city = placeName(place, locale.value);
+    return `${t("places.heading", { city })}${page > 1 ? ` (${page})` : ""} | ${t("app.title")}`;
+  },
+  (title) => {
+    if (title) document.title = title;
+  },
+);
 
 function loadOsmEditorPanel() {
   return import("@/components/layout/OsmEditorPanel.vue");
@@ -148,8 +178,9 @@ const maintenanceBannerText = computed(() => {
   return t("pages.home.maintenance.ongoing", { endTime: formatMaintenanceEndTime(n) });
 });
 
-useProjectPath();
 const viewController = new AbortController();
+usePlaceNavigation();
+useProjectPath(viewController.signal);
 
 onMounted(() => {
   maintenanceTickInterval = globalThis.setInterval(() => {
@@ -165,7 +196,8 @@ async function initializePage() {
     route.query["osm-edit"] !== undefined || route.query["auth-return"] || route.query.error;
   const session = authStore.initialize();
   if (!authReturn) {
-    if (typeof slug === "string" && slug) void handleProjectDeepLink(slug, viewController.signal);
+    if (typeof slug === "string" && slug)
+      void handleProjectDeepLink(slug, viewController.signal, { initialLoad: true });
     return;
   }
 
@@ -177,7 +209,7 @@ async function initializePage() {
     restoreOsmEditor(route.query);
     if (route.query["auth-return"] === "contribute") uiStore.selectTab("contribute");
     else if (typeof slug === "string" && slug)
-      void handleProjectDeepLink(slug, viewController.signal);
+      void handleProjectDeepLink(slug, viewController.signal, { initialLoad: true });
   }
   if (typeof route.query.error === "string") {
     if (route.query["auth-return"] === "dialog") uiStore.authModalVisible = true;

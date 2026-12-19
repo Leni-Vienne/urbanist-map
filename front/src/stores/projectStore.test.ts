@@ -1,14 +1,17 @@
 import { usePublishedStore } from "@/stores/publishedStore";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
+import type { Map as MaplibreMap } from "maplibre-gl";
 import superjson from "superjson";
+import { nextTick } from "vue";
+import * as map from "@/services/core/map";
 import { useUiStore } from "@/stores/uiStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { useAuthStore } from "./authStore";
 import { projectFixture } from "@/testUtils/projectFixture";
 import type { ProjectDetailWire } from "@/types/index";
 import { useDetailProject } from "@/composables/project/useDetailProject";
-import { handleProjectDeepLink } from "@/services/project/projectDeepLink";
+import { handleProjectDeepLink, projectCloseTarget } from "@/services/project/projectDeepLink";
 
 const originalFetch = globalThis.fetch;
 
@@ -37,12 +40,65 @@ function response(data: unknown): Response {
   return Response.json([{ result: { data: superjson.serialize(data) } }]);
 }
 
+test("closing a project keeps the live map instead of revisiting an old place camera", () => {
+  const path = "/places/antwerp-belgium";
+  const hash = "#map=16/51.22/4.44";
+  const page = path + "?page=2";
+  expect(projectCloseTarget(path, 2, page + "#map=12/51.20/4.41", hash)).toBe(page + hash);
+  expect(projectCloseTarget(path, 2, "/project/another", hash)).toBe(page + hash);
+  expect(projectCloseTarget(path, 2, page, hash)).toBeNull();
+  expect(projectCloseTarget(path, 1, path, hash)).toBeNull();
+  expect(projectCloseTarget(null, 1, path, hash)).toBe("/" + hash);
+});
+
 describe("project detail loading", () => {
+  test("only the initial deep link jumps, a later project at zoom 17 flies", async () => {
+    const moves: string[] = [];
+    const target = {
+      getZoom: () => 17,
+      getMinZoom: () => 0,
+      getContainer: () => ({ clientWidth: 1000, clientHeight: 800 }),
+      cameraForBounds: () => ({ center: [4.5, 51.2], zoom: 17 }),
+      jumpTo: () => moves.push("jump"),
+      easeTo: () => moves.push("ease"),
+      flyTo: () => moves.push("fly"),
+    } as unknown as MaplibreMap;
+    const mounted = spyOn(map, "getMap").mockReturnValue(target);
+    const current = spyOn(map, "getMapOrNull").mockReturnValue(target);
+    const ready = spyOn(map, "onMapReady").mockImplementation((run) => {
+      run(target);
+      return () => undefined;
+    });
+    const booted = map.bootedFromDeeplinkView.value;
+    const { signal } = new AbortController();
+    try {
+      map.bootedFromDeeplinkView.value = true;
+      const first = { ...project("first"), bounds: [4.4, 51.2, 4.401, 51.201] };
+      const second = { ...project("second"), bounds: [4.5, 51.2, 4.501, 51.201] };
+      const payload = superjson.stringify({ found: true, project: first });
+      await handleProjectDeepLink("first", signal, { initialLoad: true, payload });
+      await nextTick();
+      expect(moves).toEqual(["jump"]);
+      spyOn(globalThis, "fetch").mockResolvedValue(response({ found: true, project: second }));
+      await handleProjectDeepLink("second", signal);
+      await nextTick();
+      expect(moves).toEqual(["jump", "fly"]);
+    } finally {
+      map.bootedFromDeeplinkView.value = booted;
+      ready.mockRestore();
+      current.mockRestore();
+      mounted.mockRestore();
+    }
+  });
+
   test("opens the embedded public project without fetching or losing dates", async () => {
     const fetch = spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected lookup"));
     const detail = project("maryland");
     const payload = superjson.stringify({ found: true, project: detail });
-    await handleProjectDeepLink("maryland", new AbortController().signal, payload);
+    await handleProjectDeepLink("maryland", new AbortController().signal, {
+      initialLoad: true,
+      payload,
+    });
     expect(useUiStore().selectedProjectId).toBe(detail.id);
     expect(useProjectStore().getProjectById(detail.id)?.updatedAt).toEqual(detail.updatedAt);
     expect(fetch).not.toHaveBeenCalled();
@@ -53,7 +109,10 @@ describe("project detail loading", () => {
       response({ found: true, project: project("requested") }),
     );
     const payload = superjson.stringify({ found: true, project: project("different") });
-    await handleProjectDeepLink("requested", new AbortController().signal, payload);
+    await handleProjectDeepLink("requested", new AbortController().signal, {
+      initialLoad: true,
+      payload,
+    });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(useUiStore().selectedProjectId).toBe("requested");
   });

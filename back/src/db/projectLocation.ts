@@ -2,7 +2,10 @@ import { sql, type SQL } from "drizzle-orm";
 import type { BoundaryPathEntry } from "@shared/types/boundary";
 
 // French is always available to the client. English travels separately as nameEn.
-export function boundaryPathSql(requestLanguage = "en"): SQL<BoundaryPathEntry[]> {
+export function boundaryPathSql(
+  requestLanguage = "en",
+  withPlaces = false,
+): SQL<BoundaryPathEntry[]> {
   const locales = new Set(["fr"]);
   if (requestLanguage !== "en") locales.add(requestLanguage);
 
@@ -23,7 +26,9 @@ export function boundaryPathSql(requestLanguage = "en"): SQL<BoundaryPathEntry[]
       WHERE c.depth < 12
     )
     SELECT COALESCE(json_agg(
-      json_build_object('name', name, 'nameEn', name_en, 'names', (
+      json_build_object(
+        ${withPlaces ? sql`'placeSlug', (SELECT d.slug FROM place_directory d WHERE d.osm_id = chain.osm_id),` : sql``}
+        'name', name, 'nameEn', name_en, 'names', (
         SELECT json_object_agg(n.key, n.value)
         FROM jsonb_each_text(names) AS n
         WHERE n.key IN (${sql.join(

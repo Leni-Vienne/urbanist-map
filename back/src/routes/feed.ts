@@ -1,9 +1,10 @@
+import { projectFilters, projectFilterConditions, projectModifiedAt } from "../db/projectFilters";
 import { publicProcedure, router, TRPCError } from "../trpc";
 import { z } from "zod";
 import { db } from "../database";
 import { overlays, projects } from "../db/schema";
-import { sql, eq, and, or, desc, type SQL } from "drizzle-orm";
-import { mapImageCaption, PROJECT_BOUNDS, PROJECT_COORDINATES, textArray } from "../db/helpers";
+import { sql, eq, and, desc, type SQL } from "drizzle-orm";
+import { mapImageCaption, PROJECT_BOUNDS, PROJECT_COORDINATES } from "../db/helpers";
 import { boundaryPathSql } from "../db/projectLocation";
 import { selectBoundaryLevels, type BoundaryPathEntry } from "@shared/types/boundary";
 
@@ -34,17 +35,8 @@ const mapAreaSchema = z
     { message: "Map area is too large" },
   );
 
-const feedQuerySchema = z.object({
+const feedQuerySchema = projectFilters.extend({
   source: z.enum(["all", "community", "osm"]).optional().default("all"),
-  tags: z.array(z.string()).optional().default([]),
-  includeUntagged: z.boolean().optional(),
-  statuses: z.array(z.string()).optional().default([]),
-  minSizeM: z.number().optional(),
-  maxSizeM: z.number().optional(),
-  modifiedAfterMs: z.number().optional(),
-  modifiedBeforeMs: z.number().optional(),
-  named: z.enum(["named", "unnamed"]).optional(),
-  onlyWithImages: z.boolean().optional(),
   mapArea: mapAreaSchema.optional(),
 });
 
@@ -56,50 +48,6 @@ const getLatestContributionsSchema = feedQuerySchema.extend({
 type FeedFilters = Omit<z.infer<typeof feedQuerySchema>, "source">;
 type FeedPageInput = z.infer<typeof getLatestContributionsSchema>;
 type MapArea = z.infer<typeof mapAreaSchema>;
-
-function projectFilterConditions(input: FeedFilters): SQL[] {
-  const conditions: SQL[] = [];
-
-  const tagMatches: SQL[] = [];
-  if (input.tags.length > 0) {
-    tagMatches.push(sql`${projects.tags} && ${textArray(input.tags)}`);
-  }
-  if (input.includeUntagged) {
-    tagMatches.push(sql`COALESCE(cardinality(${projects.tags}), 0) = 0`);
-  }
-  if (tagMatches.length > 0) {
-    const combined = or(...tagMatches);
-    if (combined) conditions.push(combined);
-  }
-
-  if (input.statuses.length > 0) {
-    conditions.push(sql`${projects.timelineStatus} = ANY(${textArray(input.statuses)})`);
-  }
-  if (input.minSizeM !== undefined) {
-    conditions.push(sql`${projects.geometrySizeM} >= ${input.minSizeM}`);
-  }
-  if (input.maxSizeM !== undefined) {
-    conditions.push(sql`COALESCE(${projects.geometrySizeM}, 0) <= ${input.maxSizeM}`);
-  }
-  if (input.named === "named") {
-    conditions.push(sql`NULLIF(BTRIM(${projects.name}), '') IS NOT NULL`);
-  } else if (input.named === "unnamed") {
-    conditions.push(sql`NULLIF(BTRIM(${projects.name}), '') IS NULL`);
-  }
-
-  return conditions;
-}
-
-function dateRangeConditions(input: FeedFilters, dateExpr: SQL): SQL[] {
-  const conditions: SQL[] = [];
-  if (input.modifiedAfterMs !== undefined) {
-    conditions.push(sql`${dateExpr} >= ${new Date(input.modifiedAfterMs)}`);
-  }
-  if (input.modifiedBeforeMs !== undefined) {
-    conditions.push(sql`${dateExpr} <= ${new Date(input.modifiedBeforeMs)}`);
-  }
-  return conditions;
-}
 
 function intersectsMapArea(geometry: SQL, area: MapArea): SQL {
   const westToEast = sql`ST_MakeEnvelope(${area.west}, ${area.south}, ${area.east}, ${area.north}, 4326)`;
@@ -144,8 +92,6 @@ function keysetCondition(
   return [sql`(${dateExpr}, ${idExpr}) < (${cursor.date}::timestamptz, ${cursor.projectId}::uuid)`];
 }
 
-const projectModifiedAt = sql<Date>`COALESCE(${projects.externalLastModified}, ${projects.updatedAt})`;
-
 function osmProjectConditions(input: FeedFilters): SQL[] {
   return [
     sql`${projects.inProjectIndex}`,
@@ -156,7 +102,6 @@ function osmProjectConditions(input: FeedFilters): SQL[] {
       AND ${overlays.kind} IN ('map', 'render')
     )`,
     ...projectFilterConditions(input),
-    ...dateRangeConditions(input, projectModifiedAt),
     ...(input.mapArea ? [projectIntersectsMapArea(input.mapArea)] : []),
   ];
 }
@@ -186,7 +131,6 @@ function imageConditions(input: FeedFilters): SQL[] {
     eq(overlays.status, "approved"),
     sql`${overlays.kind} IN ('map', 'render')`,
     ...projectFilterConditions(input),
-    ...dateRangeConditions(input, projectModifiedAt),
     ...imageMapAreaConditions(input),
   ];
 }

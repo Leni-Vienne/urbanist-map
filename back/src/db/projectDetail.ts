@@ -8,7 +8,7 @@ export async function getProjectDetail(condition: SQL) {
   const [row] = await db
     .select({
       ...PROJECT_COLUMNS,
-      boundaryPath: boundaryPathSql(),
+      boundaryPath: boundaryPathSql("en", true),
       slug: projects.slug,
       importSource: IMPORT_SOURCE_COLUMNS,
       indexable: projects.indexable,

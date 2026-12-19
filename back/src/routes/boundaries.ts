@@ -1,8 +1,8 @@
 import * as z from "zod";
 import { publicProcedure, router, TRPCError } from "../trpc";
-import { adminBoundaries } from "../db/schema";
+import { searchBoundaries } from "../db/boundarySearch";
 import { sql } from "drizzle-orm";
-import { db } from "../database";
+import { db, type Transaction } from "../database";
 import { countAlphanumeric, MIN_LOCATION_SEARCH_ALNUM } from "@shared/locationSearch";
 import {
   selectBoundaryLevels,
@@ -17,12 +17,10 @@ const searchBoundariesNearLocationSchema = z.object({
   limit: z.number().min(1).max(25).default(10),
 });
 
-// Resolve city/state/country ancestors for a set of boundaries in one query. A recursive CTE walks
-// every root's parent_id chain at once (PK lookup + idx_admin_boundaries_parent, both indexed),
-// tagging each chain row with its root_id, then we bucket by admin_level in JS. Done as its own
-// query rather than correlated subqueries on the search so the search keeps its trigram-index plan
-// (correlated recursive subqueries forced a full table scan and timed out).
-async function resolveAncestors(osmIds: string[]): Promise<Map<string, BoundaryLevels>> {
+async function resolveAncestors(
+  tx: Transaction,
+  osmIds: string[],
+): Promise<Map<string, BoundaryLevels>> {
   const byRoot = new Map<string, BoundaryLevels>();
   if (osmIds.length === 0) return byRoot;
 
@@ -31,7 +29,7 @@ async function resolveAncestors(osmIds: string[]): Promise<Map<string, BoundaryL
     sql`, `,
   );
 
-  const rows = await db.execute<{
+  const rows = await tx.execute<{
     root_id: string;
     admin_level: number;
     name: string;
@@ -68,81 +66,28 @@ async function resolveAncestors(osmIds: string[]): Promise<Map<string, BoundaryL
 }
 
 export const boundariesRouter = router({
-  // Search admin boundaries by name (local name, English name, or any `name:*` variant),
-  // ranked exact > prefix > contains, then by distance from the given location. Powers the
-  // map's location search box.
-  //
-  // Both sides are run through immutable_search_text (accent fold + lowercase + strip
-  // non-alphanumerics), so "val de", "val-de" and "valde" all match "Val-de-Marne". The matching
-  // columns are backed by pg_trgm GIN indexes (idx_admin_boundaries_*_trgm), so the candidate set
-  // comes from the trigram index instead of scanning the whole table by distance. The names::text
-  // branch is a cheap trigram prefilter; the EXISTS recheck confirms the term matched an actual
-  // value (not a language key) in the `names` jsonb.
   searchBoundariesNearLocation: publicProcedure
     .input(searchBoundariesNearLocationSchema)
     .query(async ({ input }) => {
       try {
-        const { lat, lng, search, limit } = input;
-        const searchTrimmed = search.trim();
+        const search = input.search.trim();
+        if (countAlphanumeric(search) < MIN_LOCATION_SEARCH_ALNUM) return [];
 
-        // Stripped of punctuation, too-short queries can't use the trigram index. Return early
-        // rather than triggering a full table scan.
-        if (countAlphanumeric(searchTrimmed) < MIN_LOCATION_SEARCH_ALNUM) return [];
-
-        const point = sql`ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)`;
-        const normTerm = sql`immutable_search_text(${searchTrimmed})`;
-        const containsPattern = sql`'%' || ${normTerm} || '%'`;
-        const prefixPattern = sql`${normTerm} || '%'`;
-
-        const matches = await db
-          .select({
-            osmId: adminBoundaries.osmId,
-            name: adminBoundaries.name,
-            nameEn: adminBoundaries.nameEn,
-            names: sql<Record<string, string> | null>`${adminBoundaries.names}`,
-            countryCode: adminBoundaries.countryCode,
-            adminLevel: adminBoundaries.adminLevel,
-            // Bounding box of the boundary so the client can fit the whole shape instead of flying
-            // to an arbitrary interior point at a fixed zoom. Reads the geometry's cached bbox.
-            minLng: sql<number>`ST_XMin(${adminBoundaries.geom})`,
-            minLat: sql<number>`ST_YMin(${adminBoundaries.geom})`,
-            maxLng: sql<number>`ST_XMax(${adminBoundaries.geom})`,
-            maxLat: sql<number>`ST_YMax(${adminBoundaries.geom})`,
-          })
-          .from(adminBoundaries)
-          .where(
-            sql`${adminBoundaries.geom} IS NOT NULL AND (
-              immutable_search_text(${adminBoundaries.name}) LIKE ${containsPattern}
-              OR immutable_search_text(coalesce(${adminBoundaries.nameEn}, '')) LIKE ${containsPattern}
-              OR (
-                immutable_search_text(coalesce(${adminBoundaries.names}::text, '')) LIKE ${containsPattern}
-                AND EXISTS (
-                  SELECT 1 FROM jsonb_each_text(coalesce(${adminBoundaries.names}, '{}'::jsonb)) AS n(k, v)
-                  WHERE immutable_search_text(v) LIKE ${containsPattern}
-                )
-              )
-            )`,
-          )
-          .orderBy(
-            // Exact name match first (local or English name)
-            sql`CASE WHEN immutable_search_text(${adminBoundaries.name}) = ${normTerm}
-              OR immutable_search_text(coalesce(${adminBoundaries.nameEn}, '')) = ${normTerm} THEN 0 ELSE 1 END`,
-            // Then prefix matches
-            sql`CASE WHEN immutable_search_text(${adminBoundaries.name}) LIKE ${prefixPattern}
-              OR immutable_search_text(coalesce(${adminBoundaries.nameEn}, '')) LIKE ${prefixPattern} THEN 0 ELSE 1 END`,
-            // Finally, closest to the current map location
-            sql`${adminBoundaries.geom} <-> ${point}`,
-          )
-          .limit(limit);
-
-        const ancestors = await resolveAncestors(matches.map((m) => m.osmId));
-
-        return matches.map((m) => {
-          const a = ancestors.get(m.osmId);
-          return Object.assign({}, m, {
-            city: a?.city ?? null,
-            state: a?.state ?? null,
-            country: a?.country ?? null,
+        return await db.transaction(async (tx) => {
+          // Recursive row estimates trigger hundreds of milliseconds of JIT compilation even for a handful of matches.
+          await tx.execute(sql`SET LOCAL jit = off`);
+          const matches = await searchBoundaries(tx, { ...input, search });
+          const ancestors = await resolveAncestors(
+            tx,
+            matches.map((m) => m.osmId),
+          );
+          return matches.map((m) => {
+            const a = ancestors.get(m.osmId);
+            return Object.assign({}, m, {
+              city: a?.city ?? null,
+              state: a?.state ?? null,
+              country: a?.country ?? null,
+            });
           });
         });
       } catch (error) {

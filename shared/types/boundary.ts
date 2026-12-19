@@ -6,6 +6,7 @@ export interface LocalizedBoundaryName {
 }
 
 export interface BoundaryPathEntry extends LocalizedBoundaryName {
+  placeSlug?: string | null;
   adminLevel: number;
 }
 

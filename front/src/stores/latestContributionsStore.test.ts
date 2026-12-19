@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createPinia, setActivePinia } from "pinia";
 import superjson from "superjson";
-import { effectScope, nextTick, watch } from "vue";
+import { createSSRApp, effectScope, nextTick, watch } from "vue";
+import { createMemoryHistory, createRouter } from "vue-router";
 import type { RouterOutput } from "@/client";
 import {
   activeFilterCount,
@@ -13,6 +14,9 @@ import {
   showOnlyWithImages,
 } from "@/services/core/filters";
 import { useUiStore } from "@/stores/uiStore";
+import { usePlaceStore } from "@/stores/placeStore";
+import { useOpenExploreView } from "@/services/project/placeNavigation";
+import { projectCloseTarget } from "@/services/project/projectDeepLink";
 import type { LatestContribution } from "@/types/index";
 import { useLatestContributionsStore } from "@/stores/latestContributionsStore";
 
@@ -77,6 +81,65 @@ function respondToPages(
 }
 
 describe("latest contribution loading", () => {
+  test("switching project lists keeps the selected project URL until the card closes", async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/", name: "Home", component: {} },
+        { path: "/places/:place?", name: "Places", component: {} },
+        { path: "/project/:slug", name: "ProjectBySlug", component: {} },
+      ],
+    });
+    const app = createSSRApp({}).use(router);
+    const url = "/project/central-station#map=16/51.22/4.44";
+    await router.push(url);
+    const open = app.runWithContext(useOpenExploreView);
+    const place = usePlaceStore();
+    const feed = useLatestContributionsStore();
+    const ui = useUiStore();
+    const selection = { kind: "overlay", projectId: "station", overlayId: "photo" } as const;
+    ui.select(selection);
+    place.path = "/places/antwerp-belgium";
+    place.page = 2;
+
+    expect(open("all")).toBeTrue();
+    expect(feed.exploreView).toBe("all");
+    expect(ui.selection).toEqual(selection);
+    expect(projectCloseTarget(place.path, place.page, null, "")).toBe("/");
+    expect(open("location")).toBeTrue();
+    expect(feed.exploreView).toBe("location");
+    expect(ui.selection).toEqual(selection);
+    expect(projectCloseTarget(place.path, place.page, null, "")).toBe("/places");
+    await nextTick();
+    expect(router.currentRoute.value.fullPath).toBe(url);
+  });
+
+  test("OpenStreetMap defaults to places and keeps the selected view while browsing", () => {
+    const feed = useLatestContributionsStore();
+    const place = usePlaceStore();
+    expect(feed.exploreView).toBe("images");
+    expect(feed.osmTabTarget).toBe("location");
+
+    place.path = "/places";
+    useUiStore().selectTab("explore");
+    expect(feed.exploreView).toBe("location");
+    expect(feed.isFeedActive).toBeFalse();
+    place.path = "/places/paris-france";
+    selectedProjectTags.value = ["rail"];
+    expect(feed.exploreView).toBe("location");
+    expect(feed.osmTabTarget).toBe("location");
+
+    feed.isOsmIncluded = true;
+    place.path = null;
+    expect(feed.exploreView).toBe("all");
+    expect(feed.isFeedActive).toBeTrue();
+    expect(feed.osmTabTarget).toBe("all");
+    feed.isOsmIncluded = false;
+    expect(feed.exploreView).toBe("images");
+    expect(feed.osmTabTarget).toBe("location");
+    useUiStore().selectTab("filter");
+  });
+
   test("opens OpenStreetMap on the first filter and narrows image scope only via the checkbox", () => {
     const feed = useLatestContributionsStore();
     expect(feed.isOsmIncluded).toBeFalse();
@@ -322,6 +385,8 @@ describe("latest contribution loading", () => {
       feed.setMapArea({ west: 1, south: 47, east: 3, north: 49 });
       await finished.promise;
       expect(feed.isOsmIncluded).toBeTrue();
+      feed.isOsmIncluded = false;
+      expect(feed.osmTabTarget).toBe("all");
     } finally {
       stop();
     }

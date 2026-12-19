@@ -1,3 +1,9 @@
+import {
+  DEFAULT_BACKEND,
+  DEFAULT_OG_IMAGE,
+  escapeHtml,
+  temporaryFailure,
+} from "../../shared/pageHtml";
 import type { SeoLocation, SeoProject, SeoProjectResponse } from "../../shared/types/seo";
 import { formatProjectDate } from "../../shared/projectDates";
 import { replaceProjectHead } from "../../shared/projectHead";
@@ -12,19 +18,7 @@ interface PagesContext {
   };
 }
 
-const DEFAULT_BACKEND = "https://api.urbanistmap.org";
-const SITE_URL = "https://urbanistmap.org";
-const DEFAULT_OG_IMAGE = `${SITE_URL}/og-preview.jpg`;
 const SITE_TAGLINE = "Explore 500,000+ urban projects worldwide.";
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 function truncate(value: string, max: number): string {
   const trimmed = value.trim();
@@ -290,17 +284,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-cache",
-    },
-  });
-}
-
-function temporaryFailure(html: string | null): Response {
-  return new Response(html, {
-    status: 503,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Retry-After": "60",
     },
   });
 }

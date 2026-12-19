@@ -3,6 +3,7 @@ import { defineStore } from "pinia";
 import { trpc, type RouterInput, type RouterOutput } from "@/client";
 import { loadOrNull } from "@/services/core/errorHandling";
 import { useUiStore } from "@/stores/uiStore";
+import { usePlaceStore } from "./placeStore";
 import { activeFilterCount, feedFilterInput, selectedProjectFeed } from "@/services/core/filters";
 
 type LoadedFeed = RouterOutput["feed"]["getLatestContributions"] & {
@@ -12,6 +13,7 @@ type LoadedFeed = RouterOutput["feed"]["getLatestContributions"] & {
 type FeedCursor = LoadedFeed["nextCursor"];
 
 type ContributionSource = "all" | "community";
+export type ExploreView = "images" | "location" | "all";
 export type MapArea = NonNullable<RouterInput["feed"]["getLatestContributions"]["mapArea"]>;
 
 const PAGE_SIZE = 20;
@@ -54,11 +56,18 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   const isLoadingMore = computed(() => pageRequest.value?.more === true);
 
   const hasMore = computed(() => Boolean(visibleFeed.value?.nextCursor));
-  // True while the tab hosting this feed is the one on screen, so a filter change with the tab closed
-  // costs no request. Read from the shared tab state rather than the panel's own mount hooks: desktop
-  // and mobile render separate panel components, and swapping one for the other across the viewport
-  // breakpoint tears a panel down and builds another without the tab ever changing.
-  const isFeedActive = computed(() => uiStore.activeTab === "explore");
+  const place = usePlaceStore();
+  const exploreView = computed<ExploreView>(() => {
+    if (place.path) return "location";
+    return isOsmIncluded.value ? "all" : "images";
+  });
+  const osmTabTarget = computed(() => {
+    if (exploreView.value !== "images") return exploreView.value;
+    return mapArea.value ? "all" : "location";
+  });
+  const isFeedActive = computed(
+    () => uiStore.activeTab === "explore" && exploreView.value !== "location",
+  );
 
   function countQueryKey(): string {
     return JSON.stringify(buildFilterQueryInput());
@@ -115,11 +124,12 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
 
   function observeContributionCount(): void {
     watch([countKey, loadedCountKey], scheduleContributionCount);
+    watch(() => place.path, loadCount);
     loadCount();
   }
 
   function loadCount(): void {
-    void refreshContributionCount();
+    if (!place.path) void refreshContributionCount();
   }
 
   function scheduleContributionCount([key, loadedCount]: [string, string | null]): void {
@@ -172,6 +182,7 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   }
 
   function invalidateLatestContributions(): void {
+    if (place.path) place.refresh();
     cancelPageRequest();
     cancelCountRequest();
     loadedFeed.value = null;
@@ -206,7 +217,7 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
   // when the user opens it.
   function changeMapArea(bounds: MapArea | null): void {
     mapArea.value = bounds;
-    void activateLatestContributions();
+    if (!place.path) void activateLatestContributions();
   }
 
   function sameMapArea(left: MapArea | null, right: MapArea): boolean {
@@ -263,7 +274,10 @@ export const useLatestContributionsStore = defineStore("latestContributions", ()
     hasLoadError,
     hasCountError,
     isFeedStale,
+    isFeedActive,
     hasMore,
+    exploreView,
+    osmTabTarget,
     isOsmIncluded,
     mapArea,
     activateLatestContributions,

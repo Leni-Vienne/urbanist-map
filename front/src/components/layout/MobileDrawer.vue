@@ -14,7 +14,7 @@
         class="h-(--drawer-tab-height)"
         :active-tab="collapsed ? null : uiStore.activeTab"
         variant="mobile"
-        @select="expandDrawer(collapsed)"
+        @select="collapsed && uiStore.expandDrawer()"
       />
     </template>
 
@@ -47,7 +47,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, watch } from "vue";
-import { DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT, useUiStore } from "@/stores/uiStore";
+import { useUiStore } from "@/stores/uiStore";
 
 import DraggableDrawer from "./DraggableDrawer.vue";
 import PanelContent from "./PanelContent.vue";
@@ -63,18 +63,10 @@ const peekTarget = computed(() =>
   uiStore.detailVisible ? (uiStore.selectedOverlayId ?? uiStore.selectedProjectId) : null,
 );
 
-function expandDrawer(collapsed: boolean) {
-  if (collapsed) uiStore.mobileDrawerHeightPercent = DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT;
-}
-
 watch(
   () => uiStore.osmEditorOpen || Boolean(uiStore.editingOverlayId),
   (editing) => {
-    if (editing)
-      uiStore.mobileDrawerHeightPercent = Math.max(
-        uiStore.mobileDrawerHeightPercent,
-        DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT,
-      );
+    if (editing) uiStore.expandDrawer();
   },
   { immediate: true, flush: "post" },
 );

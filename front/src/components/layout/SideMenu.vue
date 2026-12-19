@@ -45,7 +45,6 @@
         <PanelTabs
           :active-tab="uiStore.activeTab"
           variant="desktop"
-          :filters-open="filtersOpen"
           @toggle-filters="toggleFilters"
         />
         <PanelContent class="overflow-hidden" editor-dock-id="osm-editor-desktop" />
@@ -84,7 +83,8 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, nextTick, ref, useTemplateRef } from "vue";
+import { defineAsyncComponent, nextTick, useTemplateRef } from "vue";
+import { storeToRefs } from "pinia";
 import FilterPanelContent from "@/components/map/FilterPanelContent.vue";
 import PanelContent from "./PanelContent.vue";
 import PanelFooter from "./PanelFooter.vue";
@@ -97,7 +97,8 @@ const ProjectDetailPanel = defineAsyncComponent(() => import("./ProjectDetailPan
 
 const authStore = useAuthStore();
 const uiStore = useUiStore();
-const filtersOpen = ref(uiStore.activeTab === "filter");
+const { desktopFiltersOpen: filtersOpen } = storeToRefs(uiStore);
+filtersOpen.value = uiStore.activeTab === "filter";
 if (filtersOpen.value) uiStore.selectTab("explore");
 
 const filterPanel = useTemplateRef<HTMLElement>("filterPanel");

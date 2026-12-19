@@ -17,8 +17,21 @@
   <Popover ref="settingsPopover" class="settings-popover">
     <div class="flex flex-col w-max min-w-48" @click.stop @dblclick.stop>
       <SettingsMenuItems />
-      <div v-if="authStore.isAdmin" class="mt-1 border-t border-content-border-color pt-1">
-        <RouterLink :to="{ name: 'AdminReports' }" custom v-slot="{ href, navigate }">
+      <div v-if="authStore.isModerator" class="mt-1 border-t border-content-border-color pt-1">
+        <SettingsMenuRow
+          as="button"
+          icon="pi pi-images"
+          :label="$t('moderation.title')"
+          @click="openModeration"
+        >
+          <i class="pi pi-chevron-right text-xs text-muted-color" aria-hidden="true"></i>
+        </SettingsMenuRow>
+        <RouterLink
+          v-if="authStore.isAdmin"
+          :to="{ name: 'AdminReports' }"
+          custom
+          v-slot="{ href, navigate }"
+        >
           <SettingsMenuRow
             as="a"
             :href="href"
@@ -53,6 +66,10 @@ const isOpen = computed<boolean>(() => settingsPopover.value?.visible ?? false);
 
 function toggleSettings(event: Event) {
   settingsPopover.value?.toggle(event);
+}
+
+function openModeration() {
+  if (uiStore.selectTab("moderation")) settingsPopover.value?.hide();
 }
 
 function openAdminReports(event: MouseEvent, navigate: (event: MouseEvent) => Promise<unknown>) {

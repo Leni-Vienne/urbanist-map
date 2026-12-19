@@ -10,8 +10,11 @@ import type {
   ExpressionSpecification,
   VectorTileSource,
 } from "maplibre-gl";
-import type { TileProperties } from "@/types/index";
-import { getMap, getMapOrNull } from "@/services/core/map";
+import type { LatLng, TileProperties } from "@/types/index";
+import { getMapOrNull, onStyleSwitch } from "@/services/core/map";
+import { trpc } from "@/client";
+import { loadOrNull } from "@/services/core/errorHandling";
+import { applyPlaceLabelHover, placeDestination } from "./placeLabels";
 import { overlayMinZoom } from "@/constants/mapConstants";
 import { openOverlayDetail, selectRenderedOverlayAtPoint } from "@/services/overlay/navigation";
 import { usePublishedStore } from "@/stores/publishedStore";
@@ -553,7 +556,7 @@ const appliedFeatureStates = new Map<string, string | undefined>();
 
 function highlight(
   map: MaplibreMap,
-  layer: "project-shapes" | "project-points" | typeof FOOTPRINTS_SOURCE,
+  layer: "project-shapes" | "project-points" | "place" | typeof FOOTPRINTS_SOURCE,
   key: "hover" | "selected" | "hideFill",
   id: string | null | undefined,
 ) {
@@ -561,7 +564,10 @@ function highlight(
   const previous = appliedFeatureStates.get(slot);
   if (previous === (id ?? undefined)) return;
   const target =
-    layer === FOOTPRINTS_SOURCE ? { source: layer } : { source: VECTOR_SOURCE, sourceLayer: layer };
+    layer === FOOTPRINTS_SOURCE
+      ? { source: layer }
+      : { source: layer === "place" ? "openmaptiles" : VECTOR_SOURCE, sourceLayer: layer };
+  if (!map.getSource(target.source)) return;
   if (previous) map.removeFeatureState({ ...target, id: previous }, key);
   if (id) map.setFeatureState({ ...target, id }, { [key]: true });
   appliedFeatureStates.set(slot, id ?? undefined);
@@ -606,8 +612,48 @@ export function syncTileLayerState(): void {
   );
 }
 
-function registerMapInteractionListeners(mlMap: MaplibreMap): void {
+export function registerMapInteractionListeners(
+  mlMap: MaplibreMap,
+  openCity: (slug: string, center: LatLng) => void,
+): void {
   const uiStore = useUiStore();
+  const canOpenPlace = () =>
+    uiStore.activeTab === "explore" && !uiStore.editor && !uiStore.editingOverlayId;
+  let placeLayers: string[] = [];
+  let pendingCity: AbortController | undefined;
+
+  function placeLabelAt(point: PointLike) {
+    if (!canOpenPlace() || placeLayers.length === 0) return null;
+    return mlMap
+      .queryRenderedFeatures(point, { layers: placeLayers })
+      .find((f) => f.geometry.type === "Point");
+  }
+
+  function setPointer(visible: boolean, labelId?: string) {
+    mlMap.getContainer().classList.toggle("map-feature-hover", visible);
+    highlight(mlMap, "place", "hover", labelId);
+  }
+
+  async function visitPlace(feature: MapGeoJSONFeature) {
+    const destination = placeDestination(feature, mlMap.getZoom());
+    if (!destination) return;
+    const { center, zoom, lookup } = destination;
+    if (lookup) {
+      const current = uiStore.beginNavigation();
+      pendingCity = new AbortController();
+      const { signal } = pendingCity;
+      const slug = await loadOrNull(() => trpc.places.resolveLabel.query(lookup, { signal }), {
+        signal,
+      });
+      if (signal.aborted || !current() || !canOpenPlace()) return;
+      pendingCity = undefined;
+      if (slug) {
+        openCity(slug, center);
+        return;
+      }
+    }
+    mobileAwareFlyTo(center, zoom);
+  }
 
   // queryRenderedFeatures is synchronous and walks MapLibre's internal feature tree.
   // mousemove fires at up to 500+/sec, which would saturate the main thread.
@@ -618,11 +664,13 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
     // A DOM thumbnail owns hover above the canvas. Check the current pointer target as well
     // as stopping its mousemove events, so a queued canvas hover cannot cover its preview.
     if (document.elementFromPoint(clientX, clientY)?.closest(".render-image-marker")) {
+      setPointer(false);
       clearHoverPreview();
       return;
     }
     const hit = hitAt(event, mlMap);
-    mlMap.getContainer().classList.toggle("cursor-pointer", Boolean(hit));
+    const label = !hit && !mlMap.isMoving() ? placeLabelAt(event.point) : undefined;
+    setPointer(Boolean(hit ?? label), label?.id?.toString());
     setHoveredProjectTile(mlMap, hit);
     if (!hit) clearHoverPreview();
     else if (hit.kind === "cluster") showClusterHover(hit.feature, hit.count, clientX, clientY);
@@ -649,21 +697,32 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
     throttledHover(event, clientX, clientY);
   });
 
-  function clearProjectHover(): void {
+  function clearPointer(): void {
     throttledHover.cancel();
-    mlMap.getContainer().classList.remove("cursor-pointer");
+    setPointer(false);
+  }
+
+  function clearProjectHover(): void {
+    clearPointer();
     clearHoverPreview();
 
     setHoveredProjectTile(mlMap, null);
   }
 
   mlMap.on("mouseout", clearProjectHover);
-  const stopEditorWatch = watch(
-    () => uiStore.osmEditorOpen,
-    (open) => {
-      if (open) clearProjectHover();
-    },
-  );
+  function resetCityInteraction() {
+    pendingCity?.abort();
+    clearPointer();
+  }
+  mlMap.on("movestart", resetCityInteraction);
+  const stopStyleWatch = onStyleSwitch((phase) => {
+    resetCityInteraction();
+    placeLayers = phase === "after" ? applyPlaceLabelHover(mlMap) : [];
+  });
+  const stopEditorWatch = watch([canOpenPlace, () => uiStore.osmEditorOpen], () => {
+    resetCityInteraction();
+    if (uiStore.osmEditorOpen) clearProjectHover();
+  });
 
   // Camera gestures keep the card hidden for their whole duration. Rotate and pitch keep firing
   // mousemove while the map turns under a still cursor, so a one-shot clear at gesture start is
@@ -678,6 +737,7 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
 
   mlMap.on("click", (event: MapMouseEvent) => {
     if (uiStore.osmEditorOpen) return;
+    pendingCity?.abort();
     throttledHover.cancel();
     clearHoverPreview();
 
@@ -685,7 +745,9 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
     const hit = hitAt(event, mlMap);
     if (!hit) {
       if (uiStore.mapMode === "moderation" && selectRenderedOverlayAtPoint(event.lngLat)) return;
-      uiStore.select(null);
+      const label = placeLabelAt(event.point);
+      if (label) void visitPlace(label);
+      else uiStore.select(null);
     } else if (hit.kind === "cluster") {
       mobileAwareFlyTo(hit.center, mlMap.getZoom() + CLUSTER_EXPAND_ZOOM_STEP);
     } else if (hit.kind === "overlay") openOverlayDetail(hit.id);
@@ -694,24 +756,13 @@ function registerMapInteractionListeners(mlMap: MaplibreMap): void {
 
   function onRemove(): void {
     stopEditorWatch();
-    throttledHover.cancel();
-    if (interactionListenersMap === mlMap) interactionListenersMap = null;
+    stopStyleWatch();
+    resetCityInteraction();
     for (const gesture of ["drag", "rotate", "pitch"]) endHoverPreviewGesture(gesture);
     clearHoverPreview();
   }
 
   void mlMap.once("remove", onRemove);
-}
-
-// MapLibre listeners survive setStyle(), while a MapView remount needs a fresh registration.
-let interactionListenersMap: MaplibreMap | null = null;
-
-/** Hover/click handlers for the vector tile layers. */
-export function initializeHybridInteractionHandlers(): void {
-  const mlMap = getMap();
-  if (interactionListenersMap === mlMap) return;
-  interactionListenersMap = mlMap;
-  registerMapInteractionListeners(mlMap);
 }
 
 // Per-selected-tag project counts for a hovered cluster, read from the count_<tag>/count_untagged

@@ -836,7 +836,12 @@ watchEffect(() => {
 });
 
 const unguard = ui.registerOsmEditorGuard({ mayClose, hasUnsavedWork: unsaved });
-onBeforeRouteLeave(mayClose);
+onBeforeRouteLeave((to) => {
+  // Project selection changes the route while the same editor stays mounted.
+  if (to.name === "Home" || to.name === "ProjectBySlug") return true;
+  if (to.name === "Places") return ui.closeEditor();
+  return mayClose();
+});
 onBeforeUnmount(() => {
   lifetime.abort();
   stopMap();

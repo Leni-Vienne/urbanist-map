@@ -9,6 +9,7 @@
  * from the level-2 roots. --steps=load or --steps=hierarchy can rerun either step.
  */
 
+import { refreshPlaceDirectory } from "../db/placeDirectory";
 import { drizzle } from "drizzle-orm/bun-sql";
 import { SQL as BunSQL } from "bun";
 import { adminBoundaries, importSources } from "../db/schema";
@@ -648,7 +649,11 @@ async function main(): Promise<void> {
 
   if (runLoad && inputPath) await loadBoundaries(inputPath);
 
-  if (runHierarchy) await resolveHierarchy();
+  if (runHierarchy) {
+    await resolveHierarchy();
+    log("Refreshing place directory...");
+    await refreshPlaceDirectory(db);
+  }
 
   log("Done.");
   await sqlClient.end();

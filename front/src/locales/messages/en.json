@@ -37,6 +37,25 @@
     "caption": "Caption",
     "tags": "Tags"
   },
+  "places": {
+    "browse": "Places",
+    "directory": "Explore projects by location",
+    "findLocation": "Find a country, city or area",
+    "findPlace": "Find a city or area",
+    "noResults": "No matching places.",
+    "heading": "Urban projects in {city}",
+    "showOnMap": "Show {city} on the map",
+    "byLocation": "By location",
+    "all": "All",
+    "useMapArea": "Switch to the visible map area",
+    "total": "{count} project | {count} projects",
+    "clearFilters": "Clear filters",
+    "empty": "No projects match these filters.",
+    "missing": "This page is unavailable.",
+    "previousProjects": "Previous projects",
+    "morePlaces": "More places",
+    "moreProjects": "More projects"
+  },
   "navigation": {
     "drawerHeight": "Panel height",
     "urbanistmap": "UrbanistMap",
@@ -125,7 +144,8 @@
     "proposed": "Proposed",
     "planned": "Planned",
     "under_construction": "Under Construction",
-    "completed": "Completed"
+    "completed": "Completed",
+    "canceled": "Canceled"
   },
   "contribute": {
     "editOpenStreetMap": "Edit OpenStreetMap",

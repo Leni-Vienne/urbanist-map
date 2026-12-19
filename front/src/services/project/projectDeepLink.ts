@@ -3,6 +3,8 @@ import { trpc, type RouterOutput } from "@/client";
 import { t } from "@/locales";
 import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
+import { useRoute, useRouter } from "vue-router";
+import { usePlaceStore } from "@/stores/placeStore";
 import { nextTick, watch } from "vue";
 import * as camera from "@/services/core/mapNavigation";
 import { LngLatBounds } from "maplibre-gl";
@@ -10,7 +12,17 @@ import * as map from "@/services/core/map";
 import { loadOrNull } from "@/services/core/errorHandling";
 import { toastInfo } from "@/services/core/toast";
 
-export function useProjectPath() {
+export function projectCloseTarget(path: string | null, page: number, back: unknown, hash: string) {
+  if (!path) return `/${hash}`;
+  const target = page > 1 ? `${path}?page=${page}` : path;
+  // Going back to an old #map hash would make MapLibre jump to that camera.
+  return back === target ? null : target + hash;
+}
+
+export function useProjectPath(signal: AbortSignal) {
+  const route = useRoute();
+  const router = useRouter();
+  const place = usePlaceStore();
   const ui = useUiStore();
   const projects = useProjectStore();
   const id = () => ui.selectedProjectId;
@@ -24,12 +36,49 @@ export function useProjectPath() {
     { immediate: true },
   );
 
-  // Keep the entry slug until a selection is made. An uncached selection clears the old slug.
-  watch([id, slug], ([, value]) => {
-    const { pathname, search, hash } = location;
-    if (pathname !== "/" && !pathname.startsWith("/project/")) return;
-    const path = value ? `/project/${encodeURIComponent(value)}` : "/";
-    if (pathname !== path) history.replaceState(history.state, "", path + search + hash);
+  watch(
+    () => route.path,
+    () => {
+      const target = route.params.slug;
+      if (route.name === "ProjectBySlug" && typeof target === "string" && target !== slug()) {
+        void handleProjectDeepLink(target, signal);
+      } else if (
+        route.name === "Home" &&
+        !ui.editor &&
+        router.options.history.state.pendingSelection !== id()
+      ) {
+        ui.select(null);
+      }
+    },
+  );
+
+  watch([id, slug, () => ui.osmEditorOpen], ([selected, value, editing]) => {
+    if (editing && place.path) return;
+    if (route.name !== "Home" && route.name !== "ProjectBySlug" && route.name !== "Places") return;
+    if (selected && !value) {
+      if (route.name === "ProjectBySlug" && !place.path)
+        void router.replace({
+          path: "/",
+          hash: location.hash,
+          state: { pendingSelection: selected },
+        });
+      return;
+    }
+    if (value) {
+      if (value === route.params.slug) return;
+      const path = `/project/${encodeURIComponent(value)}`;
+      if (route.name === "Places") void router.push(path);
+      else void router.replace({ path, query: route.query, hash: location.hash });
+    } else if (route.name === "ProjectBySlug") {
+      const target = projectCloseTarget(
+        place.path,
+        place.page,
+        router.options.history.state.back,
+        location.hash,
+      );
+      if (target === null) router.back();
+      else void router.replace(target);
+    }
   });
 }
 
@@ -56,12 +105,13 @@ function readInitialProject(slug: string, payload: string): SlugResult | undefin
 export async function handleProjectDeepLink(
   slug: string,
   signal: AbortSignal,
-  payload = takeInitialProject(slug),
+  options: { initialLoad?: boolean; payload?: string } = {},
 ) {
   const projects = useProjectStore();
   const ui = useUiStore();
   const current = ui.beginNavigation(signal);
   const read = projects.beginRead();
+  const payload = options.initialLoad ? (options.payload ?? takeInitialProject(slug)) : undefined;
   const initial = payload ? readInitialProject(slug, payload) : undefined;
   const result =
     initial ??
@@ -80,7 +130,7 @@ export async function handleProjectDeepLink(
       camera.mobileAwareFlyToBounds(bounds, {
         maxZoom: map.DEEPLINK_FIT_MAX_ZOOM,
         mobileTopInset: camera.MOBILE_CONTENT_TOP_INSET,
-        instant: map.bootedFromDeeplinkView.value,
+        instant: options.initialLoad && map.bootedFromDeeplinkView.value,
       }),
     );
   } else if (result.gone) {

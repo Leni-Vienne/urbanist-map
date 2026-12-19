@@ -5,7 +5,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useContributionStore } from "@/stores/contributionStore";
 import { usePublishedStore } from "@/stores/publishedStore";
 import { useOverlayStore } from "@/stores/overlayStore";
-import { useUiStore } from "@/stores/uiStore";
+import { DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT, useUiStore } from "@/stores/uiStore";
 import { editImage } from "@/services/overlay/navigation";
 
 const OVERLAY_ID = "image-1";
@@ -86,6 +86,33 @@ test("a map image opens inline in Contribute and OSM suspends the edit until Bac
   ui.openOsmEditor(null);
   expect(ui.editor).toEqual({ type: "osm", wayId: null, locateOnOpen: false });
   expect(ui.detailVisible).toBeFalse();
+});
+
+test("opening moderation checks access and unsaved edits before revealing the queue", () => {
+  setActivePinia(createPinia());
+  signIn();
+  const ui = useUiStore();
+  const auth = useAuthStore();
+  if (!auth.user) throw new Error("Missing test user");
+  ui.desktopFiltersOpen = true;
+  ui.mobileDrawerHeightPercent = 0;
+  expect(ui.selectTab("moderation")).toBeFalse();
+  expect(ui.activeTab).toBe("explore");
+
+  auth.user.role = "image_moderator";
+  ui.openOsmEditor(null);
+  const release = ui.registerOsmEditorGuard({ mayClose: () => false, hasUnsavedWork: () => true });
+  expect(ui.selectTab("moderation")).toBeFalse();
+  expect(ui.osmEditorOpen).toBeTrue();
+  expect(ui.desktopFiltersOpen).toBeTrue();
+  expect(ui.mobileDrawerHeightPercent).toBe(0);
+  release();
+  expect(ui.selectTab("moderation")).toBeTrue();
+  expect(ui.mapMode).toBe("moderation");
+  expect(ui.desktopFiltersOpen).toBeFalse();
+  expect(ui.mobileDrawerHeightPercent).toBe(DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT);
+  auth.user.role = null;
+  expect(ui.activeTab).toBe("explore");
 });
 
 test("moderation never inherits an image or leaks a review selection back to Explore", () => {

@@ -58,7 +58,9 @@ import { toastError } from "@/services/core/toast";
 import { ref, onMounted, onUnmounted, nextTick, defineAsyncComponent } from "vue";
 import type { Map as MaplibreMap } from "maplibre-gl";
 
-import { createMap, destroyMap } from "@/services/core/map";
+import { createMap, destroyMap, onMapReady } from "@/services/core/map";
+import { registerMapInteractionListeners } from "@/services/map/tiles/layers";
+import { useOpenCity } from "@/services/project/placeNavigation";
 import { startMapRuntime } from "@/services/map/mapRuntime";
 import { initMapLabelLanguage } from "@/services/map/mapLabelLanguage";
 import { installPropertyPointDevTools } from "@/services/dev/propertyPoints";
@@ -80,6 +82,8 @@ const CitySearch = defineAsyncComponent(() => mapUIBundle.then((m) => m.CitySear
 const SettingsButton = defineAsyncComponent(() => mapUIBundle.then((m) => m.SettingsButton));
 
 const uiStore = useUiStore();
+const openCity = useOpenCity();
+onUnmounted(onMapReady((map) => registerMapInteractionListeners(map, openCity)));
 
 const { t } = useI18n();
 const isLoading = ref(true);
@@ -131,6 +135,10 @@ function handleMapViewUnmount(): void {
 </script>
 
 <style scoped>
+.map-feature-hover :deep(.maplibregl-canvas) {
+  cursor: pointer;
+}
+
 .osm-editor-open :deep(.maplibregl-marker:not(.osm-editor-corner)) {
   visibility: hidden;
 }

@@ -2,3 +2,4 @@ User-agent: *
 Disallow: /admin
 
 Sitemap: https://urbanistmap.org/sitemap.xml
+Sitemap: https://urbanistmap.org/sitemap-places.xml

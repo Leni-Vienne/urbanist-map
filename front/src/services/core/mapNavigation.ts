@@ -4,6 +4,7 @@ import { isMobile } from "@/services/core/viewport";
 import type { LatLng } from "@/types";
 
 interface FlyToBoundsOptions {
+  center?: LatLng;
   mobileTopInset?: number;
   instant?: boolean;
   minZoom?: number;
@@ -36,8 +37,6 @@ export function resolveMapPadding(mobileTopInset = MOBILE_OVERLAY_TOP_INSET): Pa
 function moveCamera(camera: JumpToOptions, instant = false) {
   const map = getMap();
   if (instant) return map.jumpTo(camera);
-  const zoom = map.getZoom();
-  if (Math.abs((camera.zoom ?? zoom) - zoom) < 0.1) return map.easeTo({ ...camera, duration: 300 });
   return map.flyTo({ ...camera, duration: 900 });
 }
 
@@ -58,6 +57,7 @@ export function mobileAwareFlyToBounds(
     maxZoom: options.maxZoom ?? map.getMaxZoom(),
   });
   if (!camera) return;
+  if (options.center) camera.center = options.center;
   camera.zoom = Math.max(options.minZoom ?? map.getMinZoom(), camera.zoom ?? map.getZoom());
   moveCamera(camera, options.instant);
 }

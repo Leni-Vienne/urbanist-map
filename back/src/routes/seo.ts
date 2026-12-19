@@ -4,6 +4,8 @@ import { db } from "../database";
 import { projects, overlays } from "../db/schema";
 import { getProjectBySlug } from "../db/projectDetail";
 import superjson from "superjson";
+import { getPlaceSlugs, getPlacesPage, slugSchema } from "./places";
+import { parsePlacePage, placePath } from "@shared/places";
 import { config } from "../config";
 import type { JsonObject } from "@shared/json";
 import { readProjectDates } from "@shared/projectDates";
@@ -117,6 +119,34 @@ seoApp.get("/seo/project/:slug", async (c): Promise<TypedResponse<SeoProjectResp
     console.error("Error resolving SEO project:", error);
     return c.json({ status: "error" as const }, 500);
   }
+});
+
+seoApp.get("/seo/places", async (c) => {
+  const page = parsePlacePage(c.req.query("page"));
+  const slug = c.req.query("slug");
+  c.header("Cache-Control", "no-store");
+  if (page === null || (slug !== undefined && !slugSchema.safeParse(slug).success))
+    return c.json(null, 404);
+  const data = await getPlacesPage({ slug, page });
+  if (!data) return c.json(null, 404);
+  c.header("Cache-Control", "public, max-age=60");
+  return c.json(data);
+});
+
+seoApp.get("/seo/sitemap-places.xml", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const places = await getPlaceSlugs().catch((error: unknown) => {
+    console.error("Error building places sitemap", error);
+    return [];
+  });
+  if (places.length === 0) return c.body(null, 503);
+  const paths = ["/places", ...places.map((slug) => placePath(slug))];
+  const urls = paths.map((path) => `  <url><loc>${siteOrigin}${path}</loc></url>`).join("\n");
+  c.header("Content-Type", "application/xml; charset=utf-8");
+  c.header("Cache-Control", "public, max-age=3600");
+  return c.body(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`,
+  );
 });
 
 // GET /seo/sitemap.xml -> the homepage and indexable project URLs.

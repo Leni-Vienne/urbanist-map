@@ -1,5 +1,6 @@
 import {
   pgTable,
+  pgView,
   check,
   uuid,
   text,
@@ -313,14 +314,34 @@ export const archivedProjectImages = pgTable(
   (table) => [index("idx_archived_project_images_filename").on(table.filename)],
 );
 
+// Keep a URL reserved even when a boundary temporarily falls below directory thresholds.
+export const placeSlugs = pgTable("place_slugs", {
+  osmId: text("osm_id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+});
+
+export const placeDirectory = pgView("place_directory", {
+  osmId: text("osm_id").notNull(),
+  slug: text("slug").notNull(),
+  name: text("name").notNull(),
+  nameFr: text("name_fr"),
+  nativeName: text("native_name").notNull(),
+  countryCode: char("country_code", { length: 3 }).notNull(),
+  country: text("country").notNull(),
+  countryFr: text("country_fr"),
+  countryNative: text("country_native"),
+  projectCount: integer("project_count").notNull(),
+  west: doublePrecision("west").notNull(),
+  east: doublePrecision("east").notNull(),
+  south: doublePrecision("south").notNull(),
+  north: doublePrecision("north").notNull(),
+}).existing();
+
 // Administrative boundaries (country/state/city/neighborhood) imported from OSM.
-// Projects attach to the boundary holding the majority of their shape; city/state/country
-// are read by walking parentId up the hierarchy. Geometry is simplified (not coastline-accurate)
-// since it is only used for point/shape containment, never for rendering.
 export const adminBoundaries = pgTable(
   "admin_boundaries",
   {
-    osmId: text("osm_id").primaryKey(), // Stable natural key, e.g. "relation/1403916"
+    osmId: text("osm_id").primaryKey(),
     adminLevel: integer("admin_level").notNull(), // OSM admin_level: 2=country, 4=state, 6=county, 8=city, 10=neighborhood
     parentId: text("parent_id").references((): AnyPgColumn => adminBoundaries.osmId, {
       onDelete: "set null",

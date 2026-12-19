@@ -34,6 +34,8 @@ export const useUiStore = defineStore("ui", () => {
   const submission = useSubmissionStore();
   const overlays = useOverlayStore();
   const activeTab = ref<PanelTab>("explore");
+  const mobileDrawerHeightPercent = ref(DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT);
+  const desktopFiltersOpen = ref(false);
   const selection = shallowRef<Selection | null>(null);
   const hover = shallowRef<FocusTarget | null>(null);
   const editor = shallowRef<OsmEditorTarget | ImageUploadTarget | null>(null);
@@ -124,8 +126,20 @@ export const useUiStore = defineStore("ui", () => {
     return true;
   }
 
+  function expandDrawer() {
+    mobileDrawerHeightPercent.value = Math.max(
+      mobileDrawerHeightPercent.value,
+      DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT,
+    );
+  }
+
   function selectTab(tab: PanelTab) {
+    if (tab === "moderation" && !auth.isModerator) return false;
     if (!closeEditor()) return false;
+    if (tab === "moderation") {
+      desktopFiltersOpen.value = false;
+      expandDrawer();
+    }
     if ((tab === "moderation") !== (activeTab.value === "moderation")) select(null);
     else if (activeTab.value === "contribute" && selection.value?.overlayId)
       closeOverlayEditor(selection.value.overlayId);
@@ -140,9 +154,10 @@ export const useUiStore = defineStore("ui", () => {
   }
 
   watch(
-    () => auth.user?.id,
-    (_, previous) => {
-      if (previous) clearAllState();
+    [() => auth.user?.id, () => auth.isModerator],
+    ([id, moderator], [previous]) => {
+      if ((previous && previous !== id) || (!moderator && activeTab.value === "moderation"))
+        clearAllState();
     },
     { flush: "sync" },
   );
@@ -167,7 +182,9 @@ export const useUiStore = defineStore("ui", () => {
   return {
     activeTab: computed(() => activeTab.value),
     authModalVisible: ref(false),
-    mobileDrawerHeightPercent: ref(DEFAULT_MOBILE_DRAWER_HEIGHT_PERCENT),
+    mobileDrawerHeightPercent,
+    desktopFiltersOpen,
+    expandDrawer,
     hover,
     selection: computed(() => selection.value),
     selectedProjectId: computed(() => selection.value?.projectId ?? null),

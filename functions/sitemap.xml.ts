@@ -13,7 +13,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const backend = context.env.BACKEND_API_URL ?? DEFAULT_BACKEND;
 
   try {
-    const response = await fetch(`${backend}/seo/sitemap.xml`, {
+    const path =
+      new URL(context.request.url).pathname === "/sitemap-places.xml"
+        ? "sitemap-places.xml"
+        : "sitemap.xml";
+    const response = await fetch(`${backend}/seo/${path}`, {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok || !response.headers.get("Content-Type")?.includes("xml")) {

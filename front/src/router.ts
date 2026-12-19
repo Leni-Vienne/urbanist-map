@@ -11,6 +11,11 @@ const routes: RouteRecordRaw[] = [
     component: Home,
   },
   {
+    path: "/places/:place?",
+    name: "Places",
+    component: Home,
+  },
+  {
     // SEO deep link. Renders the full SPA (same Home view); the deep-link handler in Home reads the
     // slug, fetches the project and focuses the map on it. Server-rendered meta for bots is injected
     // by the Cloudflare Pages Function, not here.

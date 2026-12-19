@@ -37,6 +37,25 @@
     "caption": "Légende",
     "tags": "Catégories"
   },
+  "places": {
+    "browse": "Lieux",
+    "directory": "Explorer les projets par lieu",
+    "findLocation": "Rechercher un pays, une ville ou une zone",
+    "findPlace": "Rechercher une ville ou une zone",
+    "noResults": "Aucun lieu trouvé.",
+    "heading": "Projets de construction à {city}",
+    "showOnMap": "Afficher {city} sur la carte",
+    "byLocation": "Par lieu",
+    "all": "Tous",
+    "useMapArea": "Passer à la zone visible de la carte",
+    "total": "{count} projet | {count} projets",
+    "clearFilters": "Effacer les filtres",
+    "empty": "Aucun projet ne correspond à ces filtres.",
+    "missing": "Cette page est indisponible.",
+    "previousProjects": "Projets précédents",
+    "morePlaces": "Voir plus de lieux",
+    "moreProjects": "Voir plus de projets"
+  },
   "navigation": {
     "drawerHeight": "Hauteur du panneau",
     "urbanistmap": "UrbanistMap",
@@ -125,7 +144,8 @@
     "proposed": "Proposé",
     "planned": "Planifié",
     "under_construction": "En construction",
-    "completed": "Terminé"
+    "completed": "Terminé",
+    "canceled": "Annulé"
   },
   "contribute": {
     "editOpenStreetMap": "Modifier OpenStreetMap",

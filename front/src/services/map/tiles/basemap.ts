@@ -17,11 +17,7 @@ import { MAP_CONFIG } from "@/constants/mapConstants";
 import countryBboxes from "@/assets/country_bboxes.json";
 
 import { t } from "@/locales";
-import {
-  addProjectDataToMlMap,
-  initializeHybridInteractionHandlers,
-  applyTagFiltersToVectorLayers,
-} from "./layers";
+import { addProjectDataToMlMap, applyTagFiltersToVectorLayers } from "./layers";
 import {
   applyBasemapVisibilityOverrides,
   applyPlanStyleRoadOverrides,
@@ -320,8 +316,6 @@ export function startBasemap(target: MaplibreMap): () => void {
         applyBuildings3DState(show3DBuildings.value);
       }
       addProjectDataToMlMap(target);
-
-      initializeHybridInteractionHandlers();
 
       markMapReady(target);
       emitStyleSwitch("after");

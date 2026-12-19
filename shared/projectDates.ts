@@ -14,7 +14,7 @@ export interface ProjectDate {
 
 const unfinishedTypes = ["construction", "proposed", "planned"];
 
-function readDate(value: unknown): string | null {
+export function readDate(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const iso = value.trim();
   if (!/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(iso)) return null;

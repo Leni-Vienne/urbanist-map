@@ -38,6 +38,8 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from "vue";
+import { useOpenCity } from "@/services/project/placeNavigation";
+import { useUiStore } from "@/stores/uiStore";
 import { useI18n } from "vue-i18n";
 import { trpc, type RouterOutput } from "@/client";
 import { getMapOrNull } from "@/services/core/map";
@@ -45,20 +47,20 @@ import { mobileAwareFlyToBounds } from "@/services/core/mapNavigation";
 import { LngLatBounds } from "maplibre-gl";
 import { loadOrNull } from "@/services/core/errorHandling";
 import { countAlphanumeric, MIN_LOCATION_SEARCH_ALNUM } from "@shared/locationSearch";
-import { localizedBoundaryName } from "@shared/types/boundary";
+import { boundarySuggestion } from "@/utils/boundarySearch";
 import LocateControl from "@/components/map/LocateControl.vue";
 
 type BoundarySearchResult = RouterOutput["boundaries"]["searchBoundariesNearLocation"][number];
-type BoundarySuggestion = BoundarySearchResult & {
-  primary: string;
-  secondary: string;
-  displayName: string;
-};
 
+const openCity = useOpenCity();
+const ui = useUiStore();
 const { locale } = useI18n();
-const selectedCity = ref<BoundarySuggestion | null>(null);
 const results = shallowRef<BoundarySearchResult[]>([]);
-const suggestions = computed(() => results.value.map(buildDisplay));
+const suggestions = computed(() =>
+  results.value.map((boundary) => boundarySuggestion(boundary, locale.value)),
+);
+type BoundarySuggestion = (typeof suggestions.value)[number];
+const selectedCity = ref<BoundarySuggestion | string | null>(null);
 const searchController = shallowRef<AbortController | null>(null);
 const isLoading = computed(() => searchController.value !== null);
 let searchTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -66,24 +68,6 @@ let searchTimeout: ReturnType<typeof setTimeout> | null = null;
 onUnmounted(cancelSearch);
 // AutoComplete debounces its complete event; retire results as soon as its input changes.
 watch(selectedCity, cancelSearch, { flush: "sync" });
-
-// Build "City, State, Country (CODE)" from the matched boundary and its ancestors, skipping missing
-// levels and collapsing duplicate names (city-states repeat the same name across levels). `primary`
-// is the matched boundary, `secondary` is the path above it shown muted in the option list.
-function buildDisplay(boundary: BoundarySearchResult): BoundarySuggestion {
-  const parts: string[] = [];
-  for (const level of [boundary, boundary.city, boundary.state, boundary.country]) {
-    const name = localizedBoundaryName(level, locale.value);
-    if (name && !parts.includes(name)) {
-      parts.push(name);
-    }
-  }
-  const primary = parts[0] ?? boundary.name;
-  const code = boundary.countryCode ? `(${boundary.countryCode})` : "";
-  const secondary = [parts.slice(1).join(", "), code].filter(Boolean).join(" ");
-  const displayName = [parts.join(", "), code].filter(Boolean).join(" ");
-  return { ...boundary, primary, secondary, displayName };
-}
 
 function onSearch(event: { query: string }): void {
   const query = event.query?.trim();
@@ -129,13 +113,17 @@ function cancelSearch(): void {
 }
 
 function onSelect(event: { value: BoundarySuggestion }): void {
-  const boundary = event.value;
+  const boundary = event.value.boundary;
   cancelSearch();
+  selectedCity.value = null;
+  if (!ui.editor && ui.activeTab === "explore") {
+    openCity(boundary.placeSlug ?? null);
+    if (boundary.placeSlug) return;
+  }
   mobileAwareFlyToBounds(
     new LngLatBounds([boundary.minLng, boundary.minLat], [boundary.maxLng, boundary.maxLat]),
     { maxZoom: MAX_BOUNDARY_ZOOM },
   );
-  selectedCity.value = null;
 }
 
 // Cap how far fitting a boundary's bounds can zoom in, so a tiny neighborhood doesn't slam the

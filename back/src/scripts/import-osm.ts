@@ -9,11 +9,12 @@
  * buildings under construction, and parks/green spaces.
  */
 
+import { refreshPlaceDirectory } from "../db/placeDirectory";
 import { drizzle } from "drizzle-orm/bun-sql";
 import { SQL } from "bun";
 import { projects, importSources } from "../db/schema";
 import { geometrySizeMSql } from "../db/geometrySize";
-import { sql, eq } from "drizzle-orm";
+import { sql, eq, and, isNotNull } from "drizzle-orm";
 import { config } from "../config";
 
 // synchronous_commit=off lets commits return without waiting for the WAL fsync, which is the main
@@ -274,7 +275,8 @@ async function main() {
         externalRevision: projects.externalRevision,
       })
       .from(projects)
-      .where(eq(projects.importSourceId, importSource.id));
+      // Legacy rows without a slug still need the upsert even when the OSM revision matches.
+      .where(and(eq(projects.importSourceId, importSource.id), isNotNull(projects.slug)));
     for (const row of existing) {
       if (row.externalRevision)
         existingRevisionByExternalId.set(row.externalId, row.externalRevision);
@@ -625,6 +627,11 @@ async function main() {
     log("analyze_failed", { error: err }, "warning");
   }
 
+  if (pruneSafe) {
+    log("place_directory_started");
+    await refreshPlaceDirectory(db);
+    log("place_directory_completed");
+  }
   await sqlClient.end();
   log("import_completed", {
     source: IMPORT_SOURCE_SLUG,

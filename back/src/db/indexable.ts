@@ -17,6 +17,16 @@ function indexableExpr(): ReturnType<typeof sql> {
       )
       OR NULLIF(BTRIM(${properties}->>'wikidata'), '') IS NOT NULL
       OR NULLIF(BTRIM(${properties}->>'image'), '') IS NOT NULL
+      OR (
+        ${properties}->>'website' ~* '^https?://[^/[:space:]]+/[^[:space:]]+'
+        AND (
+          length(trim(${properties}->>'description')) >= 80
+          OR (
+            ${properties}->>'opening_date' ~ '^20[0-9]{2}(-[0-9]{2}(-[0-9]{2})?)?$'
+            AND pg_input_is_valid(rpad(${properties}->>'opening_date', 10, '-01-01'), 'date')
+          )
+        )
+      )
     )
   ), false)`;
 }
