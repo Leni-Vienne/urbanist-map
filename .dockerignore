@@ -5,3 +5,6 @@
 !shared/**
 !back/src/**
 !back/drizzle/*/migration.sql
+!scripts/osm-extract/*.sh
+!scripts/osm-extract/*.py
+!scripts/osm-extract/*_filters.txt

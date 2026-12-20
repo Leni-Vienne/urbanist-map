@@ -115,7 +115,7 @@ GeoJSON available. This temporarily needs space for both old and new GeoJSON.
 
 Trimming is disabled by default. Pass `--trim` to any Bash pipeline entry point
 (including `run_all.sh` and `update_daily.sh`) to opt in; wrappers forward it to
-their child scripts. The supplied `osm-update.service` opts in with `--trim`.
+their child scripts. The production container leaves trimming to the host's `fstrim.timer`.
 When enabled, before large PBF writes (filtering, diff application, re-filtering,
 boundary filtering, and each backfill merge), the scripts run `fstrim` on the destination
 filesystem resolved by `findmnt`. The three sub-PBF derivations share one trim

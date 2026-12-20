@@ -1,32 +1,13 @@
 [Unit]
-Description=Daily OSM data refresh + backend restart (clears tile cache)
-Documentation=file:///root/construction-map/scripts/osm-extract/update_daily.sh
+Description=Update production OpenStreetMap projects
 After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=root
-Group=root
-WorkingDirectory=/root/construction-map
-
-# Imports commit in batches. Clear cached tiles after success or failure, since a failed
-# attempt may already have committed updates before a later derivation failed.
-ExecStart=/root/construction-map/scripts/osm-extract/update_daily.sh /root/construction-map/scripts/osm-extract/planet-latest_proposed.osm.pbf --import --trim
-ExecStopPost=/usr/bin/docker compose --env-file /opt/construction-map-prod/.env -f /opt/construction-map-prod/docker-compose.yml restart backend
-
-# Cap runtime at 2h (typical run: ~15min; catching up after multiple missed days can take longer).
-TimeoutStartSec=2h
-
-# Journal gets all stdout/stderr; view with: journalctl -u osm-update.service -f
+ExecStart=/usr/local/sbin/urbanist-release osm
+ExecStopPost=/bin/sh -c 'if [ "$$SERVICE_RESULT" != success ]; then docker ps -q --filter name=^/urbanist-osm$$ | xargs -r docker stop --timeout 30; fi'
+TimeoutStartSec=3h
 StandardOutput=journal
 StandardError=journal
-
-# Low priority so the update does not starve the live backend during peak traffic.
-Nice=10
-IOSchedulingClass=best-effort
-IOSchedulingPriority=5
-
-[Install]
-WantedBy=multi-user.target

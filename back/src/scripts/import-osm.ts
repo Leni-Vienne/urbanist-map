@@ -15,7 +15,6 @@ import { SQL } from "bun";
 import { projects, importSources } from "../db/schema";
 import { geometrySizeMSql } from "../db/geometrySize";
 import { sql, eq, and, isNotNull } from "drizzle-orm";
-import { config } from "../config";
 
 // synchronous_commit=off lets commits return without waiting for the WAL fsync, which is the main
 // cost of the thousands of small batch commits. Set as a startup parameter so every connection
@@ -24,7 +23,8 @@ import { config } from "../config";
 // max: 1 pins the whole run to a single backend connection. The script is fully sequential, so it
 // loses no parallelism, and the prune's TEMP TABLE of seen ids is session-scoped: it must live on the
 // same connection as the statements that read it.
-const importDatabaseUrl = new URL(config.DATABASE_URL);
+if (!process.env.DATABASE_URL) throw new Error("Missing DATABASE_URL");
+const importDatabaseUrl = new URL(process.env.DATABASE_URL);
 const startupOptions = importDatabaseUrl.searchParams.get("options");
 importDatabaseUrl.searchParams.set(
   "options",

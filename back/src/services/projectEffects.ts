@@ -8,7 +8,7 @@ import { invalidateTileBounds } from "../routes/tiles";
 export async function reconcileProjectChanges(before: ProjectMapState): Promise<void> {
   for (const projectId of before.projectIds) {
     try {
-      await refreshProjectIndexable(projectId);
+      await refreshProjectIndexable(db, projectId);
     } catch (error) {
       console.error(`Failed to refresh project indexability for ${projectId}:`, error);
     }

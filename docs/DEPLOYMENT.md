@@ -1,34 +1,36 @@
 # Deployment
 
-[Deploy application](../.github/workflows/deploy.yml) publishes the API and SQL migrations together to GHCR. The VM pulls that digest and runs Drizzle before replacing the API. Keep migrations compatible with the running API. A failed migration leaves that container running.
+[Deploy application](../.github/workflows/deploy.yml) runs migrations while the previous API is still serving requests. Keep schema changes compatible with it. Cloudflare Pages waits for the replacement API's database-backed health check. Frontend-only pushes skip the VM.
 
-GHCR retains images tagged by commit SHA. Rolling back the API does not undo database changes. Check schema compatibility before retagging an older image as `urbanist-api:<compose-project>` and running `docker compose up -d --no-deps backend` in the deploy directory.
+**Run workflow → rollback** takes the full SHA of an earlier successful backend release on the selected branch. Check schema compatibility first. It replaces the API and, on production, the OSM importer. It leaves the database and Pages unchanged.
 
-Changes to [Compose](../docker-compose.yml) or the VM's root-only `.env` must be installed in the deploy directory before **Run workflow → backend**. The workflow sends the image digest and a short-lived pull token over SSH.
+After editing the environment's root-only `.env`, run **backend**. A failed migration or health check leaves `pending.env` and blocks the daily import. Fix the release and rerun it or select a compatible rollback. Do not clear the marker by hand.
 
-**Deploy application → Run workflow → check** tests the selected branch without replacing the API. The [reusable workflow](../.github/workflows/deploy-vm.yml) filename, branch and environment are part of the Tailscale identity. Keep the root-owned [SSH entry point](../scripts/urbanist-release.sh) at `/usr/local/sbin/urbanist-release` in sync manually. CI cannot replace it.
+Only `production` can install [Compose](../docker-compose.yml), the systemd units and the [SSH entry point](../scripts/urbanist-release.sh). Changes require `deploy-infra` approval before the production release. Keep infrastructure compatible with both stacks. Preview uses the last approved version. **Run workflow → infrastructure** reinstalls it without deploying an application.
 
-The `deploy-production` and `deploy-preview` GitHub environments have separate `URBANIST_DEPLOY_KEY` secrets and `TS_CLIENT_ID` variables. Only `deploy-infra` can change Caddy or Alloy, and it requires owner approval. If the VM changes, update the pinned `URBANIST_VM_HOST_KEY`, `URBANIST_VM_IP` and the Tailscale grant for `tag:urbanist-ci`.
+**Run workflow → check** tests restricted SSH access. The [reusable workflow](../.github/workflows/deploy-vm.yml) filename, branch and environment are part of the Tailscale identity. Each deploy environment has its own `URBANIST_DEPLOY_KEY` and `TS_CLIENT_ID`. If the VM changes, update the pinned `URBANIST_VM_HOST_KEY`, `URBANIST_VM_IP` and the Tailscale grant for `tag:urbanist-ci`.
 
 ## Stacks
 
-|                  | Production                   | Preview                            |
-| ---------------- | ---------------------------- | ---------------------------------- |
-| Branch trigger   | `production`                 | `preview`                          |
-| Deploy dir       | `/opt/construction-map-prod` | `/opt/construction-map-preview`    |
-| Compose project  | `construction-map-prod`      | `construction-map-preview`         |
-| DB name          | `construction_map`           | `construction_map_preview`         |
-| Backend port     | 3000                         | 3001                               |
-| Postgres port    | 5432                         | 5433                               |
-| Hostname         | `api.urbanistmap.org`        | `preview-api.urbanistmap.org`      |
-| R2 bucket        | `construction-map-uploads`   | `construction-map-preview-uploads` |
-| CF Pages project | `construction-map`           | `construction-map-preview`         |
+|                  | Production                 | Preview                            |
+| ---------------- | -------------------------- | ---------------------------------- |
+| Branch trigger   | `production`               | `preview`                          |
+| Deploy dir       | `/opt/urbanist/production` | `/opt/urbanist/preview`            |
+| Compose project  | `construction-map-prod`    | `construction-map-preview`         |
+| DB name          | `construction_map`         | `construction_map_preview`         |
+| Backend port     | 3000                       | 3001                               |
+| Postgres port    | 5432                       | 5433                               |
+| Hostname         | `api.urbanistmap.org`      | `preview-api.urbanistmap.org`      |
+| R2 bucket        | `construction-map-uploads` | `construction-map-preview-uploads` |
+| CF Pages project | `construction-map`         | `construction-map-preview`         |
 
 Preview has its own database and bucket, but publishing there edits live OpenStreetMap. Check `osmSandbox` in `/api/check-session` before testing writes.
 
-## Logging
+Use the stack directory as `--project-directory` with `-f /opt/urbanist/compose.yml --env-file .env --env-file release.env`. Back up the targets of the `uploads` symlinks. The existing `<project>-postgres-data` volumes are external.
 
-Before the first Alloy release, install the updated SSH entry point on the VM. The old version rejects the `alloy` command. The new one ignores `.env.logging`.
+Run the production import through `systemctl start osm-update.service` so it shares the release lock. Keep `/opt/urbanist/osm/data` (including both state files) together and writable by UID 1000. The container has no access to the checkout or Docker socket.
+
+## Logging
 
 In the GitHub `deploy-infra` environment, set `GCLOUD_HOSTED_LOGS_URL`, `GCLOUD_HOSTED_LOGS_ID`, `GCLOUD_HOSTED_METRICS_URL` and `GCLOUD_HOSTED_METRICS_ID` as variables. Use the Prometheus remote write URL ending in `/api/prom/push` and its own instance ID. Store `GCLOUD_RW_API_KEY` as a secret with both log and metric write permissions.
 
@@ -39,7 +41,7 @@ Import [Urbanist VM](../grafana-vm.yml) and [OSM daily updates](../grafana-osm.y
 The host journal shares its retention limits across services. Docker's per-container rotation settings do not bound API log retention.
 
 The [Caddy workflow](../.github/workflows/deploy-caddy.yml) manages both APIs from `production`.
-If `/api/health` changes, update both the [VM readiness check](../scripts/urbanist-release.sh) and Grafana’s `Urbanist production API` synthetic check.
+If `/api/health` changes, update the [Compose health check](../docker-compose.yml) and Grafana’s `Urbanist production API` synthetic check.
 
 ## Local dev against a deployed database
 

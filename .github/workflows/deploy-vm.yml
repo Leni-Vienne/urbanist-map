@@ -6,20 +6,24 @@ on:
       target:
         type: string
         required: true
-      digest:
+      revision:
+        type: string
+      backend_digest:
+        type: string
+      osm_digest:
         type: string
 
 jobs:
   release:
     if: >-
       github.ref == 'refs/heads/production' ||
-      (github.ref == 'refs/heads/preview' && (inputs.target == 'api-image' || inputs.target == 'check'))
+      (github.ref == 'refs/heads/preview' && (inputs.target == 'deploy' || inputs.target == 'rollback' || inputs.target == 'check'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: ${{ (inputs.target == 'alloy' || inputs.target == 'caddy') && 'deploy-infra' || format('deploy-{0}', github.ref_name) }}
+    timeout-minutes: 180
+    environment: ${{ (inputs.target == 'infrastructure' || inputs.target == 'alloy' || inputs.target == 'caddy') && 'deploy-infra' || format('deploy-{0}', github.ref_name) }}
     steps:
       - uses: actions/checkout@v6
-        if: inputs.target == 'alloy' || inputs.target == 'caddy'
+        if: inputs.target == 'infrastructure' || inputs.target == 'alloy' || inputs.target == 'caddy'
         with:
           persist-credentials: false
 
@@ -33,8 +37,10 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
-          DIGEST: ${{ inputs.digest }}
-          GHCR_TOKEN: ${{ inputs.target == 'api-image' && github.token || '' }}
+          REVISION: ${{ inputs.revision }}
+          BACKEND: ${{ inputs.backend_digest }}
+          OSM: ${{ inputs.osm_digest }}
+          GHCR_TOKEN: ${{ (inputs.target == 'deploy' || inputs.target == 'rollback') && github.token || '' }}
           HOST: ${{ vars.URBANIST_VM_IP }}
           HOST_KEY: ${{ vars.URBANIST_VM_HOST_KEY }}
           DEPLOY_KEY: ${{ secrets.URBANIST_DEPLOY_KEY }}
@@ -48,11 +54,15 @@ jobs:
           trap 'rm -f -- "$RUNNER_TEMP/key" "$RUNNER_TEMP/alloy.env"' EXIT
           printf '%s\n' "${DEPLOY_KEY:?Missing GitHub environment secret URBANIST_DEPLOY_KEY}" > "$RUNNER_TEMP/key"
           printf '[%s]:54722 %s\n' "${HOST:?}" "${HOST_KEY:?}" > "$RUNNER_TEMP/known_hosts"
-          send_file() {
-            test -s "$1"
-            printf '%s %s\n' "$(stat -c %s "$1")" "$(sha256sum "$1" | cut -d' ' -f1)"
-            cat "$1"
-          }
+
+          if [[ "$TARGET" == rollback ]]; then
+            [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full release SHA" >&2; exit 1; }
+            echo "[$(date -Iseconds)] Resolving $GITHUB_REF_NAME images for $REVISION"
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            digest() { docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY,,}:$1-$REVISION" --format '{{.Manifest.Digest}}'; }
+            BACKEND=$(digest "$GITHUB_REF_NAME")
+            if [[ "$GITHUB_REF_NAME" == production ]]; then OSM=$(digest osm); fi
+          fi
 
           if [[ "$TARGET" == alloy ]]; then
             for name in GCLOUD_HOSTED_LOGS_URL GCLOUD_HOSTED_LOGS_ID \
@@ -67,21 +77,24 @@ jobs:
           fi
 
           account="um-$GITHUB_REF_NAME"
-          if [[ "$TARGET" == alloy || "$TARGET" == caddy ]]; then account=um-infra; fi
+          if [[ "$TARGET" == infrastructure || "$TARGET" == alloy || "$TARGET" == caddy ]]; then account=um-infra; fi
           echo "[$(date -Iseconds)] Sending $TARGET to $account"
           {
             echo "$TARGET"
             case "$TARGET" in
-              api-image) printf '%s\n' "${DIGEST:?}" "$GITHUB_ACTOR" "${GHCR_TOKEN:?}" ;;
-              caddy) send_file Caddyfile.host ;;
-              alloy)
-                send_file docker-compose.logging.yml
-                send_file alloy-config.alloy
-                send_file "$RUNNER_TEMP/alloy.env"
+              deploy|rollback)
+                echo "${BACKEND:?}"
+                if [[ $GITHUB_REF_NAME == production ]]; then echo "${OSM:?}"; fi
+                printf '%s\n' "$GITHUB_ACTOR" "${GHCR_TOKEN:?}"
                 ;;
+              infrastructure)
+                tar -cf - docker-compose.yml scripts/urbanist-release.sh scripts/systemd/osm-update.{service,timer}
+                ;;
+              caddy) tar -cf - Caddyfile.host ;;
+              alloy) tar -cf - docker-compose.logging.yml alloy-config.alloy -C "$RUNNER_TEMP" alloy.env ;;
               check) ;;
               *) exit 1 ;;
             esac
           } | ssh -T -p 54722 -i "$RUNNER_TEMP/key" -o BatchMode=yes -o IdentitiesOnly=yes \
-              -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
               -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "$account@$HOST"

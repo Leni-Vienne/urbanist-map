@@ -2,7 +2,8 @@
 Description=Run osm-update.service daily
 
 [Timer]
-OnCalendar=*-*-* 04:02:00 UTC
+OnCalendar=*-*-* 04:00:00 UTC
+RandomizedDelaySec=30min
 
 # If the VM was off when the timer should have fired, run it on next boot.
 Persistent=true

@@ -14,14 +14,21 @@ on:
       - docker-compose.yml
       - Dockerfile
       - .dockerignore
+      - scripts/osm-extract/**
+      - scripts/systemd/osm-update.*
+      - scripts/urbanist-release.sh
       - .github/workflows/deploy.yml
+      - .github/workflows/deploy-vm.yml
   workflow_dispatch:
     inputs:
       target:
         description: Components to redeploy, or check VM access without a release
         type: choice
-        options: [both, frontend, backend, check]
+        options: [both, frontend, backend, infrastructure, rollback, check]
         default: both
+      revision:
+        description: For rollback only, full commit SHA of a schema-compatible release
+        type: string
 
 permissions:
   contents: read
@@ -34,19 +41,22 @@ defaults:
     shell: bash
 
 jobs:
-  check:
-    if: inputs.target == 'check'
+  manual:
+    if: inputs.target == 'check' || inputs.target == 'rollback' || inputs.target == 'infrastructure'
     permissions:
       contents: read
-      actions: read
+      packages: read
       id-token: write
     uses: ./.github/workflows/deploy-vm.yml
     secrets: inherit
     with:
-      target: check
+      target: ${{ inputs.target }}
+      revision: ${{ inputs.revision }}
 
   build:
-    if: inputs.target != 'check' && (github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/production')
+    if: >-
+      (github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'frontend' || inputs.target == 'backend') &&
+      (github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/production')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -56,7 +66,9 @@ jobs:
     outputs:
       frontend: ${{ steps.changes.outputs.frontend }}
       backend: ${{ steps.changes.outputs.backend }}
-      digest: ${{ steps.image.outputs.digest }}
+      infrastructure: ${{ steps.changes.outputs.infrastructure }}
+      backend_digest: ${{ steps.images.outputs.backend }}
+      osm_digest: ${{ steps.images.outputs.osm-importer }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -71,24 +83,31 @@ jobs:
         run: |
           frontend=true
           backend=true
+          infrastructure=false
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             # A failed or superseded run may have changed the other component.
             runs="repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs"
             base=$(gh api "$runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=1" \
               --jq '.workflow_runs[0].head_sha // empty')
+            if [[ "$GITHUB_REF_NAME" == production ]]; then infrastructure=true; fi
             if [[ -n "$base" ]] && git merge-base --is-ancestor "$base" HEAD; then
               # Include reverts of a failed deployment even when the net diff is empty.
               common=(shared package.json bun.lock tsconfig.json .github/workflows/deploy.yml)
-              if [[ -z $(git log -1 --format=%H "$base..HEAD" -- front functions "${common[@]}") ]]; then frontend=false; fi
-              if [[ -z $(git log -1 --format=%H "$base..HEAD" -- back Dockerfile .dockerignore docker-compose.yml "${common[@]}") ]]; then backend=false; fi
+              changed() { [[ -n $(git log -1 --format=%H "$base..HEAD" -- "$@") ]]; }
+              if ! changed front functions "${common[@]}"; then frontend=false; fi
+              if ! changed back Dockerfile .dockerignore docker-compose.yml scripts/osm-extract .github/workflows/deploy-vm.yml "${common[@]}"; then backend=false; fi
+              if ! changed docker-compose.yml scripts/systemd scripts/urbanist-release.sh .github/workflows/deploy-vm.yml; then infrastructure=false; fi
             fi
           elif [[ "$TARGET" == frontend ]]; then
             backend=false
           elif [[ "$TARGET" == backend ]]; then
             frontend=false
           fi
-          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
-          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          {
+            echo "frontend=$frontend"
+            echo "backend=$backend"
+            echo "infrastructure=$infrastructure"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -113,24 +132,46 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Build, test and publish API image
-        id: image
+      - name: Build, test and publish release images
+        id: images
         if: steps.changes.outputs.backend == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "[$(date -Iseconds)] Signing in to GHCR"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          echo "[$(date -Iseconds)] Building and publishing API for $GITHUB_SHA"
-          docker buildx build --push --metadata-file "$RUNNER_TEMP/image.json" \
-            --tag "ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
-          jq -er '"digest=" + ."containerimage.digest"' "$RUNNER_TEMP/image.json" >> "$GITHUB_OUTPUT"
+          publish() {
+            echo "[$(date -Iseconds)] Building and publishing $1 for $GITHUB_SHA"
+            docker buildx build --push --target "$1" --tag "ghcr.io/${GITHUB_REPOSITORY,,}:$2-$GITHUB_SHA" \
+              --metadata-file "$RUNNER_TEMP/$1.json" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+            jq -er --arg name "$1" '$name + "=" + ."containerimage.digest"' "$RUNNER_TEMP/$1.json" >> "$GITHUB_OUTPUT"
+          }
+          publish backend "$GITHUB_REF_NAME"
+          if [[ $GITHUB_REF_NAME == production ]]; then
+            publish osm-importer osm
+          else
+            echo "[$(date -Iseconds)] Testing importer without publishing it"
+            docker buildx build --target osm-importer .
+          fi
+
+  infrastructure:
+    needs: build
+    if: needs.build.outputs.infrastructure == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-vm.yml
+    secrets: inherit
+    with:
+      target: infrastructure
 
   backend:
-    needs: build
-    if: needs.build.outputs.backend == 'true'
+    needs: [build, infrastructure]
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.build.outputs.backend == 'true' &&
+      (needs.infrastructure.result == 'success' || needs.build.outputs.infrastructure == 'false')
     permissions:
       contents: read
       packages: read
@@ -138,13 +179,15 @@ jobs:
     uses: ./.github/workflows/deploy-vm.yml
     secrets: inherit
     with:
-      target: api-image
-      digest: ${{ needs.build.outputs.digest }}
+      target: deploy
+      backend_digest: ${{ needs.build.outputs.backend_digest }}
+      osm_digest: ${{ needs.build.outputs.osm_digest }}
 
   frontend:
-    needs: [build, backend]
+    needs: [build, infrastructure, backend]
     if: >-
       !cancelled() && needs.build.result == 'success' && needs.build.outputs.frontend == 'true' &&
+      (needs.infrastructure.result == 'success' || needs.build.outputs.infrastructure == 'false') &&
       (needs.backend.result == 'success' || needs.build.outputs.backend == 'false')
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name }}

@@ -33,7 +33,7 @@ describe("project post-commit effects", () => {
   test("refreshes SEO data and invalidates old and new locations", async () => {
     const calls = stubEffects();
     await effects.reconcileProjectChanges(before);
-    expect(calls.indexable).toHaveBeenCalledWith(projectId);
+    expect(calls.indexable).toHaveBeenCalledWith(database.db, projectId);
     expect(calls.tiles).toHaveBeenCalledWith([oldBounds, newBounds]);
     expect(calls.explore).toHaveBeenCalledTimes(1);
   });
@@ -50,7 +50,7 @@ describe("project post-commit effects", () => {
     spyOn(console, "error").mockImplementation(() => undefined);
     calls.indexable.mockRejectedValue(new Error("SEO refresh unavailable"));
     await effects.reconcileProjectChanges(before);
-    expect(calls.indexable).toHaveBeenCalledWith(projectId);
+    expect(calls.indexable).toHaveBeenCalledWith(database.db, projectId);
     expect(calls.tiles).toHaveBeenCalledWith([oldBounds, newBounds]);
     expect(calls.explore).toHaveBeenCalledTimes(1);
   });
