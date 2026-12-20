@@ -1,10 +1,10 @@
 # Deployment
 
-[Deploy application](../.github/workflows/deploy.yml) builds on GitHub and replaces only the API container on the VM. Apply pending migrations yourself before deploying the API. A mismatch with the latest migration stops the release. PostgreSQL configuration changes require separate maintenance.
+[Deploy application](../.github/workflows/deploy.yml) publishes the API and SQL migrations together to GHCR. The VM pulls that digest and runs Drizzle before replacing the API. Keep migrations compatible with the running API. A failed migration leaves that container running.
 
-CI compiles `server.aot` with the exact Bun image pinned in [Compose](../docker-compose.yml). Before the first AOT release or a Bun upgrade, update the VM's Compose file in the relevant deploy directory. The VM rejects a different image before replacing the API. Rollbacks across Bun versions also need the matching Compose file.
+GHCR retains images tagged by commit SHA. Rolling back the API does not undo database changes. Check schema compatibility before retagging an older image as `urbanist-api:<compose-project>` and running `docker compose up -d --no-deps backend` in the deploy directory.
 
-Update the VM's root-only `.env` before redeploying with **Run workflow → backend**. Changing GitHub secrets alone won't update the running API.
+Changes to [Compose](../docker-compose.yml) or the VM's root-only `.env` must be installed in the deploy directory before **Run workflow → backend**. The workflow sends the image digest and a short-lived pull token over SSH.
 
 **Deploy application → Run workflow → check** tests the selected branch without replacing the API. The [reusable workflow](../.github/workflows/deploy-vm.yml) filename, branch and environment are part of the Tailscale identity. Keep the root-owned [SSH entry point](../scripts/urbanist-release.sh) at `/usr/local/sbin/urbanist-release` in sync manually. CI cannot replace it.
 

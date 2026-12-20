@@ -1,0 +1,7 @@
+**
+!package.json
+!bun.lock
+!tsconfig.json
+!shared/**
+!back/src/**
+!back/drizzle/*/migration.sql

@@ -45,7 +45,6 @@ combine.sh
 issues.json
 server.bundle.js
 /server.aot
-/server.aot.gz
 worldcities.csv
 specs.md
 bundle.md

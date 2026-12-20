@@ -12,6 +12,8 @@ on:
       - bun.lock
       - tsconfig.json
       - docker-compose.yml
+      - Dockerfile
+      - .dockerignore
       - .github/workflows/deploy.yml
   workflow_dispatch:
     inputs:
@@ -46,10 +48,15 @@ jobs:
   build:
     if: inputs.target != 'check' && (github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/production')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      packages: write
     environment: ${{ github.ref_name }}
     outputs:
       frontend: ${{ steps.changes.outputs.frontend }}
       backend: ${{ steps.changes.outputs.backend }}
+      digest: ${{ steps.image.outputs.digest }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -73,7 +80,7 @@ jobs:
               # Include reverts of a failed deployment even when the net diff is empty.
               common=(shared package.json bun.lock tsconfig.json .github/workflows/deploy.yml)
               if [[ -z $(git log -1 --format=%H "$base..HEAD" -- front functions "${common[@]}") ]]; then frontend=false; fi
-              if [[ -z $(git log -1 --format=%H "$base..HEAD" -- back docker-compose.yml "${common[@]}") ]]; then backend=false; fi
+              if [[ -z $(git log -1 --format=%H "$base..HEAD" -- back Dockerfile .dockerignore docker-compose.yml "${common[@]}") ]]; then backend=false; fi
             fi
           elif [[ "$TARGET" == frontend ]]; then
             backend=false
@@ -106,45 +113,33 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Build and test backend
+      - name: Build, test and publish API image
+        id: image
         if: steps.changes.outputs.backend == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          image=$(bun -p 'Bun.YAML.parse(await Bun.file("docker-compose.yml").text()).services.backend.image')
-          echo "[$(date -Iseconds)] Compiling API with $image"
-          docker run --rm -i --network none --user "$(id -u):$(id -g)" \
-            -v "$PWD:/src" -w /src -e NODE_ENV=production "$image" sh -e <<'SH'
-            bun run build-back
-            echo "[$(date -Iseconds)] Testing API and tile routes with AOT"
-            bun --no-env-file test --aot ./back/src/app.test.ts ./back/src/routes/tiles.test.ts
-          SH
-
-          echo "[$(date -Iseconds)] Packaging API"
-          gzip -n server.aot
-          migrations=(back/drizzle/*/migration.sql)
-          printf '%s\n' "$image" > backend.header
-          sha256sum "${migrations[-1]}" | cut -d' ' -f1 >> backend.header
-      - uses: actions/upload-artifact@v7
-        if: steps.changes.outputs.backend == 'true'
-        with:
-          name: backend
-          path: |
-            server.aot.gz
-            backend.header
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
+          echo "[$(date -Iseconds)] Signing in to GHCR"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "[$(date -Iseconds)] Building and publishing API for $GITHUB_SHA"
+          docker buildx build --push --metadata-file "$RUNNER_TEMP/image.json" \
+            --tag "ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          jq -er '"digest=" + ."containerimage.digest"' "$RUNNER_TEMP/image.json" >> "$GITHUB_OUTPUT"
 
   backend:
     needs: build
     if: needs.build.outputs.backend == 'true'
     permissions:
       contents: read
-      actions: read
+      packages: read
       id-token: write
     uses: ./.github/workflows/deploy-vm.yml
     secrets: inherit
     with:
-      target: api-aot
+      target: api-image
+      digest: ${{ needs.build.outputs.digest }}
 
   frontend:
     needs: [build, backend]
