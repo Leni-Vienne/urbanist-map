@@ -18,7 +18,6 @@ export const projectFilters = z.object({
 export const projectModifiedAt = sql<Date>`COALESCE(${projects.externalLastModified}, ${projects.updatedAt})`;
 
 export const projectListFields = {
-  slug: projects.slug,
   name: sql<string | null>`nullif(trim(${projects.name}), '')`.as("name"),
   status: sql<typeof projects.$inferSelect.timelineStatus>`${projects.timelineStatus}`.as("status"),
   tag: sql<string | null>`${projects.tags}[1]`.as("tag"),

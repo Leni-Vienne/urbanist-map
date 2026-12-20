@@ -127,6 +127,7 @@ export function buildListQuery(list: List, input: PageInput) {
   return db
     .select({
       ...projectListFields,
+      slug: projects.slug,
       id: page.rowId,
       projectId: page.projectId,
       updatedAt: page.date,

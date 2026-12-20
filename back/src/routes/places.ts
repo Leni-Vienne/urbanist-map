@@ -198,7 +198,8 @@ async function cityResults(input: z.output<typeof resultsSchema>): Promise<CityR
       SELECT status, count(*) AS count FROM matches GROUP BY status ORDER BY count DESC, status
     ) s), '[]'::json)`,
       projects: sql<CityResults["projects"]>`COALESCE((SELECT json_agg(item) FROM (
-      SELECT p.id, p.slug, p.name, p.tag, p.status, preview.filename, p.lat, p.lng,
+      SELECT p.id, CASE WHEN ${projects.indexable} THEN ${projects.slug} END AS slug,
+        p.name, p.tag, p.status, preview.filename, p.lat, p.lng,
         ${PROJECT_BOUNDS.sql} AS bounds, ${properties}->>'opening_date' AS opening
       FROM (${page}) p
       JOIN projects ON projects.id = p.id
